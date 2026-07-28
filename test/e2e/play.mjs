@@ -1,0 +1,200 @@
+// End-to-end test: the built site in a real browser. It clicks Play, then
+// plays the scripted course runs of test/CourseRuns.hs with synthetic input,
+// one section after another, and fails on any page error or if a section
+// doesn't reach its next checkpoint.
+//
+// Usage: node test/e2e/play.mjs SITE_DIR
+// SITE_DIR is what web/build-site.sh made (`nix build`'s site, or CI's
+// publish/). Needs Playwright with Chromium (`nix develop .#e2e`).
+
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+
+// Through require, so NODE_PATH finds a Playwright installed outside the repo.
+const { chromium } = createRequire(import.meta.url)("playwright");
+
+const site = process.argv[2];
+if (!site) {
+  console.error("usage: node test/e2e/play.mjs SITE_DIR");
+  process.exit(2);
+}
+
+// * The scripted runs
+
+// The runs are read from test/CourseRuns.hs, so the native tests and this one
+// share them. Its lines look like
+//   at 891.66 0.1405 (-0.2617) [Press Jump, Release GA]
+// inside one `( section, [...] )` block per section.
+const number = String.raw`\(?(-?[\d.e+-]+)\)?`;
+const atLine = new RegExp(String.raw`^\s*[[,]?\s*at ${number} ${number} ${number} \[(.*)\]`);
+const sectionLine = /^\s*\(\s*(\d+)\s*$/;
+
+async function courseRuns() {
+  const source = await readFile(new URL("../CourseRuns.hs", import.meta.url), "utf8");
+  const runs = [];
+  for (const line of source.split("\n")) {
+    const section = line.match(sectionLine);
+    if (section) runs.push({ section: Number(section[1]), events: [] });
+    const at = line.match(atLine);
+    if (at && runs.length > 0) {
+      const [, t, yaw, pitch, kinds] = at;
+      for (const kind of kinds.split(",").map((k) => k.trim())) {
+        runs.at(-1).events.push({ t: Number(t), yaw: Number(yaw), pitch: Number(pitch), kind });
+      }
+    }
+  }
+  if (runs.length === 0 || runs.some((r) => r.events.length === 0)) {
+    throw new Error("couldn't read the runs in test/CourseRuns.hs; has its format changed?");
+  }
+  return runs;
+}
+
+// * Serving the site
+
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".wav": "audio/wav" };
+
+function serve(dir) {
+  const server = createServer(async (req, res) => {
+    const asked = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^\/+/, "");
+    const path = asked === "" ? "index.html" : asked;
+    // The browser asks for it, and a 404 would count as a page error.
+    if (path === "favicon.ico") return res.writeHead(204).end();
+    try {
+      const body = await readFile(join(dir, path));
+      res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+      res.end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+// * Playing
+
+// The keys of the game's actions (app/Input.hs).
+const keyCodes = { Forward: "KeyW", Back: "KeyS", StrafeLeft: "KeyA", StrafeRight: "KeyD", Jump: "Space", Crouch: "KeyC", GA: "ShiftLeft" };
+// Radians per pixel of mouse movement: the game's default (app/Input.hs).
+const sensitivity = 0.0022;
+
+// Sends one event to the page as the browser would: keys and the mouse
+// button as their DOM events. Every event carries a look direction, so the
+// mouse first moves to turn the camera there. Runs in the page; returns the
+// new look direction.
+function dispatch({ e, look, codes, sensitivity }) {
+  const send = (event) => window.dispatchEvent(event);
+  const wrap = (a) => (a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a);
+  let [yaw, pitch] = look;
+  if (e.yaw !== undefined) {
+    // The game turns by -movement * sensitivity, and movement is whole pixels.
+    const dx = Math.round(-wrap(e.yaw - yaw) / sensitivity);
+    const dy = Math.round(-(e.pitch - pitch) / sensitivity);
+    if (dx !== 0 || dy !== 0) {
+      yaw = wrap(yaw - dx * sensitivity);
+      pitch -= dy * sensitivity;
+      send(new MouseEvent("mousemove", { movementX: dx, movementY: dy }));
+    }
+  }
+  if (e.kind === "Look") {
+    // Done: the mouse moved.
+  } else if (e.kind === "Respawn") {
+    send(new KeyboardEvent("keydown", { code: "KeyR" }));
+    send(new KeyboardEvent("keyup", { code: "KeyR" }));
+  } else {
+    const [press, action] = e.kind.split(" ");
+    const type = press === "Press" ? "down" : "up";
+    if (action === "Beam") send(new MouseEvent("mouse" + type, { button: 0 }));
+    else send(new KeyboardEvent("key" + type, { code: codes[action] }));
+  }
+  return [yaw, pitch];
+}
+
+const checkpointShown = (page) =>
+  page.evaluate(() => Number(/Checkpoint (\d+)/.exec(document.querySelector(".status")?.textContent ?? "")?.[1]));
+
+/* Plays one section's run on the page's clock, which is paused: time only
+moves when the test moves it, one animation frame at a time, so the run
+doesn't depend on how fast the browser draws (software WebGL is slow and
+uneven, and the game skips time after a long frame). Returns the look
+direction it ended on, and whether it reached the next checkpoint. */
+async function playSection(page, section, events, look) {
+  // The run starts the moment the player is back at its checkpoint (R), with
+  // nothing held from the last one.
+  const reset = [...Object.keys(keyCodes), "Beam"].map((a) => ({ t: 0, kind: `Release ${a}` }));
+  const script = [...reset, { t: 0, kind: "Respawn" }, ...events];
+  let now = 0;
+  for (const e of script) {
+    if (e.t > now) {
+      await page.clock.runFor(Math.round(e.t - now));
+      now = Math.round(e.t);
+    }
+    look = await page.evaluate(dispatch, { e, look, codes: keyCodes, sensitivity });
+  }
+  // Then give it up to 8 s, as the native test does, to get there.
+  const there = () => checkpointShown(page).then((shown) => shown >= section + 2);
+  for (let t = now; t < 8000 && !(await there()); t += 100) await page.clock.runFor(100);
+  // Software WebGL can leave the game behind the clock: let it catch up.
+  const reached = await page
+    .waitForFunction((next) => Number(/Checkpoint (\d+)/.exec(document.querySelector(".status")?.textContent ?? "")?.[1]) >= next, section + 2, { timeout: 30_000 })
+    .then(() => true, () => false);
+  return { look, reached };
+}
+
+async function main() {
+  const runs = await courseRuns();
+  const server = await serve(site);
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  // Full Chromium in its new headless mode (Nix has no headless shell), with
+  // SwiftShader for WebGL without a GPU.
+  const browser = await chromium.launch({ channel: "chromium", args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  const errors = [];
+  let failed = false;
+  const fail = (message) => {
+    console.error(`FAIL: ${message}`);
+    failed = true;
+  };
+  try {
+    const page = await browser.newPage({ viewport: { width: 480, height: 270 } });
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+
+    await page.clock.install();
+    await page.goto(url);
+    await page.click(".play", { timeout: 30_000 });
+    const started = await page
+      .waitForFunction(() => document.pointerLockElement && !document.querySelector(".menu"), null, { timeout: 10_000 })
+      .then(() => true, () => false);
+    if (!started) {
+      fail("Play doesn't start the game");
+      return failed;
+    }
+    console.log("ok: Play starts the game");
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+    await page.clock.runFor(500);
+
+    let look = [0, 0];
+    for (const { section, events } of runs) {
+      if (errors.length > 0) break;
+      const played = await playSection(page, section, events, look);
+      look = played.look;
+      if (played.reached) {
+        console.log(`ok: section ${section} reaches checkpoint ${section + 2}`);
+      } else {
+        fail(`section ${section} didn't reach the next checkpoint (the game shows checkpoint ${await checkpointShown(page)})`);
+      }
+    }
+    if (!failed && errors.length === 0) {
+      if (await page.$(".finished")) console.log("ok: the course is finished");
+      else fail("all sections cleared, but the game doesn't show the course as finished");
+    }
+  } finally {
+    await browser.close();
+    server.close();
+    for (const e of errors) fail(`page error: ${e}`);
+  }
+  return failed;
+}
+
+process.exit((await main()) ? 1 : 0);

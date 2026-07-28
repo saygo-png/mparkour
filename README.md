@@ -1,0 +1,169 @@
+# mparkour
+
+A first-person parkour game in the browser, built around a winged-healer
+movement kit: fly to targets with GA, launch out of it with
+slingshots and superjumps, glide, and bunnyhop across flat ground where only
+the checkpoint circles are safe to stand on. It is a Haskell [miso](https://github.com/haskell-miso/miso) app
+compiled to WebAssembly, drawn with three.js through
+[three.hs](https://github.com/three-hs/three.hs). `AGENTS.md` is the design spec.
+
+```sh
+nix run              # build and serve on http://localhost:8000
+nix run . -- 8080    # another port
+nix run .#optimized  # optimized like the deployed build (slower to build)
+nix flake check      # the acceptance tests, the end-to-end test, hlint and stan
+```
+
+Controls: mouse to look, `WASD` to move, hold `Shift` for GA (to the crystal under
+the crosshair, or the beamed one), `Space` to jump (in GA: slingshot where you
+look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
+beam a crystal, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
+restart the run, `Esc` to pause. Holding `Shift` with nothing targeted starts
+GA as soon as a crystal comes under the crosshair. Most sections allow one GA;
+refresh orbs give it back. On levels with unlimited GA, an ∞ shows next to
+the GA meter. Reaching the last checkpoint stops the timer and starts free
+mode: the ground no longer sends you back, deaths stop counting and GA is
+unlimited, until you restart the run.
+
+**Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
+the sliders change the flight live. When it feels right, copy the values shown
+under them into `src/Mparkour/Config.hs` to make them the default. The menu sets the GA target
+priority and the mouse sensitivity.
+
+## How it works
+
+| Path | What it is |
+| --- | --- |
+| `src/Mparkour/Sim.hs` | The movement rules as a pure fixed-tick step: input events in, player state out. |
+| `src/Mparkour/Config.hs` | Every tunable constant (sim rate, speeds, GA, launches, windows). |
+| `src/Mparkour/Geometry.hs` | Convex polyhedra from level records, exact signed distance, capsule contacts, line of sight. |
+| `src/Mparkour/Level.hs`, `Course.hs` | Level records (solids, crystals, checkpoints, orbs) and the course. |
+| `src/Mparkour/Math.hs` | The pure maths: 3D vectors, and quaternions for the camera and for the wand and beam that turn toward a crystal. |
+| `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
+| `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
+| `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, GA start, glide, checkpoint, death, orb pickup). |
+| `app/Render.hs` | The three.js scene (gruvbox dark), built from the same polygons the physics uses. |
+| `app/Web.hs` | Small helpers over miso's JS DSL: objects, method calls, promises, canvas textures. |
+| `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
+| `test/e2e/play.mjs` | The end-to-end test: the built site in headless Chromium, from Play through the course runs of `test/CourseRuns.hs`. |
+| `web/index.html` | Loads three.js and the wasm module, then calls `start` (the game's `main`). |
+
+**The sim** (`Mparkour.Sim`) is `tickPlayer :: Level -> [Event] -> PlayerState
+-> PlayerState` at a fixed 120 Hz. It reads nothing but its arguments, so a run
+is the level, the sim rate and the input log, and replaying the log reproduces
+it: the tests do exactly that. An `Event` is a key press or release (or a look
+change) with its time in milliseconds and the look direction at that moment, so
+a slingshot uses the direction you looked at the instant you pressed jump. Each
+tick follows the tick order of `AGENTS.md` section 5: events in order, GA,
+desired velocity and gravity, move and collide in sub-steps, the landing jump,
+then checkpoints, orbs and kill zones. Techs (slingshot, superjump, crouch GA,
+cancel GA slingshot, bunnyhop, propjump, ...) are not coded anywhere; they come
+out of those rules, and the tests check that they do.
+
+**Exact colliders.** Every solid is a convex polyhedron built from one record
+(box, ramp or prism). The physics uses its exact signed distance; the renderer
+draws `polyFaces` of the same polyhedron. Crystals are not solid: GA stops short
+of them, and they never block a line of sight. Checkpoints are flat circles on
+the ground, drawn as the circle your feet must land in; orbs are spheres.
+
+**The frame loop** (`app/Main.hs`). On each animation frame the app takes the
+input events that arrived (`Input.drain`), maps their browser timestamps onto
+the run clock, runs as many sim ticks as the clock has passed, and stores the
+last two states. The view interpolates between them and draws the scene on the
+`<canvas>` (`Render.draw`, through miso's `Canvas.canvas_`) and the HUD as miso
+HTML. The camera uses the latest mouse look, so turning never waits for a tick.
+
+**JS calls** are all Haskell. three.js objects have three.hs's types (`Mesh`,
+`MeshBasicMaterial`, `Scene`...) and its typed properties where it has them
+(`(Material.opacity .= 0.5) mat`); everything else goes through miso's DSL (`#`
+calls a method, `!` reads a property, `setField` writes one) and a few helpers
+in `Web` (`object ["opacity" := 0.8]` makes a JS object, `await` waits for a
+promise in its own thread). Textures are drawn with miso's
+canvas DSL. The maths of where things go (camera, wand, beam) is done in
+Haskell with `Mparkour.Math`, and three.js only gets the results. The only
+JavaScript is the loader in `web/index.html`.
+
+**Tuning.** Constants marked `[measured]` in `Mparkour/Config.hs` come from an
+Overwatch Workshop log of Mercy's movement (GA speed and ease-out, the release
+into the dip, air control and drain, glide, slingshot and superjump
+speeds); the rest are still starting values. Change them there and run the
+tests; the `course sections clear` tests fail if a change makes the course
+impossible.
+
+## Developing
+
+`nix develop` gives you native GHC with the game's dependencies, `cabal`
+and HLS. miso compiles natively too (its JS calls just aren't usable there), so
+HLS and `cabal build` work on all of the code, and `cabal test` runs the
+acceptance tests. For the real thing, `nix run` builds it for wasm; after the
+first build only the game is rebuilt.
+
+The shell also has `wasm32-wasi-cabal`, for building the wasm by hand
+(`wasm32-wasi-cabal build`).
+
+**The end-to-end test** (`test/e2e/play.mjs`) opens the built site in
+headless Chromium, clicks Play, and plays the scripted course runs with
+synthetic input, failing on any page error or a section that doesn't reach
+its checkpoint. The page's clock is paused and moved one frame at a time, so
+slow software WebGL doesn't change the run. `nix flake check` runs it on the
+optimized build, and CI runs it on the site it is about to deploy. By hand:
+`nix develop .#e2e --command node test/e2e/play.mjs SITE_DIR`, where
+`SITE_DIR` is a built site (`publish/` from CI's build, or the `-site`
+derivation behind `nix build`).
+
+## The build
+
+- `nix/wasm-haskell.nix` is nixpkgs' Haskell package set, with its
+  compiler swapped for the wasm GHC from
+  [ghc-wasm-meta](https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta)
+  (fetched from its GitHub mirror).
+  Dependency versions come from nixpkgs, and each dependency is its own cached
+  derivation. The GHC version is `ghcVersion` in `flake.nix`, the one place to
+  change it; it picks both the wasm GHC and nixpkgs' native package set.
+- `flake.nix` adds miso, three.hs and `mparkour` to that set with `callCabal2nix`, building the game without
+  optimization for `nix run`. `nix run .#optimized` uses a second set where
+  every package gets the flags of `cabal.project.release`. It also adds them to
+  the native set, for the dev shell.
+- `web/build-site.sh` puts the site together from the built `.wasm`: it
+  generates `ghc_wasm_jsffi.js` with GHC's post-linker (the JS half of the
+  Haskell↔JS calls) and puts both next to `index.html` and the JS libraries.
+  `nix/site.nix` runs it on the Nix-built game.
+- `nix/package.nix` is what `nix run` starts: `nix/serve.hs`, Warp serving the
+  site with caching turned off. Everything in the Nix store is dated 1970, so a browser
+  that caches the files never notices a new build.
+- Every external piece is a flake input: nixpkgs (and with it the Haskell
+  dependencies), ghc-wasm-meta, miso, three.hs, three.js and browser_wasi_shim
+  (which gives the wasm module stdout/stderr in the console). `nix flake update`
+  updates them; miso and the JS libraries are tarballs pinned by version, and
+  three.hs a commit, in `flake.nix` (and the same commit in `cabal.project`).
+
+## Deploying
+
+`.github/workflows/deploy.yaml` builds the game and publishes it on GitHub
+Pages on every push to `main`. It needs Pages' source set to "GitHub Actions"
+in the repository's settings.
+
+CI doesn't use `nix build`: nixpkgs compiles every Haskell package's
+`Setup.hs` with a native GHC, which would be several GB more to download or
+cache. Instead it builds with `wasm32-wasi-cabal` in the `wasm` dev shell, which
+only has the wasm toolchain (`nix develop .#wasm`), and with
+`cabal.project.release`: `-O2`, aggressive specialisation across packages, and
+a pinned Hackage `index-state` (bump it to update the dependencies). Then it runs
+`web/build-site.sh`.
+
+Two caches keep it quick: the Nix store, which only holds the wasm toolchain
+(about 1 GB), and the cabal store with the built dependencies (under 100 MB).
+Without them, a build takes a few minutes.
+
+To build what CI deploys locally:
+
+```sh
+nix develop .#wasm
+wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour
+web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour)" publish
+```
+
+## Credits
+
+- [Crow Caw](https://opengameart.org/content/crow-caw) by zeroisnotnull
+  (CC0), the orb pickup sound: `web/sounds/crow_caw.wav`.

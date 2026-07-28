@@ -1,0 +1,36 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The native flake checks: the acceptance tests (test/Acceptance.hs), hlint
+  # and stan. Their dependencies come from cache.nixos.org, so they need no
+  # cache of their own (~3 min). The end-to-end test runs in deploy.yaml, on
+  # the site it builds.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - uses: nixbuild/nix-quick-install-action@v35
+        with:
+          nix_conf: max-jobs = auto
+
+      - name: Acceptance tests, hlint and stan
+        run: |
+          nix build --no-link --print-build-logs \
+            .#checks.x86_64-linux.acceptance \
+            .#checks.x86_64-linux.hlint \
+            .#checks.x86_64-linux.stan

@@ -1,0 +1,153 @@
+{
+  "nodes": {
+    "browser-wasi-shim": {
+      "flake": false,
+      "locked": {
+        "lastModified": 499162500,
+        "narHash": "sha256-lfKZk1ZFchBCqon+Pr+PoT1Kb6Hq8O+0NKsalWEfCnI=",
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/@bjorn3/browser_wasi_shim/-/browser_wasi_shim-0.4.2.tgz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/@bjorn3/browser_wasi_shim/-/browser_wasi_shim-0.4.2.tgz"
+      }
+    },
+    "ghc-wasm-meta": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797602677,
+        "narHash": "sha256-cE5jMhw+wutjd9dsZGNCfZ+VsuAzujk6BWSgxOliWp0=",
+        "ref": "refs/heads/master",
+        "rev": "5f0010a1fcad8bcbf6526be245d0aed0ff4b066e",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/haskell-wasm/ghc-wasm-meta"
+      },
+      "original": {
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/haskell-wasm/ghc-wasm-meta"
+      }
+    },
+    "miso": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1000000000,
+        "narHash": "sha256-lvawmT572RFs0gJeM2sn0Y1RLh9vpCctSM+HQWMQLZ0=",
+        "type": "tarball",
+        "url": "https://hackage.haskell.org/package/miso-1.14.0.0/miso-1.14.0.0.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://hackage.haskell.org/package/miso-1.14.0.0/miso-1.14.0.0.tar.gz"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1785090369,
+        "narHash": "sha256-m0pDuRJG7EDo9ri+4Ksu83VsI+PlxNC9lNBfydejce4=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "624af665418d3c65d544145b4d34ad696439570e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
+      "locked": {
+        "lastModified": 1770107345,
+        "narHash": "sha256-tbS0Ebx2PiA1FRW8mt8oejR0qMXmziJmPaU1d4kYY9g=",
+        "owner": "nixos",
+        "repo": "nixpkgs",
+        "rev": "4533d9293756b63904b7238acb84ac8fe4c8c2c4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nixos",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "browser-wasi-shim": "browser-wasi-shim",
+        "ghc-wasm-meta": "ghc-wasm-meta",
+        "miso": "miso",
+        "nixpkgs": "nixpkgs",
+        "systems": "systems",
+        "three": "three",
+        "three-hs": "three-hs",
+        "treefmt-nix": "treefmt-nix"
+      }
+    },
+    "systems": {
+      "flake": false,
+      "locked": {
+        "path": "./nix/systems.nix",
+        "type": "path"
+      },
+      "original": {
+        "path": "./nix/systems.nix",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "three": {
+      "flake": false,
+      "locked": {
+        "lastModified": 499162500,
+        "narHash": "sha256-HFdldQ0izSBNUuHYo8517KrH3MFFXr8/S9pzI0iVHFE=",
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/three/-/three-0.187.0.tgz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/three/-/three-0.187.0.tgz"
+      }
+    },
+    "three-hs": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1789774380,
+        "narHash": "sha256-8b/38YiylCDYL8n14/6Fi6BKOviCaDPVxrPWuSttC+w=",
+        "ref": "refs/heads/master",
+        "rev": "e4d5d21e7e9294498f7228316e4e1e4d977a3dc6",
+        "revCount": 90,
+        "type": "git",
+        "url": "https://github.com/three-hs/three.hs"
+      },
+      "original": {
+        "rev": "e4d5d21e7e9294498f7228316e4e1e4d977a3dc6",
+        "type": "git",
+        "url": "https://github.com/three-hs/three.hs"
+      }
+    },
+    "treefmt-nix": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_2"
+      },
+      "locked": {
+        "lastModified": 1784369104,
+        "narHash": "sha256-47cxbcZODibHv3rELFQ9vZly0vUNkND/atn/U7HLeb0=",
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "rev": "df3c0640565d04a0261253cdd89fce78ec50168a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

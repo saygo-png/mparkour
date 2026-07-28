@@ -1,0 +1,188 @@
+{
+  inputs = {
+    treefmt-nix.url = "github:numtide/treefmt-nix";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    ghc-wasm-meta = {
+      url = "git+https://github.com/haskell-wasm/ghc-wasm-meta?shallow=1";
+      flake = false;
+    };
+    systems = {
+      url = "path:./nix/systems.nix";
+      flake = false;
+    };
+    # miso isn't on GitHub past 1.9 and nixpkgs has an old one; bump versions
+    # by editing the URLs.
+    miso = {
+      url = "https://hackage.haskell.org/package/miso-1.14.0.0/miso-1.14.0.0.tar.gz";
+      flake = false;
+    };
+    # three.js bindings for miso (not on Hackage); cabal.project pins the same commit.
+    three-hs = {
+      url = "git+https://github.com/three-hs/three.hs?rev=e4d5d21e7e9294498f7228316e4e1e4d977a3dc6";
+      flake = false;
+    };
+    # JS libraries the page loads.
+    three = {
+      url = "https://registry.npmjs.org/three/-/three-0.187.0.tgz";
+      flake = false;
+    };
+    browser-wasi-shim = {
+      url = "https://registry.npmjs.org/@bjorn3/browser_wasi_shim/-/browser_wasi_shim-0.4.2.tgz";
+      flake = false;
+    };
+  };
+
+  outputs = {
+    nixpkgs,
+    systems,
+    treefmt-nix,
+    ...
+  } @ inputs: let
+    inherit (nixpkgs) lib;
+    eachSystem = f: lib.genAttrs (import systems) (system: f nixpkgs.legacyPackages.${system});
+
+    # The GHC everything uses: the wasm one from ghc-wasm-meta, and the native
+    # one from nixpkgs for the dev shell and build tools.
+    ghcVersion = "9.12";
+
+    # The game and miso, added to a Haskell package set: the wasm one for the
+    # build, a native one for HLS.
+    localPackages = self: _: {
+      miso = self.callCabal2nix "miso" inputs.miso {};
+      three = self.callCabal2nix "three" inputs.three-hs {};
+      mparkour = self.callCabal2nix "mparkour" (lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [./mparkour.cabal ./src ./app ./test];
+      }) {};
+    };
+    wasmHaskellPackagesWith = pkgs: overrides:
+      (pkgs.callPackage ./nix/wasm-haskell.nix {
+        inherit (inputs) ghc-wasm-meta;
+        inherit ghcVersion;
+      }).extend
+      (lib.composeExtensions localPackages overrides);
+    # The game without optimization, so it rebuilds quickly.
+    wasmHaskellPackages = pkgs:
+      wasmHaskellPackagesWith pkgs (_: super: {
+        mparkour = pkgs.haskell.lib.compose.disableOptimization super.mparkour;
+      });
+    # Optimized like cabal.project.release: -O2 for every package, with their
+    # unfoldings exposed so GHC can specialise them for the game, and without
+    # full laziness (see cabal.project.release).
+    optimizedWasmHaskellPackages = pkgs:
+      wasmHaskellPackagesWith pkgs (_: super: {
+        mkDerivation = args:
+          super.mkDerivation (args
+            // {
+              configureFlags =
+                (args.configureFlags or [])
+                ++ ["--enable-optimization=2" "--ghc-option=-fexpose-all-unfoldings" "--ghc-option=-fspecialise-aggressively" "--ghc-option=-fno-full-laziness"];
+            });
+      });
+    wasmCabal = pkgs: pkgs.callPackage "${inputs.ghc-wasm-meta}/pkgs/wasm32-wasi-cabal.nix" {flavour = ghcVersion;};
+    # The site (nix/site.nix) built with a wasm package set.
+    site = pkgs: haskellPackages:
+      pkgs.callPackage ./nix/site.nix {
+        wasmHaskellPackages = haskellPackages;
+        inherit (inputs) three browser-wasi-shim;
+      };
+  in {
+    packages = eachSystem (pkgs: let
+      # The site and its server (nix/package.nix).
+      game = haskellPackages:
+        pkgs.callPackage ./nix/package.nix {
+          wasmHaskellPackages = haskellPackages;
+          site = site pkgs haskellPackages;
+        };
+    in {
+      # `nix run` serves the game on http://localhost:8000 (`nix run . -- PORT` for another port).
+      default = game (wasmHaskellPackages pkgs);
+      # `nix run .#optimized`: optimized like the build CI deploys.
+      optimized = game (optimizedWasmHaskellPackages pkgs);
+    });
+
+    # `nix flake check` runs the acceptance tests (test/Acceptance.hs)
+    # natively, the end-to-end test in a browser, hlint and stan.
+    checks = eachSystem (pkgs: let
+      native = (wasmHaskellPackages pkgs).buildHaskellPackages.extend localPackages;
+    in {
+      acceptance = pkgs.haskell.lib.compose.doCheck native.mparkour;
+
+      # On the optimized build, like the one CI deploys: some bugs only show
+      # there.
+      e2e = pkgs.callPackage ./nix/e2e.nix {
+        site = site pkgs (optimizedWasmHaskellPackages pkgs);
+        tests = lib.fileset.toSource {
+          root = ./test;
+          fileset = lib.fileset.unions [./test/e2e ./test/CourseRuns.hs];
+        };
+      };
+
+      hlint = pkgs.runCommand "mparkour-hlint" {nativeBuildInputs = [pkgs.hlint];} ''
+        cd ${lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [./.hlint.yaml ./src ./app ./test];
+        }}
+        hlint src app test
+        touch $out
+      '';
+
+      # Stan reads the .hie files GHC writes while it builds the game, and
+      # fails the check on any observation .stan.toml doesn't turn off.
+      stan =
+        pkgs.haskell.lib.compose.overrideCabal (old: {
+          pname = "mparkour-stan";
+          doCheck = false;
+          doHaddock = false;
+          configureFlags = (old.configureFlags or []) ++ ["--ghc-option=-fwrite-ide-info"];
+          postBuild = ''
+            cp ${./.stan.toml} .stan.toml
+            ${lib.getExe native.stan} --hiedir dist
+            ${lib.getExe native.stan} --hiedir dist --json-output | ${lib.getExe pkgs.jq} -e '.observations == []' > /dev/null
+          '';
+        })
+        native.mparkour;
+    });
+
+    devShells = eachSystem (pkgs: let
+      native = (wasmHaskellPackages pkgs).buildHaskellPackages.extend localPackages;
+    in {
+      # Native GHC with the game's dependencies, cabal and HLS, for working on
+      # the game. Also wasm32-wasi-ghc and wasm32-wasi-cabal for the wasm side.
+      default = native.shellFor {
+        packages = p: [p.mparkour];
+        nativeBuildInputs = [
+          native.haskell-language-server
+          native.stan
+          pkgs.hlint
+          pkgs.cabal-install
+          (wasmHaskellPackages pkgs).ghc
+          (wasmCabal pkgs)
+        ];
+      };
+
+      # Node and Playwright with its Chromium, for the end-to-end test:
+      # `node test/e2e/play.mjs SITE_DIR`. CI runs it on the site it deploys.
+      e2e = pkgs.mkShellNoCC {
+        packages = [pkgs.nodejs_latest];
+        NODE_PATH = "${pkgs.playwright-test}/lib/node_modules";
+        PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers-chromium;
+        PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+      };
+
+      # Only the wasm toolchain, for building the site with wasm32-wasi-cabal
+      # and web/build-site.sh, and esbuild for web/single-file.mjs. CI uses it
+      # (.github/workflows/deploy.yaml): it needs no native GHC, unlike the Nix
+      # build, where nixpkgs compiles every package's Setup.hs natively.
+      wasm = pkgs.mkShellNoCC {
+        # The node wasm32-wasi-ghc runs, for post-link.mjs: a second one would
+        # only grow the Nix store CI restores.
+        packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs_latest pkgs.esbuild];
+        THREE = inputs.three;
+        BROWSER_WASI_SHIM = inputs.browser-wasi-shim;
+      };
+    });
+
+    formatter = eachSystem (pkgs: (treefmt-nix.lib.evalModule pkgs ./nix/treefmt.nix).config.build.wrapper);
+  };
+}
