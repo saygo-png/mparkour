@@ -52,6 +52,7 @@ executable mparkour
     , miso        ^>=1.14
     , mparkour
     , mtl
+    , three
 
   -- In the browser it's a wasm module whose exported `start` (Main.main)
   -- web/index.html calls. Native builds are for HLS.
