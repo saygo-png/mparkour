@@ -123,7 +123,9 @@
       # needs no native GHC, unlike the Nix build, where nixpkgs compiles every
       # package's Setup.hs natively.
       wasm = pkgs.mkShellNoCC {
-        packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs];
+        # The node wasm32-wasi-ghc runs, for post-link.mjs: a second one would
+        # only grow the Nix store CI restores.
+        packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs_latest];
         THREE = inputs.three;
         BROWSER_WASI_SHIM = inputs.browser-wasi-shim;
       };
