@@ -38,7 +38,7 @@ priority and the mouse sensitivity.
 | `src/Mparkour/Config.hs` | Every tunable constant (sim rate, speeds, GA, launches, windows). |
 | `src/Mparkour/Geometry.hs` | Convex polyhedra from level records, exact signed distance, capsule contacts, line of sight. |
 | `src/Mparkour/Level.hs`, `Course.hs` | Level records (solids, bots, checkpoints, orbs) and the course. |
-| `src/Mparkour/Rotation.hs` | Quaternions for the view: the camera, and the wand and beam that turn toward a bot. |
+| `src/Mparkour/Rotation.hs` | View rotations (linear's quaternions): the camera, and the wand and beam that turn toward a bot. |
 | `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, GA start, glide, checkpoint, death, orb pickup). |

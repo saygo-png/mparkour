@@ -14,11 +14,10 @@ module Sound (
 ) where
 
 import Control.Monad (forM, forM_, when)
-import Data.Bits (shiftL, shiftR, xor)
 import Data.IORef
-import Data.Word (Word32)
 import Miso.DSL (JSVal, jsg, setField, toJSVal, (!))
 import Miso.String (MisoString)
+import System.Random (mkStdGen, randomRs)
 import Web hiding (new)
 import Web qualified
 
@@ -229,14 +228,8 @@ noiseBuffer :: JSVal -> IO JSVal
 noiseBuffer ctx = do
   rate <- get ctx "sampleRate"
   let n = round (rate :: Double) :: Int
-      held = take n (concatMap (replicate 6) (randoms 0x9e3779b9))
+      held = take n (concatMap (replicate 6) (randomRs (-1, 1 :: Double) (mkStdGen 1)))
   buf <- call ctx "createBuffer" (1 :: Int, n, rate)
   samples <- Web.new "Float32Array" . (: []) =<< toJSVal held
   call_ buf "copyToChannel" (samples, 0 :: Int)
   pure buf
-
--- | Uniform values in [-1, 1) from a xorshift generator.
-randoms :: Word32 -> [Double]
-randoms = map (\x -> fromIntegral x / 2147483648 - 1) . drop 1 . iterate step
-  where
-    step = (\x -> x `xor` shiftL x 5) . (\x -> x `xor` shiftR x 17) . (\x -> x `xor` shiftL x 13)

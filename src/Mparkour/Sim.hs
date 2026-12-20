@@ -87,9 +87,9 @@ data Ga = Ga
   {- ^ The eased speed fell below the release speed: GA no longer pulls, the
   player falls with the velocity they had (the dip), and GA ends on landing.
   -}
-  , gaDir :: V3
+  , gaDir :: Vec
   -- ^ The current flight direction.
-  , gaVel :: V3
+  , gaVel :: Vec
   {- ^ The flight velocity. It starts from the player's velocity and blends
   toward the flight direction; collisions slide the player but don't change
   it, so a blocked GA keeps pushing (6.1) and an inherited crouch velocity
@@ -100,9 +100,9 @@ data Ga = Ga
 
 -- | Everything about one player that changes during a run.
 data PlayerState = PlayerState
-  { pos :: V3
+  { pos :: Vec
   -- ^ The bottom of the capsule.
-  , vel :: V3
+  , vel :: Vec
   , yaw :: Double
   , pitch :: Double
   , held :: Set Action
@@ -209,44 +209,44 @@ usesOf cp = case cp.cpGa of
 playerHeight :: PlayerState -> Double
 playerHeight p = if p.crouched then crouchHeight else standHeight
 
-capsuleAt :: Double -> V3 -> Capsule
-capsuleAt h feet = Capsule (feet + v3 0 playerRadius 0) (feet + v3 0 (h - playerRadius) 0) playerRadius
+capsuleAt :: Double -> Vec -> Capsule
+capsuleAt h feet = Capsule (feet + V3 0 playerRadius 0) (feet + V3 0 (h - playerRadius) 0) playerRadius
 
 capsule :: PlayerState -> Capsule
 capsule p = capsuleAt (playerHeight p) p.pos
 
-centre :: PlayerState -> V3
-centre p = p.pos + v3 0 (playerHeight p / 2) 0
+centre :: PlayerState -> Vec
+centre p = p.pos + V3 0 (playerHeight p / 2) 0
 
-eyePos :: PlayerState -> V3
-eyePos p = p.pos + v3 0 (playerHeight p - eyeBelowTop) 0
+eyePos :: PlayerState -> Vec
+eyePos p = p.pos + V3 0 (playerHeight p - eyeBelowTop) 0
 
-lookDir :: PlayerState -> V3
+lookDir :: PlayerState -> Vec
 lookDir p = dirOf p.yaw p.pitch
 
 -- | The slingshot direction: the look direction lifted by 'slingLift', capped at straight up.
-slingDir :: PlayerState -> V3
+slingDir :: PlayerState -> Vec
 slingDir p = dirOf p.yaw (min (pi / 2) (p.pitch + slingLift))
 
-dirOf :: Double -> Double -> V3
-dirOf yaw pitch = v3 (-(sin yaw) * cos pitch) (sin pitch) (-(cos yaw) * cos pitch)
+dirOf :: Double -> Double -> Vec
+dirOf yaw pitch = V3 (-(sin yaw) * cos pitch) (sin pitch) (-(cos yaw) * cos pitch)
 
 -- | Straight ahead along the ground.
-forwardDir :: PlayerState -> V3
-forwardDir p = v3 (-(sin p.yaw)) 0 (-(cos p.yaw))
+forwardDir :: PlayerState -> Vec
+forwardDir p = V3 (-(sin p.yaw)) 0 (-(cos p.yaw))
 
 -- | The horizontal direction the movement keys ask for (zero if none).
-wishDir :: PlayerState -> V3
-wishDir p = normOr 0 (axis Forward Back *| forwardDir p + axis StrafeRight StrafeLeft *| right)
+wishDir :: PlayerState -> Vec
+wishDir p = normOr 0 (axis Forward Back *^ forwardDir p + axis StrafeRight StrafeLeft *^ right)
   where
     axis a b = (if Set.member a p.held then 1 else 0) - (if Set.member b p.held then 1 else 0)
-    right = v3 (cos p.yaw) 0 (-(sin p.yaw))
+    right = V3 (cos p.yaw) 0 (-(sin p.yaw))
 
-botCentre :: Level -> Int -> V3
+botCentre :: Level -> Int -> Vec
 botCentre level i = (level.bots !! i).botPos
 
 -- | Nothing solid between the point and the bot's centre.
-lineOfSight :: Level -> V3 -> Int -> Bool
+lineOfSight :: Level -> Vec -> Int -> Bool
 lineOfSight level from i =
   not (any (segmentHitsPoly from to . (.poly)) level.solids)
   where
@@ -259,8 +259,8 @@ facingTarget level p range =
     [ (c, i)
     | i <- [0 .. length level.bots - 1]
     , let d = botCentre level i - eye
-          dist = vmag d
-          c = vdot look d / dist
+          dist = norm d
+          c = dot look d / dist
     , dist <= range
     , dist > 1e-6
     , c >= facingCosine
@@ -279,7 +279,7 @@ gaTarget level p = case p.priority of
   where
     facing = facingTarget level p gaRange
     beamed = case p.beam of
-      Just (i, _) | vmag (botCentre level i - eyePos p) <= gaRange -> Just i
+      Just (i, _) | norm (botCentre level i - eyePos p) <= gaRange -> Just i
       _ -> Nothing
 
 -- | Whether a GA press would start a flight now.
@@ -354,7 +354,7 @@ launchCharge p = case p.ga of
   Nothing -> Nothing
 
 -- | Ends GA (and starts the cooldown) for a launch, which may be cancelled while GA is still held.
-launch :: V3 -> PlayerState -> PlayerState
+launch :: Vec -> PlayerState -> PlayerState
 launch v p =
   p
     { vel = v
@@ -369,18 +369,18 @@ press :: Level -> Action -> PlayerState -> PlayerState
 press level a p = case a of
   Jump
     -- Slingshot (6.3): along the look direction at the press, lifted by 'slingLift'.
-    | Just c <- launchCharge p -> launch (lerp slingMin slingMax c *| slingDir p) p
+    | Just c <- launchCharge p -> launch (lerp slingMin slingMax c *^ slingDir p) p
     -- A jump off the ground uses up the stored bhop.
-    | p.grounded -> p{vel = (horizontal p.vel){v3y = jumpVelocity}, grounded = False, bhopStored = False}
+    | p.grounded -> p{vel = withY jumpVelocity (horizontal p.vel), grounded = False, bhopStored = False}
     -- In the air, jump only starts Angelic Descent (while held).
     | otherwise -> p
   Crouch
     -- Superjump (6.3): straight up; the horizontal velocity is dropped.
-    | Just c <- launchCharge p -> (launch (lerp superjumpMin superjumpMax c *| up) p){crouched = True}
+    | Just c <- launchCharge p -> (launch (lerp superjumpMin superjumpMax c *^ up) p){crouched = True}
     -- No crouching in the air.
     | not p.grounded -> p
     -- Crouch is velocity (5.1).
-    | otherwise -> p{crouched = True, vel = p.vel{v3y = min p.vel.v3y (-crouchDownVel)}}
+    | otherwise -> p{crouched = True, vel = withY (min p.vel.y (-crouchDownVel)) p.vel}
   GuardianAngel -> p{gaArmed = isNothing p.ga}
   Beam -> p{beam = fmap (,0) (facingTarget level p beamRange)}
   _ -> p
@@ -412,13 +412,13 @@ tryUncrouch :: Level -> PlayerState -> PlayerState
 tryUncrouch level p
   | not p.crouched || Set.member Crouch p.held = p
   | any (isJust . capsuleContact (capsuleAt standHeight p.pos) . (.poly)) level.solids = p
-  | otherwise = p{crouched = False, vel = p.vel{v3y = max p.vel.v3y crouchUpVel}}
+  | otherwise = p{crouched = False, vel = withY (max p.vel.y crouchUpVel) p.vel}
 
 updateBeam :: Level -> PlayerState -> PlayerState
 updateBeam level p = case p.beam of
   Nothing -> p
   Just (i, lost)
-    | vmag (botCentre level i - eyePos p) <= beamRange && lineOfSight level (eyePos p) i -> p{beam = Just (i, 0)}
+    | norm (botCentre level i - eyePos p) <= beamRange && lineOfSight level (eyePos p) i -> p{beam = Just (i, 0)}
     | lost + tickDt > sightGrace -> p{beam = Nothing}
     | otherwise -> p{beam = Just (i, lost + tickDt)}
 
@@ -449,7 +449,7 @@ updateGa level p = case p.ga of
       c = level.gaCurve
       endGa = p{ga = Nothing, cooldown = gaCooldown}
       bot = botCentre level g.gaBot
-      dist = vmag (bot - centre p)
+      dist = norm (bot - centre p)
       unseen = if lineOfSight level (eyePos p) g.gaBot then 0 else g.gaUnseen + tickDt
       -- Full speed, easing out near the target (6.1).
       pull = min c.gcSpeed (c.gcEase * dist)
@@ -459,7 +459,7 @@ updateGa level p = case p.ga of
       -- window: the direction blends toward the camera forward (6.1).
       toward = normOr g.gaDir (bot - centre p)
       w = c.gcEndBlend * e
-      dir = normOr toward ((1 - w) *| toward + w *| lookDir p)
+      dir = normOr toward ((1 - w) *^ toward + w *^ lookDir p)
 
 {- | Latches GA onto a bot and uses up a GA. The flight starts from the
 player's velocity (6.1).
@@ -486,13 +486,13 @@ startGa level i p =
     }
 
 -- | Moves the velocity toward the target by at most maxDelta.
-approach :: V3 -> V3 -> Double -> V3
+approach :: Vec -> Vec -> Double -> Vec
 approach v target maxDelta
   | m <= maxDelta = target
-  | otherwise = v + (maxDelta / m) *| d
+  | otherwise = v + (maxDelta / m) *^ d
   where
     d = target - v
-    m = vmag d
+    m = norm d
 
 integrate :: Level -> PlayerState -> PlayerState
 integrate level p = case p.ga of
@@ -501,18 +501,18 @@ integrate level p = case p.ga of
     | g.gaCoast -> p{vel = air 0, ga = Just g{gaVel = air 0}}
     -- No steering in GA: the movement keys do nothing until a launch or cancel.
     | otherwise ->
-        let v = approach g.gaVel (g.gaPull *| g.gaDir) (level.gaCurve.gcAccel * tickDt)
+        let v = approach g.gaVel (g.gaPull *^ g.gaDir) (level.gaCurve.gcAccel * tickDt)
          in p{vel = v, ga = Just g{gaVel = v}}
   Nothing
     | p.grounded ->
         let h = horizontal p.vel
             speed = (if p.crouched then crouchSpeed else runSpeed) * backpedal
-         in p{vel = (approach h (speed *| wishDir p) (groundAccel * tickDt)){v3y = p.vel.v3y - gravity * tickDt}}
+         in p{vel = withY (p.vel.y - gravity * tickDt) (approach h (speed *^ wishDir p) (groundAccel * tickDt))}
     | otherwise -> p{vel = air (wishDir p)}
   where
     -- Gravity, Angelic Descent, the drain above the air speed, and Quake-style air control.
     air wish =
-      let vy = p.vel.v3y
+      let vy = p.vel.y
           fall = vy - gravity * tickDt
           descent = -descentFallSpeed
           vy'
@@ -520,24 +520,24 @@ integrate level p = case p.ga of
             | Set.member Jump p.held = vy + (descent - vy) * min 1 (descentEase * tickDt)
             | otherwise = fall
           h0 = horizontal p.vel
-          s0 = vmag h0
+          s0 = norm h0
           h
             | p.launchHeld || s0 <= airMaxSpeed = h0
-            | otherwise = ((airMaxSpeed + (s0 - airMaxSpeed) * (1 - airDrain * tickDt)) / s0) *| h0
+            | otherwise = ((airMaxSpeed + (s0 - airMaxSpeed) * (1 - airDrain * tickDt)) / s0) *^ h0
           -- The movement keys steer at 'airAccel': under the air speed they
           -- push the velocity toward the wished one, never past
           -- 'airMaxSpeed'; above it they only turn it, so faster flights
           -- turn slower. [measured: 5.5 m/s held while turning; at 14 m/s
           -- about 70 deg/s, at 8 m/s about 140 deg/s]
-          s = vmag h
-          turned = approach h (s *| wish) (airAccel * tickDt)
+          s = norm h
+          turned = approach h (s *^ wish) (airAccel * tickDt)
           h'
             | wish == 0 = h
-            | s > airMaxSpeed = if vmag turned < 1e-6 then turned else (s / vmag turned) *| turned
-            | otherwise = approach h (airMaxSpeed *| wish) (airAccel * tickDt)
-       in h'{v3y = vy'}
+            | s > airMaxSpeed = if norm turned < 1e-6 then turned else (s / norm turned) *^ turned
+            | otherwise = approach h (airMaxSpeed *^ wish) (airAccel * tickDt)
+       in withY vy' h'
     -- Walking backwards is slower; diagonals in between.
-    backpedal = 1 - backpedalSlowdown * max 0 (-(vdot (wishDir p) (forwardDir p)))
+    backpedal = 1 - backpedalSlowdown * max 0 (-(dot (wishDir p) (forwardDir p)))
 
 {- | Collide-and-slide in sub-steps short enough that nothing tunnels. Also
 checks the triggers at every sub-step, so fast movement can't skip them.
@@ -546,10 +546,10 @@ Returns whether the player died.
 moveAndCollide :: Level -> PlayerState -> (PlayerState, Bool)
 moveAndCollide level p0 = go n p0{grounded = False}
   where
-    n = max 1 (ceiling (vmag p0.vel * tickDt / maxSubstep)) :: Int
+    n = max 1 (ceiling (norm p0.vel * tickDt / maxSubstep)) :: Int
     go 0 p = (p, False)
     go k p =
-      let moved = p{pos = p.pos + (tickDt / fromIntegral n) *| p.vel}
+      let moved = p{pos = p.pos + (tickDt / fromIntegral n) *^ p.vel}
           (resolved, onGround) = resolve (4 :: Int) moved False
           (triggered, dead) = triggers level onGround resolved
        in if dead then (triggered, True) else go (k - 1) triggered
@@ -561,15 +561,15 @@ moveAndCollide level p0 = go n p0{grounded = False}
             [] -> (p, onGround)
             -- The deepest contact first.
             (d, nrm, mat) : _ ->
-              let vn = vdot p.vel nrm
-                  ground = nrm.v3y >= walkableNormalY
+              let vn = dot p.vel nrm
+                  ground = nrm.y >= walkableNormalY
                   v
                     | vn >= 0 = p.vel
-                    | not ground && -vn > bounceThreshold = p.vel - ((1 + restitution) * vn) *| nrm
-                    | otherwise = p.vel - vn *| nrm
+                    | not ground && -vn > bounceThreshold = p.vel - ((1 + restitution) * vn) *^ nrm
+                    | otherwise = p.vel - vn *^ nrm
                in resolve
                     (iters - 1)
-                    p{pos = p.pos + (d + 1e-5) *| nrm, vel = v, grounded = p.grounded || ground}
+                    p{pos = p.pos + (d + 1e-5) *^ nrm, vel = v, grounded = p.grounded || ground}
                     (onGround || (ground && mat == Ground))
 
 {- | Checkpoints, orbs and kill zones (9). Standing on the ground outside the
@@ -617,8 +617,8 @@ triggers level onGround p
           Refresh -> False
 
 -- | Whether the feet are inside a checkpoint's circle.
-inCircle :: V3 -> Checkpoint -> Bool
-inCircle feet cp = vmag (horizontal (feet - cp.cpCentre)) <= cp.cpRadius
+inCircle :: Vec -> Checkpoint -> Bool
+inCircle feet cp = norm (horizontal (feet - cp.cpCentre)) <= cp.cpRadius
 
 {- | The landing jump (5.2): landing with a bhop stored and jump held jumps
 at once, keeping the horizontal speed, and uses the bhop up.
@@ -628,7 +628,7 @@ landingJump before after
   | before.grounded || not after.grounded = after
   | bhopReady after =
       after
-        { vel = after.vel{v3y = jumpVelocity}
+        { vel = withY jumpVelocity after.vel
         , grounded = False
         , bhopStored = False
         , -- Landing ends a GA that has stopped pulling.

@@ -207,14 +207,14 @@ soundsOf :: PlayerState -> PlayerState -> [Sound]
 soundsOf before after
   | after.deaths > before.deaths = [Death]
   | otherwise =
-      [Land (negate before.vel.v3y) | not before.grounded, after.grounded, before.vel.v3y < -1]
+      [Land (negate before.vel.y) | not before.grounded, after.grounded, before.vel.y < -1]
         ++ [GaStart | isNothing before.ga, isJust after.ga]
         ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
         ++ [CheckpointReached | after.checkpoint > before.checkpoint]
 
 -- | Angelic Descent: jump held in the air with the fall clamped.
 gliding :: PlayerState -> Bool
-gliding p = Set.member Jump p.held && not p.grounded && isNothing p.ga && p.vel.v3y <= 1e-6 - descentFallSpeed
+gliding p = Set.member Jump p.held && not p.grounded && isNothing p.ga && p.vel.y <= 1e-6 - descentFallSpeed
 
 -- * View
 
@@ -237,7 +237,7 @@ frame :: Model -> Render.Frame
 frame m =
   Render.Frame
     { -- A respawn jumps; everything else is interpolated.
-      eye = if vmag (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
+      eye = if norm (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
     , yaw = if m.playing then m.camYaw else m.cur.yaw
     , pitch = if m.playing then m.camPitch else m.cur.pitch
     , target = if isJust m.cur.ga then (.gaBot) <$> m.cur.ga else gaTarget (levelOf m) m.cur
@@ -248,7 +248,7 @@ frame m =
     , gaReady = isNothing m.cur.ga && m.cur.cooldown <= 0 && hasUse m.cur
     }
   where
-    lerpV a b t = a + t *| (b - a)
+    lerpV a b t = a + t *^ (b - a)
 
 hud :: Model -> [View () () Model Msg]
 hud m =

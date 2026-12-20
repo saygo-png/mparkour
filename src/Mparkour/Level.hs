@@ -13,8 +13,6 @@ module Mparkour.Level (
   OrbKind (..),
   Orb (..),
   Level (..),
-  LevelSpec (..),
-  mkLevel,
   botShape,
 ) where
 
@@ -43,7 +41,7 @@ solid m s = Solid{shape = s, material = m, poly = shapePoly s}
 {- | A GA target, floating at its position. Bots have no collision: GA stops
 short of them, and they never block a line of sight.
 -}
-newtype Bot = Bot {botPos :: V3}
+newtype Bot = Bot {botPos :: Vec}
 
 -- | The bot's body as drawn: a diamond centred on its position.
 botShape :: Bot -> Shape
@@ -53,7 +51,7 @@ botShape b = Diamond b.botPos 0.45 0.75
 one (with its required orbs) reaches it.
 -}
 data Checkpoint = Checkpoint
-  { cpCentre :: V3
+  { cpCentre :: Vec
   -- ^ The centre of the circle, on the ground. Also where you respawn.
   , cpRadius :: Double
   , cpGa :: GaLimit
@@ -106,22 +104,12 @@ data OrbKind
   deriving stock (Show, Eq)
 
 data Orb = Orb
-  { orbCentre :: V3
+  { orbCentre :: Vec
   , orbRadius :: Double
   , orbKind :: OrbKind
   }
 
--- | A level as authored.
-data LevelSpec = LevelSpec
-  { specName :: String
-  , specSolids :: [(Material, Shape)]
-  , specBots :: [V3]
-  , specCheckpoints :: [Checkpoint]
-  , specOrbs :: [Orb]
-  , specKillZones :: [Shape]
-  }
-
--- | A level ready to play.
+-- | A level: its solids and triggers.
 data Level = Level
   { levelName :: String
   , solids :: [Solid]
@@ -131,15 +119,3 @@ data Level = Level
   , killZones :: [Solid]
   , gaCurve :: GaCurve
   }
-
-mkLevel :: LevelSpec -> Level
-mkLevel s =
-  Level
-    { levelName = s.specName
-    , solids = map (uncurry solid) s.specSolids
-    , bots = map Bot s.specBots
-    , checkpoints = s.specCheckpoints
-    , orbs = s.specOrbs
-    , killZones = map (solid Stone) s.specKillZones
-    , gaCurve = defaultGaCurve
-    }

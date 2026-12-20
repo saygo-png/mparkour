@@ -82,7 +82,7 @@ data Scene3D = Scene3D
   , wand :: Wand
   , beam :: Mesh
   -- ^ The beam from the wand's tip to the beamed bot: a stretched cylinder.
-  , bots :: [V3]
+  , bots :: [Vec]
   , size :: IORef (Int, Int)
   }
 
@@ -95,7 +95,7 @@ data CheckpointView = CheckpointView
 
 -- | What one frame shows.
 data Frame = Frame
-  { eye :: V3
+  { eye :: Vec
   , yaw :: Double
   , pitch :: Double
   , target :: Maybe Int
@@ -127,7 +127,7 @@ setup level canvas = do
   setField scene "fog" =<< new Fog "Fog" (bg, 70 :: Double, 280 :: Double)
   hemi <- new HemisphereLight "HemisphereLight" (0xfbf1c7 :: Int, bg, 2.0 :: Double)
   sun <- new DirectionalLight "DirectionalLight" (0xfbf1c7 :: Int, 1.4 :: Double)
-  setPosition sun (v3 0.4 1 0.25)
+  setPosition sun (V3 0.4 1 0.25)
   add scene hemi
   add scene sun
 
@@ -161,8 +161,8 @@ setup level canvas = do
     (Material.depthWrite .= False) circle
     geo <- new BufferGeometry "CircleGeometry" (c.cpRadius, 48 :: Int)
     m <- Mesh.new (geo, circle)
-    setPosition m (c.cpCentre + v3 0 0.03 0)
-    setQuaternion m (axisAngle (v3 1 0 0) (-(pi / 2)))
+    setPosition m (c.cpCentre + V3 0 0.03 0)
+    setQuaternion m (axisAngle (V3 1 0 0) (-(pi / 2)))
     add scene m
     (wall, wallMaterial) <- fadingWall c.cpRadius
     setPosition wall c.cpCentre
@@ -206,18 +206,18 @@ srgb = "srgb"
 add :: (Object3D parent, Object3D child) => parent -> child -> IO ()
 add parent child = call_ parent "add" . (: []) =<< toJSVal child
 
-setPosition :: (Object3D o) => o -> V3 -> IO ()
-setPosition o (Vector3 x y z) = do
+setPosition :: (Object3D o) => o -> Vec -> IO ()
+setPosition o (V3 x y z) = do
   p <- o ! "position"
   call_ p "set" (x, y, z)
 
-setQuaternion :: (Object3D o) => o -> Quat -> IO ()
-setQuaternion o (Quat x y z w) = do
+setQuaternion :: (Object3D o) => o -> Quaternion Double -> IO ()
+setQuaternion o (Quaternion w (V3 x y z)) = do
   q <- o ! "quaternion"
   call_ q "set" (x, y, z, w)
 
-setScale :: (Object3D o) => o -> V3 -> IO ()
-setScale o (Vector3 x y z) = do
+setScale :: (Object3D o) => o -> Vec -> IO ()
+setScale o (V3 x y z) = do
   s <- o ! "scale"
   call_ s "set" (x, y, z)
 
@@ -256,14 +256,14 @@ gridTexture = do
       mapM_ Canvas.fillRect rects
 
 -- | A mesh of convex polygons (fanned into triangles), with flat face normals.
-polygonMesh :: (Material.Material m) => [[V3]] -> m -> IO Mesh
+polygonMesh :: (Material.Material m) => [[Vec]] -> m -> IO Mesh
 polygonMesh faces mat = do
   let tris = [(n, [a, b, c]) | face@(a : rest) <- faces, let n = faceNormal face, (b, c) <- zip rest (drop 1 rest)]
-      coords (Vector3 x y z) = [x, y, z]
+      coords (V3 x y z) = [x, y, z]
       positions = concat [concatMap coords vs | (_, vs) <- tris]
       normals = concat [concat (replicate 3 (coords n)) | (n, _) <- tris]
       -- Texture coordinates from the world's x and z, one unit per 10 m.
-      uvs = concat [[x / 10, -(z / 10)] | (_, vs) <- tris, Vector3 x _ z <- vs]
+      uvs = concat [[x / 10, -(z / 10)] | (_, vs) <- tris, V3 x _ z <- vs]
   geo <- new BufferGeometry "BufferGeometry" ()
   forM_ [("position", 3, positions), ("normal", 3, normals), ("uv", 2, uvs)] $ \(name, itemSize, xs) -> do
     attr <- new id "Float32BufferAttribute" . (,itemSize :: Int) =<< toJSVal xs
@@ -271,10 +271,10 @@ polygonMesh faces mat = do
   call_ geo "computeBoundingSphere" ()
   Mesh.new (geo, mat)
   where
-    faceNormal (a : b : c : _) = vnormalise (vcross (b - a) (c - a))
+    faceNormal (a : b : c : _) = normalize (cross (b - a) (c - a))
     faceNormal _ = up
 
-sphere :: (Material.Material m) => V3 -> Double -> m -> IO Mesh
+sphere :: (Material.Material m) => Vec -> Double -> m -> IO Mesh
 sphere centre r mat = do
   -- Finely tessellated: these are trigger volumes, drawn as the sphere they trigger on.
   geo <- new BufferGeometry "SphereGeometry" (r, 32 :: Int, 20 :: Int)
@@ -310,7 +310,7 @@ diamond. It depth-tests against the crystal, so it only shows around it.
 botGlow :: IO Sprite
 botGlow = do
   (s, _) <- glowSprite [(0, rgba 250 189 47 0.4), (0.3, rgba 250 189 47 0.22), (1, rgba 250 189 47 0)]
-  setScale s (v3 1.9 2.5 1)
+  setScale s (V3 1.9 2.5 1)
   pure s
 
 {- | The wall of an open cylinder standing on a checkpoint's circle: the
@@ -353,21 +353,21 @@ data Wand = Wand
   , tip :: Sprite
   -- ^ The glow on the tip, shown while GA is ready. The beam starts here.
   , tipMaterial :: SpriteMaterial
-  , turn :: IORef Quat
+  , turn :: IORef (Quaternion Double)
   , glow :: IORef Double
   -- ^ The tip glow's opacity: it fades in and out.
   }
 
 -- | Where the wand is held, in the camera's space: just past the bottom-right corner.
-wandBase :: V3
-wandBase = v3 0.82 (-0.52) (-0.55)
+wandBase :: Vec
+wandBase = V3 0.82 (-0.52) (-0.55)
 
 wandLength :: Double
 wandLength = 0.62
 
 -- | The wand's rotation with no target: reaching in toward the middle of the view.
-wandRest :: Quat
-wandRest = fromUnitVectors up (vnormalise (v3 0.3 (-0.17) (-0.85) - wandBase))
+wandRest :: Quaternion Double
+wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
 
 makeWand :: IO Wand
 makeWand = do
@@ -380,14 +380,14 @@ makeWand = do
   add wiggle main
   forM_ [(0.3, 0.7, 0.12), (0.42, -0.8, 0.1), (0.5, 0.5, 0.07)] $ \(y, angle, len) -> do
     twig <- stick 0.007 0.003 len
-    setPosition twig (v3 0 y 0)
+    setPosition twig (V3 0 y 0)
     rot <- twig ! "rotation"
     setField rot "z" (angle :: Double)
     setField rot "y" (y * 9)
     add main twig
   (tip, tipMaterial) <- glowSprite [(0, rgba 255 236 170 1), (0.2, rgba 250 189 47 0.8), (0.5, rgba 250 189 47 0.25), (1, rgba 250 189 47 0)]
-  setScale tip (v3 0.11 0.11 1)
-  setPosition tip (v3 0 wandLength 0)
+  setScale tip (V3 0.11 0.11 1)
+  setPosition tip (V3 0 wandLength 0)
   setVisible tip False
   add main tip
   setPosition group wandBase
@@ -454,20 +454,20 @@ draw s f = do
 
   -- The wand turns to point at the target, or back to rest.
   let toView p = rotate (conjugate view) (p - f.eye)
-      aim = maybe wandRest (\i -> fromUnitVectors up (vnormalise (toView (bot i) - wandBase))) f.target
+      aim = maybe wandRest (\i -> fromUnitVectors up (normalize (toView (bot i) - wandBase))) f.target
   turn <- ease s.wand.turn slerp aim
   setQuaternion s.wand.group turn
 
   -- The beam, from the wand's tip to the beamed bot.
   case f.beamed of
     Just i -> do
-      let tipInView = wandBase + rotate turn (rotate (axisAngle (v3 0 0 1) wiggle) (v3 0 wandLength 0))
+      let tipInView = wandBase + rotate turn (rotate (axisAngle (V3 0 0 1) wiggle) (V3 0 wandLength 0))
           from = f.eye + rotate view tipInView
           d = bot i - from
-          len = vmag d
-      setPosition s.beam (from + 0.5 *| d)
-      setScale s.beam (v3 0.035 len 0.035)
-      setQuaternion s.beam (fromUnitVectors up (d |/ len))
+          len = norm d
+      setPosition s.beam (from + 0.5 *^ d)
+      setScale s.beam (V3 0.035 len 0.035)
+      setQuaternion s.beam (fromUnitVectors up (d ^/ len))
       setVisible s.beam True
     Nothing -> setVisible s.beam False
 
