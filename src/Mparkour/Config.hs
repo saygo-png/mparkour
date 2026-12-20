@@ -35,17 +35,31 @@ crouchSpeed = 3
 -- | How fast the ground velocity approaches the wished velocity (also the friction).
 groundAccel = 60
 
--- | Quake-style air control: acceleration along the wished direction, only up to 'airMaxSpeed'.
-airAccel = 40
+-- | Quake-style air control: acceleration along the wished direction, only up to 'airMaxSpeed'. [measured]
+airAccel = 19
 
-airMaxSpeed = 6.5
+airMaxSpeed = 5.5
+
+{- | Horizontal air speed above 'airMaxSpeed' drains back toward it at this
+rate (per second), except while GA is still held after a launch. [measured]
+-}
+airDrain :: Double
+airDrain = 2
+
+-- | Walking backwards is this much slower; diagonals scale with how far back they point. [measured]
+backpedalSlowdown :: Double
+backpedalSlowdown = 0.1
 
 gravity, jumpVelocity, descentFallSpeed :: Double
 gravity = 17.6
 jumpVelocity = 5.8
 
--- | Angelic Descent: holding jump in the air clamps the fall speed.
+-- | Angelic Descent: holding jump in the air eases the fall speed to this. [measured]
 descentFallSpeed = 2
+
+-- | How fast Angelic Descent pulls the fall speed to 'descentFallSpeed' (per second). [measured]
+descentEase :: Double
+descentEase = 20
 
 {- | Crouch press sets @vel.y = min vel.y (-crouchDownVel)@, uncrouch sets
 @vel.y = max vel.y crouchUpVel@ (5.1).
@@ -75,32 +89,30 @@ maxSubstep = 0.2
 
 -- * Guardian Angel
 
-gaRange, gaSpeed, gaAccel, gaCooldown, gaLinger, gaArriveDistance :: Double
+gaRange, gaSpeed, gaAccel, gaCooldown, gaEase, gaRelease :: Double
 gaRange = 30
-gaSpeed = 20
 
-{- | High, so GA reaches full speed in a few ticks while still blending from the
+-- | Flight speed. [measured: 17 m/s]
+gaSpeed = 17
+
+{- | How fast the velocity turns toward the flight direction. High: GA is at
+full speed within a few ticks (one log sample) while still blending from the
 velocity the player had.
 -}
-gaAccel = 140
+gaAccel = 400
 
 gaCooldown = 1.5
 
-gaLinger = 0.3
-
-{- | GA stops when the player's centre is this close to the bot's centre, and
-then brakes at 'gaStopAccel': it gets close to the bot, never into it.
+{- | Ease-out near the target: the flight speed is @min gaSpeed (gaEase * distance)@,
+so it starts slowing about @gaSpeed / gaEase@ metres out. [measured: 2.5/s]
 -}
-gaArriveDistance = 3.2
+gaEase = 2.5
 
-gaStopAccel :: Double
-gaStopAccel = 200
-
-{- | The dip at the end of a GA: in the end window the aim point sinks up to
-this far below the bot, so the flight curves under it.
+{- | Once the eased speed falls below this, GA stops pulling: the player keeps
+their velocity and falls (the dip), still in GA until they land, release or
+launch. [measured: about 7 m/s]
 -}
-gaDip :: Double
-gaDip = 1.6
+gaRelease = 7
 
 -- | The cone around the crosshair in which a bot counts as faced (cosine of the half angle).
 facingCosine :: Double
@@ -118,29 +130,20 @@ chargeRate :: Double
 chargeRate = 1 / 1.2
 
 -- | Slingshot and superjump launch speeds at empty and full charge.
-slingMin, slingMax, superjumpMin, superjumpMax, superjumpNudge :: Double
-slingMin = 13
-slingMax = 24
--- A superjump always goes higher than a slingshot looking straight up.
-superjumpMin = 15
-superjumpMax = 27
-superjumpNudge = 3
+slingMin, slingMax, superjumpMin, superjumpMax :: Double
+slingMin = 11
+slingMax = 19
+superjumpMin = 9
+superjumpMax = 22
 
-{- | After a launch, releasing GA within this time cancels the boost, leaving
-'boostCancelFactor' of the velocity.
+{- | A slingshot goes this much higher than the look direction (radians),
+capped at straight up. [measured: about 30 degrees]
 -}
-boostTime, boostCancelFactor :: Double
-boostTime = 0.25
-boostCancelFactor = 0.3
-
--- | Cancel GA keeps this fraction of the speed along the flight direction, and at least 'cancelMinSpeed'.
-cancelFactor, cancelMinSpeed :: Double
-cancelFactor = 0.5
-cancelMinSpeed = 3
+slingLift :: Double
+slingLift = 30 * pi / 180
 
 {- | After Cancel GA, a jump or crouch within this time still launches, with
-the charge GA had (Cancel GA Slingshot / Superjump). No GA is held, so there
-is no boost to cancel. [HYP]
+the charge GA had (Cancel GA Slingshot / Superjump). [HYP]
 -}
 launchGrace :: Double
 launchGrace = 0.06
