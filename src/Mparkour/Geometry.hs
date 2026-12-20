@@ -39,6 +39,7 @@ module Mparkour.Geometry (
   pointSegmentDistance,
 ) where
 
+import Data.List (zipWith4)
 import Data.Vector.Class (vdot, vmag, vnormalise, (*|), (|*), (|/))
 import Data.Vector.V3 (Vector3 (..), vcross)
 
@@ -111,8 +112,8 @@ mkPoly :: [[V3]] -> Poly
 mkPoly faces =
   Poly
     { pFaces = map face faces
-    , polyMin = foldr1 (vzipWith min) allVerts
-    , polyMax = foldr1 (vzipWith max) allVerts
+    , polyMin = foldr1 vmin allVerts
+    , polyMax = foldr1 vmax allVerts
     }
   where
     allVerts = concat faces
@@ -121,15 +122,18 @@ mkPoly faces =
       let c = sum vs0 |/ fromIntegral (length vs0)
           n0 = newell vs0
           (vs, n) = if vdot n0 (c - centroid) < 0 then (reverse vs0, negate n0) else (vs0, n0)
-       in Face{fNormal = n, fOffset = vdot n c, fVerts = vs, fEdges = zip vs (drop 1 vs ++ take 1 vs)}
+       in Face{fNormal = n, fOffset = vdot n c, fVerts = vs, fEdges = zip vs (rotateList vs)}
     -- Newell's method: the polygon's normal, robust for any planar polygon.
     newell vs =
       vnormalise . sum $
         zipWith
           (\(Vector3 x1 y1 z1) (Vector3 x2 y2 z2) -> Vector3 ((y1 - y2) * (z1 + z2)) ((z1 - z2) * (x1 + x2)) ((x1 - x2) * (y1 + y2)))
           vs
-          (drop 1 vs ++ take 1 vs)
-    vzipWith f (Vector3 a b c) (Vector3 x y z) = Vector3 (f a x) (f b y) (f c z)
+          (rotateList vs)
+
+-- | Each corner's successor round a polygon: the list from its second element on, then the first.
+rotateList :: [a] -> [a]
+rotateList xs = drop 1 xs ++ take 1 xs
 
 rotateY :: Double -> V3 -> V3
 rotateY a (Vector3 x y z) = Vector3 (c * x + s * z) y (c * z - s * x)
@@ -139,8 +143,8 @@ rotateY a (Vector3 x y z) = Vector3 (c * x + s * z) y (c * z - s * x)
 
 shapePoly :: Shape -> Poly
 shapePoly = \case
-  Box centre (Vector3 hx hy hz) yaw ->
-    let c sx sy sz = centre + rotateY yaw (Vector3 (sx * hx) (sy * hy) (sz * hz))
+  Box centre half yaw ->
+    let c = boxCorner centre half yaw
      in mkPoly
           [ [c 1 (-1) (-1), c 1 1 (-1), c 1 1 1, c 1 (-1) 1]
           , [c (-1) (-1) (-1), c (-1) (-1) 1, c (-1) 1 1, c (-1) 1 (-1)]
@@ -149,8 +153,8 @@ shapePoly = \case
           , [c (-1) (-1) 1, c 1 (-1) 1, c 1 1 1, c (-1) 1 1]
           , [c (-1) (-1) (-1), c (-1) 1 (-1), c 1 1 (-1), c 1 (-1) (-1)]
           ]
-  Ramp centre (Vector3 hx hy hz) yaw ->
-    let c sx sy sz = centre + rotateY yaw (Vector3 (sx * hx) (sy * hy) (sz * hz))
+  Ramp centre half yaw ->
+    let c = boxCorner centre half yaw
      in mkPoly
           [ [c (-1) (-1) (-1), c 1 (-1) (-1), c 1 (-1) 1, c (-1) (-1) 1]
           , [c (-1) (-1) 1, c 1 (-1) 1, c 1 1 1, c (-1) 1 1]
@@ -162,18 +166,18 @@ shapePoly = \case
     let ring y = [centre + Vector3 (r * cos a) y (r * sin a) | i <- [0 .. n - 1], let a = 2 * pi * fromIntegral i / fromIntegral n]
         bottom = ring (-hh)
         top = ring hh
-        sides = zipWith4 (\a b c d -> [a, b, c, d]) bottom (rot bottom) (rot top) top
+        sides = zipWith4 (\a b c d -> [a, b, c, d]) bottom (rotateList bottom) (rotateList top) top
      in mkPoly (top : reverse bottom : sides)
   Diamond centre r hh ->
     let t = centre + Vector3 0 hh 0
         b = centre - Vector3 0 hh 0
         ring = [centre + Vector3 (r * cos a) 0 (r * sin a) | i <- [0 :: Int .. 3], let a = pi / 2 * fromIntegral i]
-        pairs = zip ring (rot ring)
+        pairs = zip ring (rotateList ring)
      in mkPoly ([[t, p, q] | (p, q) <- pairs] ++ [[b, q, p] | (p, q) <- pairs])
-  where
-    rot xs = drop 1 xs ++ take 1 xs
-    zipWith4 f (a : as) (b : bs) (c : cs) (d : ds) = f a b c d : zipWith4 f as bs cs ds
-    zipWith4 _ _ _ _ _ = []
+
+-- | A corner of a box turned about the vertical: each sign picks a side along x, y and z.
+boxCorner :: V3 -> V3 -> Double -> Double -> Double -> Double -> V3
+boxCorner centre (Vector3 hx hy hz) yaw sx sy sz = centre + rotateY yaw (Vector3 (sx * hx) (sy * hy) (sz * hz))
 
 closestOnSegment :: V3 -> V3 -> V3 -> V3
 closestOnSegment a b p

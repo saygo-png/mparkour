@@ -20,6 +20,7 @@ module Input (
 import Control.Monad (unless, void, when)
 import Data.IORef
 import Data.List (isInfixOf)
+import Data.Maybe (isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Miso.DSL hiding (call, new, (!!))
@@ -82,27 +83,18 @@ install = do
         call_ target "addEventListener" (name :: MisoString, cb)
       key pressed e = do
         isLocked <- readIORef input.locked
-        code <- fromJSValUnchecked =<< e ! "code"
-        isRepeat <- fromJSValUnchecked =<< e ! "repeat"
+        code <- get e "code"
+        isRepeat <- get e "repeat"
         held <- atomicModifyIORef' input.down $ \ks ->
           let ks' = (if pressed then Set.insert else Set.delete) code ks in (ks', ks')
-        let chord =
-              pressed
-                && not isRepeat
-                && code `elem` ["KeyF", "KeyE", "ShiftLeft", "ShiftRight"]
-                && all (`Set.member` held) ["KeyF", "KeyE"]
-                && any (`Set.member` held) ["ShiftLeft", "ShiftRight"]
-        case keyAction code of
-          Just a | isLocked -> do
-            call_ e "preventDefault" ()
-            when (not isRepeat) $ push input e (RawEvent (if pressed then Press a else Release a))
-          _ | code == "KeyR" && pressed && isLocked && not isRepeat -> push input e (RawEvent Respawn)
-          _ -> pure ()
-        when (chord && isLocked) $ push input e RestartKey
+        when isLocked $ do
+          -- Game keys don't reach the browser (Space would scroll).
+          when (isJust (keyAction code)) $ call_ e "preventDefault" ()
+          unless isRepeat $ mapM_ (push input e) (keyEvents pressed code held)
       button pressed e = do
         isLocked <- readIORef input.locked
-        b <- fromJSValUnchecked =<< e ! "button"
-        when (isLocked && b == (0 :: Int)) $ push input e (RawEvent (if pressed then Press Beam else Release Beam))
+        b <- get e "button"
+        when (isLocked && b == (0 :: Int)) $ push input e (RawEvent (pressOrRelease pressed Beam))
   listen win "keydown" (key True)
   listen win "keyup" (key False)
   listen win "mousedown" (button True)
@@ -110,13 +102,12 @@ install = do
   listen win "mousemove" $ \e -> do
     isLocked <- readIORef input.locked
     when isLocked $ do
-      dx <- fromJSValUnchecked =<< e ! "movementX"
-      dy <- fromJSValUnchecked =<< e ! "movementY"
+      dx <- get e "movementX"
+      dy <- get e "movementY"
       s <- readIORef input.sensitivity
-      modifyIORef' input.look $ \(y, p) ->
-        (wrap (y - dx * s), max (-limit) (min limit (p - dy * s)))
+      (y, p) <- atomicModifyIORef' input.look $ \(y, p) ->
+        let turned = (wrap (y - dx * s), max (-limit) (min limit (p - dy * s))) in (turned, turned)
       t <- eventTime e
-      (y, p) <- readIORef input.look
       -- Consecutive look changes collapse into the latest one.
       modifyIORef' input.queue $ \case
         Raw{rawKind = RawEvent Look} : rest -> Raw t (RawEvent Look) y p : rest
@@ -134,6 +125,21 @@ install = do
       | a > pi = a - 2 * pi
       | a < -pi = a + 2 * pi
       | otherwise = a
+
+pressOrRelease :: Bool -> Action -> EventKind
+pressOrRelease pressed = if pressed then Press else Release
+
+{- | What a key press or release (not a repeat) means, given the keys held
+now: a game action, R to respawn, and the Shift + F + E restart chord,
+completed by any of its keys.
+-}
+keyEvents :: Bool -> MisoString -> Set MisoString -> [RawKind]
+keyEvents pressed code held =
+  [RawEvent (pressOrRelease pressed a) | Just a <- [keyAction code]]
+    ++ [RawEvent Respawn | pressed, code == "KeyR"]
+    ++ [RestartKey | pressed, code `elem` ["KeyF", "KeyE", "ShiftLeft", "ShiftRight"], chordHeld]
+  where
+    chordHeld = all (`Set.member` held) ["KeyF", "KeyE"] && any (`Set.member` held) ["ShiftLeft", "ShiftRight"]
 
 push :: Input -> JSVal -> RawKind -> IO ()
 push input e kind = do

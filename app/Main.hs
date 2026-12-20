@@ -10,6 +10,7 @@ views; the 3D scene is drawn on a canvas with three.js.
 -}
 module Main (main) where
 
+import Data.Fixed (divMod')
 import Data.IORef
 import Data.List (partition)
 import Data.Map qualified as Map
@@ -26,7 +27,7 @@ import Miso.Html.Element qualified as Html
 import Miso.Html.Event
 import Miso.Html.Property
 import Miso.String (MisoString, fromMisoString, ms)
-import Mparkour.Config (descentFallSpeed, gaCooldown, simRate, tickMs)
+import Mparkour.Config (descentFallSpeed, gaCooldown, tickMs)
 import Mparkour.Course (course)
 import Mparkour.Geometry
 import Mparkour.Level
@@ -156,13 +157,13 @@ stepFrame t raws m0 =
 runTicks :: Model -> Model
 runTicks m0 = finish (go m0 (0 :: Int))
   where
-    due m = fromIntegral (m.simTick + 1) * tickMs <= m.simClock
+    -- When the next tick ends, on the run clock.
+    tickEnd m = fromIntegral (m.simTick + 1) * tickMs
     go m n
-      | not (due m) = m
+      | tickEnd m > m.simClock = m
       | n >= maxTicksPerFrame = m{simClock = fromIntegral m.simTick * tickMs}
       | otherwise =
-          let end = fromIntegral (m.simTick + 1) * tickMs
-              (now, later) = partition ((< end) . (.evTime)) m.pending
+          let (now, later) = partition ((< tickEnd m) . (.evTime)) m.pending
               next = tickPlayer (levelOf m) now m.cur
            in go
                 m
@@ -175,14 +176,14 @@ runTicks m0 = finish (go m0 (0 :: Int))
                   }
                 (n + 1)
     finish m =
-      m
-        { alpha = max 0 (min 1 ((m.simClock - fromIntegral m.simTick * tickMs) / tickMs))
-        , best = case m.cur.finishedAt of
-            Just ticks
-              | isJust m.cur.finishedAt && not (isJust m.prev.finishedAt) ->
-                  let s = fromIntegral ticks / simRate in Just (maybe s (min s) m.best)
-            _ -> m.best
-        }
+      let time = runSeconds m.cur
+       in m
+            { alpha = max 0 (min 1 ((m.simClock - fromIntegral m.simTick * tickMs) / tickMs))
+            , best = case (m.prev.finishedAt, m.cur.finishedAt) of
+                -- Just finished.
+                (Nothing, Just _) -> Just (maybe time (min time) m.best)
+                _ -> m.best
+            }
 
 -- | The course, with the GA curve from the tuning panel.
 levelOf :: Model -> Level
@@ -276,8 +277,11 @@ hud m =
       Nothing -> 1 - p.cooldown / gaCooldown
     hintText = (course.checkpoints !! p.checkpoint).cpHint
 
+-- | Minutes and seconds, to the hundredth.
 clock :: Double -> String
-clock s = printf "%d:%05.2f" (floor (s / 60) :: Int) (s - 60 * fromIntegral (floor (s / 60) :: Int))
+clock s = printf "%d:%05.2f" minutes seconds
+  where
+    (minutes, seconds) = s `divMod'` 60 :: (Int, Double)
 
 menu :: Model -> View () () Model Msg
 menu m =
