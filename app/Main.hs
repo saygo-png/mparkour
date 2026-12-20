@@ -12,7 +12,7 @@ module Main (main) where
 
 import Data.Fixed (divMod')
 import Data.IORef
-import Data.List (partition)
+import Data.List (partition, (!?))
 import Data.Map qualified as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as Set
@@ -73,7 +73,7 @@ data Msg
   | Play
   | SetPriority TargetPriority
   | SetSensitivity MisoString
-  | SetCurve Int MisoString
+  | SetCurve Knob MisoString
   | ResetCurve
   | Restart
 
@@ -127,7 +127,7 @@ updateModel input audio = \case
     let v = fromMisoString s
     modify (\m -> m{sensitivity = v})
     sync_ (Input.setSensitivity input (v / 1000))
-  SetCurve i s -> modify (\m -> m{curve = (snd (curveKnobs !! i)).knobSet (fromMisoString s) m.curve})
+  SetCurve k s -> modify (\m -> m{curve = k.knobSet (fromMisoString s) m.curve})
   ResetCurve -> modify (\m -> m{curve = defaultGaCurve})
   Restart -> modify restart
 
@@ -140,7 +140,7 @@ stepFrame t raws m0 =
       }
   where
     frameMs = maybe 0 (t -) m0.lastFrame
-    m1 = foldl handle m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock} raws
+    m1 = foldl' handle m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock} raws
     -- An event's time on the run clock: how long before this frame it
     -- happened. It can't land in a tick that already ran.
     runTime m r = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
@@ -177,12 +177,13 @@ runTicks m0 = finish (go m0 (0 :: Int))
                 (n + 1)
     finish m =
       let time = runSeconds m.cur
+          justFinished = isNothing m.prev.finishedAt && isJust m.cur.finishedAt
        in m
-            { alpha = max 0 (min 1 ((m.simClock - fromIntegral m.simTick * tickMs) / tickMs))
-            , best = case (m.prev.finishedAt, m.cur.finishedAt) of
-                -- Just finished.
-                (Nothing, Just _) -> Just (maybe time (min time) m.best)
-                _ -> m.best
+            { alpha = clamp01 ((m.simClock - fromIntegral m.simTick * tickMs) / tickMs)
+            , best =
+                if justFinished
+                  then Just (maybe time (min time) m.best)
+                  else m.best
             }
 
 -- | The course, with the GA curve from the tuning panel.
@@ -264,9 +265,9 @@ hud m =
     -- the cooldown filling back up otherwise.
     div_
       [class_ ("gameter " <> if isJust p.ga then "charge" else if p.cooldown > 0 then "cooldown" else "ready")]
-      [div_ [class_ "fill", CSS.style_ [CSS.height (ms (round (100 * max 0 (min 1 gaFill)) :: Int) <> "%")]] []]
+      [div_ [class_ "fill", CSS.style_ [CSS.height (ms (round (100 * clamp01 gaFill) :: Int) <> "%")]] []]
   ]
-    ++ [div_ [class_ "gaunlimited"] [text "∞"] | isNothing p.gaLeft]
+    ++ [div_ [class_ "gaunlimited"] [text "∞"] | p.gaLeft == Unlimited]
     ++ [ div_ [class_ "hint"] [text (ms hintText)]
        ]
     ++ [div_ [class_ "finished"] [text ("Finished in " <> ms (clock (runSeconds p)) <> ". Free mode: the ground is safe and GA is unlimited. Shift + F + E to run again")] | isJust p.finishedAt]
@@ -275,7 +276,7 @@ hud m =
     gaFill = case p.ga of
       Just g -> g.gaCharge
       Nothing -> 1 - p.cooldown / gaCooldown
-    hintText = (course.checkpoints !! p.checkpoint).cpHint
+    hintText = maybe "" (.cpHint) (course.checkpoints !? p.checkpoint)
 
 -- | Minutes and seconds, to the hundredth.
 clock :: Double -> String
@@ -348,10 +349,10 @@ tuning m =
                   , max_ (ms (show k.hi))
                   , step_ (ms (show k.stepBy))
                   , value_ (ms (show (k.knobGet m.curve)))
-                  , onInput (SetCurve i)
+                  , onInput (SetCurve k)
                   ]
               ]
-            | (i, (_, k)) <- zip [0 ..] curveKnobs
+            | (_, k) <- curveKnobs
             ]
         )
     , button_ [onClick ResetCurve] [text "Reset"]

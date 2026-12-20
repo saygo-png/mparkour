@@ -390,7 +390,7 @@ freeMode = do
   assertBool "finished" (isJust final.finishedAt)
   assertBool "walked far past the finish" (any (\p -> p.grounded && hdist p.pos (V3 0 0 (-6)) > 6) states)
   assertEqual "no deaths" 0 final.deaths
-  assertEqual "unlimited GA, also after R" Nothing final.gaLeft
+  assertEqual "unlimited GA, also after R" Unlimited final.gaLeft
 
 -- | A flat ground route: start circle, a bot ahead, the next circle far away.
 bhopScene :: [(Material, Shape)] -> Level
@@ -413,7 +413,7 @@ gaCancelBhop = do
   let states = run (bhopScene []) cancelScript 3.5
       hops = landingJumps states
   assertBool "bhopped on landing" (not (null hops))
-  assertEqual "no death on that landing" 0 ((states !! (head hops + 1)).deaths)
+  assertEqual "no death on that landing" 0 (states !! (head hops + 1)).deaths
 
 -- | Only one: the next landing, jump still held, is a death.
 oneBhopOnly :: Assertion
@@ -457,7 +457,7 @@ airTurnKeepsSpeed = do
       final = horizontal (last states).vel
   printf "    horizontal speed: max %.2f, final velocity (%.2f, %.2f)\n" (maximum speeds) final.x final.z
   assertBool "never faster than the air speed" (maximum speeds <= airMaxSpeed + 1e-9)
-  assertBool "now moving left" (final.x < -0.9 * airMaxSpeed)
+  assertBool "now moving left" (final.x < -(0.9 * airMaxSpeed))
 
 {- | Above the air speed, strafing turns the velocity without changing its
 size: at 14.3 m/s (GA held, no drain) about 70 deg/s was measured.

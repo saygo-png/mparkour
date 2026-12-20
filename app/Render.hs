@@ -10,7 +10,7 @@ bots, two grids on the ground, and one small mesh per orb, checkpoint and
 marker.
 
 Where things go in the view (the camera, the wand turning toward a bot, the
-beam from its tip) is worked out here in Haskell with "Mparkour.Rotation";
+beam from its tip) is worked out here in Haskell with "Mparkour.Math";
 three.js only gets the results.
 
 The palette is gruvbox dark.
@@ -24,6 +24,7 @@ module Render (
 
 import Control.Monad (forM, forM_, unless, when)
 import Data.IORef
+import Data.List ((!?))
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Miso.CSS.Color (Color, hex, rgba)
@@ -353,7 +354,7 @@ data Wand = Wand
   , tip :: Sprite
   -- ^ The glow on the tip, shown while GA is ready. The beam starts here.
   , tipMaterial :: SpriteMaterial
-  , turn :: IORef (Quaternion)
+  , turn :: IORef Quaternion
   , glow :: IORef Double
   -- ^ The tip glow's opacity: it fades in and out.
   }
@@ -434,10 +435,8 @@ draw s f = do
 
   -- The wand wiggles for a moment when a GA starts, and the target's crystal
   -- wiggles with it, in step, as if the wand moved it.
-  let wiggle = case f.sinceGa of
-        Just t | t < 0.45 -> sin (t * 45) * 0.3 * (1 - t / 0.45)
-        _ -> 0
-      bot = (s.bots !!)
+  let wiggle = maybe 0 (\t -> if t < 0.45 then sin (t * 45) * 0.3 * (1 - t / 0.45) else 0) f.sinceGa
+      bot = (s.bots !?)
   wiggleRot <- s.wand.wiggle ! "rotation"
   setField wiggleRot "z" wiggle
   forM_ (zip [0 ..] s.botMeshes) $ \(i, (m, glow)) -> do
@@ -454,16 +453,16 @@ draw s f = do
 
   -- The wand turns to point at the target, or back to rest.
   let toView p = rotate (conjugate view) (p - f.eye)
-      aim = maybe wandRest (\i -> fromUnitVectors up (normalize (toView (bot i) - wandBase))) f.target
+      aim = maybe wandRest (\b -> fromUnitVectors up (normalize (toView b - wandBase))) (bot =<< f.target)
   turn <- ease s.wand.turn slerp aim
   setQuaternion s.wand.group turn
 
   -- The beam, from the wand's tip to the beamed bot.
-  case f.beamed of
-    Just i -> do
+  case bot =<< f.beamed of
+    Just b -> do
       let tipInView = wandBase + rotate turn (rotate (axisAngle (V3 0 0 1) wiggle) (V3 0 wandLength 0))
           from = f.eye + rotate view tipInView
-          d = bot i - from
+          d = b - from
           len = norm d
       setPosition s.beam (from + 0.5 *^ d)
       setScale s.beam (V3 0.035 len 0.035)
