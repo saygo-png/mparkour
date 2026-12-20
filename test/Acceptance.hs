@@ -40,6 +40,7 @@ main =
       , testCase "superjump_vs_upward_sling" superjumpBeatsSling
       , testCase "ga_limit" gaLimit
       , testCase "respawn_key" respawnKey
+      , testCase "free_mode_after_finish" freeMode
       , testCase "ga_buffer" gaBuffer
       , testCase "ga_stops_short_with_a_dip" gaStopsShort
       , testCase "bots_have_no_collision" botsNoCollision
@@ -372,6 +373,20 @@ groundRespawns = do
   assertBool' "safe inside the circle" (all (\p -> p.deaths == 0) (take 60 states))
   assertBool' "died" ((last states).deaths >= 1)
   assertBool' "never stood outside the circle" (all (\p -> not p.grounded || hdist p.pos 0 <= 3.5) states)
+
+-- | After the finish the ground is safe, deaths stop counting and GA is unlimited.
+freeMode :: Assertion
+freeMode = do
+  let level =
+        (scene [floorAt Ground 0] [] [0, v3 0 0 (-6)])
+          { checkpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpGa = Uses 1, cpHint = ""} | c <- [0, v3 0 0 (-6)]]
+          }
+      states = run level [at 0 (Press Forward), at 3500 Respawn] 4
+      final = last states
+  assertBool' "finished" (isJust final.finishedAt)
+  assertBool' "walked far past the finish" (any (\p -> p.grounded && hdist p.pos (v3 0 0 (-6)) > 6) states)
+  assertEqual "no deaths" 0 final.deaths
+  assertEqual "unlimited GA, also after R" Nothing final.gaLeft
 
 -- | Respawn (R) goes back to the last checkpoint reached, not the start.
 respawnKey :: Assertion

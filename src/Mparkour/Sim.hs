@@ -186,7 +186,7 @@ respawn level p =
     , landingArmed = False
     , beam = Nothing
     , gaArmed = False
-    , gaLeft = usesOf cp
+    , gaLeft = if isJust p.finishedAt then Nothing else usesOf cp
     , collected = Set.empty
     }
   where
@@ -542,10 +542,12 @@ moveAndCollide level p0 = go n p0{grounded = False}
 
 {- | Checkpoints, orbs and kill zones (9). Standing on the ground outside the
 current checkpoint's circle and the ones ahead is a death (old checkpoints
-count as ground); standing in the next one reaches it.
+count as ground); standing in the next one reaches it. After the finish
+the run is in free mode: nothing kills.
 -}
 triggers :: Level -> Bool -> PlayerState -> (PlayerState, Bool)
 triggers level onGround p
+  | isJust p.finishedAt = (withOrbs, False)
   | any (isJust . capsuleContact cap . (.poly)) level.killZones = (p, True)
   | not onGround = (withOrbs, False)
   | reached <- reachCheckpoint withOrbs, reached.checkpoint /= p.checkpoint = (reached, False)
@@ -567,13 +569,15 @@ triggers level onGround p
       , and [Set.member i q.collected | (i, o) <- zip [0 ..] level.orbs, o.orbKind == RequiredFor next] =
           q
             { checkpoint = next
-            , gaLeft = usesOf cp
+            , -- Finishing starts free mode, with unlimited GA.
+              gaLeft = if finishing then Nothing else usesOf cp
             , collected = Set.filter (\i -> laterRequirement (level.orbs !! i).orbKind) q.collected
-            , finishedAt = if next == length level.checkpoints - 1 then Just q.ticks else q.finishedAt
+            , finishedAt = if finishing then Just q.ticks else q.finishedAt
             }
       | otherwise = q
       where
         next = q.checkpoint + 1
+        finishing = next == length level.checkpoints - 1
         laterRequirement = \case
           RequiredFor m -> m > next
           Refresh -> False

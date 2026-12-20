@@ -268,7 +268,7 @@ hud m =
     ++ [div_ [class_ "gaunlimited"] [text "∞"] | isNothing p.gaLeft]
     ++ [ div_ [class_ "hint"] [text (ms hintText)]
        ]
-    ++ [div_ [class_ "finished"] [text ("Finished in " <> ms (clock (runSeconds p)) <> " — Shift + F + E to run again")] | isJust p.finishedAt]
+    ++ [div_ [class_ "finished"] [text ("Finished in " <> ms (clock (runSeconds p)) <> ". Free mode: the ground is safe and GA is unlimited. Shift + F + E to run again")] | isJust p.finishedAt]
   where
     p = m.cur
     gaFill = case p.ga of
