@@ -245,6 +245,7 @@ frame m =
     , checkpoint = m.cur.checkpoint
     , collected = m.cur.collected
     , sinceGa = (.gaTime) <$> m.cur.ga
+    , gaReady = isNothing m.cur.ga && m.cur.cooldown <= 0 && hasUse m.cur
     }
   where
     lerpV a b t = a + t *| (b - a)

@@ -29,6 +29,7 @@ module Mparkour.Sim (
   playerHeight,
   gaTarget,
   canGa,
+  hasUse,
   runSeconds,
 ) where
 
@@ -267,6 +268,7 @@ gaTarget level p = case p.priority of
 canGa :: Level -> PlayerState -> Bool
 canGa level p = isNothing p.ga && p.cooldown <= 0 && hasUse p && isJust (gaTarget level p)
 
+-- | Whether the player has a GA use left in this section.
 hasUse :: PlayerState -> Bool
 hasUse p = maybe True (> 0) p.gaLeft
 
