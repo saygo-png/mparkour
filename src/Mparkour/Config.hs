@@ -121,8 +121,9 @@ chargeRate = 1 / 1.2
 slingMin, slingMax, superjumpMin, superjumpMax, superjumpNudge :: Double
 slingMin = 13
 slingMax = 24
-superjumpMin = 9
-superjumpMax = 16
+-- A superjump always goes higher than a slingshot looking straight up.
+superjumpMin = 15
+superjumpMax = 27
 superjumpNudge = 3
 
 {- | After a launch, releasing GA within this time cancels the boost, leaving

@@ -115,6 +115,8 @@ data PlayerState = PlayerState
   {- ^ GA was pressed and hasn't started yet. While GA stays held, it starts
   the first tick a target and the cooldown allow (the GA buffer).
   -}
+  , gaLeft :: Maybe Int
+  -- ^ GA uses left in this section; Nothing when unlimited.
   , checkpoint :: Int
   , collected :: Set Int
   , ticks :: Int
@@ -151,6 +153,7 @@ newPlayer level prio =
       , landingArmed = False
       , beam = Nothing
       , gaArmed = False
+      , gaLeft = Nothing
       , checkpoint = 0
       , collected = Set.empty
       , ticks = 0
@@ -178,10 +181,16 @@ respawn level p =
     , landingArmed = False
     , beam = Nothing
     , gaArmed = False
+    , gaLeft = usesOf cp
     , collected = Set.empty
     }
   where
     cp = level.checkpoints !! p.checkpoint
+
+usesOf :: Checkpoint -> Maybe Int
+usesOf cp = case cp.cpGa of
+  Uses n -> Just n
+  Unlimited -> Nothing
 
 -- * Queries
 
@@ -256,7 +265,10 @@ gaTarget level p = case p.priority of
 
 -- | Whether a GA press would start a flight now.
 canGa :: Level -> PlayerState -> Bool
-canGa level p = isNothing p.ga && p.cooldown <= 0 && isJust (gaTarget level p)
+canGa level p = isNothing p.ga && p.cooldown <= 0 && hasUse p && isJust (gaTarget level p)
+
+hasUse :: PlayerState -> Bool
+hasUse p = maybe True (> 0) p.gaLeft
 
 runSeconds :: PlayerState -> Double
 runSeconds p = fromIntegral (maybe p.ticks id p.finishedAt) / simRate
@@ -294,7 +306,7 @@ tickPlayer level events p0 =
     p2 = updateGa level (updateBeam level p1)
     -- 4-5, 8. Desired velocity, acceleration, gravity, descent; friction only
     -- if grounded at the start of the tick and no jump happened.
-    p3 = integrate p2
+    p3 = integrate level p2
     -- 6. Move and collide (9. triggers are checked at every sub-step).
     (p4, died) = moveAndCollide level p3
     -- 7. Landing jump.
@@ -343,6 +355,8 @@ press level a p = case a of
   Crouch
     -- Superjump (6.3): straight up, plus a nudge from the movement keys.
     | Just c <- launchCharge p -> (launch (lerp superjumpMin superjumpMax c *| up + superjumpNudge *| wishDir p) p){crouched = True}
+    -- No crouching in the air.
+    | not p.grounded -> p
     -- Crouch is velocity (5.1).
     | otherwise -> p{crouched = True, vel = p.vel{v3y = min p.vel.v3y (-crouchDownVel)}}
   GuardianAngel -> p{gaArmed = isNothing p.ga}
@@ -392,13 +406,14 @@ updateBeam level p = case p.beam of
 updateGa :: Level -> PlayerState -> PlayerState
 updateGa level p = case p.ga of
   Nothing
-    | p.gaArmed && p.cooldown <= 0
+    | p.gaArmed && p.cooldown <= 0 && hasUse p
     , Just i <- gaTarget level p ->
         updateGa
           level
           p
             { ga = Just Ga{gaBot = i, gaTime = 0, gaCharge = 0, gaUnseen = 0, gaLingerLeft = Nothing, gaDir = normOr (lookDir p) (botCentre level i - centre p), gaVel = p.vel}
             , gaArmed = False
+            , gaLeft = subtract 1 <$> p.gaLeft
             , boost = 0
             , grace = 0
             }
@@ -416,23 +431,24 @@ updateGa level p = case p.ga of
                   , gaUnseen = unseen
                   , gaLingerLeft = case g.gaLingerLeft of
                       Just l -> Just (l - tickDt)
-                      Nothing | dist <= gaArriveDistance -> Just gaLinger
+                      Nothing | dist <= c.gcArrive -> Just gaLinger
                       Nothing -> Nothing
                   , gaDir = dir
                   }
           }
     where
+      c = level.gaCurve
       endGa = p{ga = Nothing, cooldown = gaCooldown}
       bot = botCentre level g.gaBot
       dist = vmag (bot - centre p)
       unseen = if lineOfSight level (eyePos p) g.gaBot then 0 else g.gaUnseen + tickDt
       -- How far into the end window the flight is, 0 to 1.
-      e = clamp01 ((endWindowDistance - dist) / (endWindowDistance - gaArriveDistance))
+      e = clamp01 ((c.gcEndWindow - dist) / max 1e-6 (c.gcEndWindow - c.gcArrive))
       -- Main phase: straight at the target, whatever the camera does. End
       -- window: the aim drops below the bot (the dip), and the direction
       -- blends toward the camera forward (6.1).
-      toward = normOr g.gaDir (bot - v3 0 (gaDip * e) 0 - centre p)
-      w = endWindowMaxBlend * e
+      toward = normOr g.gaDir (bot - v3 0 (c.gcDip * e) 0 - centre p)
+      w = c.gcEndBlend * e
       dir = normOr toward ((1 - w) *| toward + w *| lookDir p)
 
 -- | Moves the velocity toward the target by at most maxDelta.
@@ -444,14 +460,14 @@ approach v target maxDelta
     d = target - v
     m = vmag d
 
-integrate :: PlayerState -> PlayerState
-integrate p = case p.ga of
+integrate :: Level -> PlayerState -> PlayerState
+integrate level p = case p.ga of
   Just g ->
     -- No steering in GA: the movement keys do nothing until a launch or cancel.
     let desired
           | isJust g.gaLingerLeft = 0
-          | otherwise = gaSpeed *| g.gaDir
-        v = approach g.gaVel desired ((if isJust g.gaLingerLeft then gaStopAccel else gaAccel) * tickDt)
+          | otherwise = level.gaCurve.gcSpeed *| g.gaDir
+        v = approach g.gaVel desired ((if isJust g.gaLingerLeft then level.gaCurve.gcStopAccel else level.gaCurve.gcAccel) * tickDt)
      in p{vel = v, ga = Just g{gaVel = v}}
   Nothing ->
     let fall = p.vel.v3y - gravity * tickDt
@@ -517,7 +533,8 @@ triggers level onGround p
     takeOrb q (i, o)
       | Set.member i q.collected || not (capsuleOverlapsSphere cap o.orbCentre o.orbRadius) = q
       | otherwise = case o.orbKind of
-          Refresh -> q{collected = Set.insert i q.collected, cooldown = 0}
+          -- A refresh orb resets the cooldown and gives a GA use back.
+          Refresh -> q{collected = Set.insert i q.collected, cooldown = 0, gaLeft = (+ 1) <$> q.gaLeft}
           RequiredFor _ -> q{collected = Set.insert i q.collected}
     reachCheckpoint q
       | next < length level.checkpoints
@@ -526,6 +543,7 @@ triggers level onGround p
       , and [Set.member i q.collected | (i, o) <- zip [0 ..] level.orbs, o.orbKind == RequiredFor next] =
           q
             { checkpoint = next
+            , gaLeft = usesOf cp
             , collected = Set.filter (\i -> laterRequirement (level.orbs !! i).orbKind) q.collected
             , finishedAt = if next == length level.checkpoints - 1 then Just q.ticks else q.finishedAt
             }

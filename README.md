@@ -19,7 +19,12 @@ the crosshair, or the beamed one), `Space` to jump (in GA: slingshot where you
 look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
 beam a bot, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
 restart the run, `Esc` to pause. Holding `Shift` with nothing targeted starts
-GA as soon as a bot comes under the crosshair. The menu sets the GA target
+GA as soon as a bot comes under the crosshair. Most sections allow one GA;
+refresh orbs give it back (the diamonds under the GA meter show what's left).
+
+**Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
+the sliders change the flight live. When it feels right, copy the values shown
+under them into `src/Mparkour/Config.hs` to make them the default. The menu sets the GA target
 priority and the mouse sensitivity.
 
 ## How it works
@@ -32,7 +37,7 @@ priority and the mouse sensitivity.
 | `src/Mparkour/Level.hs`, `Course.hs` | Level records (solids, bots, checkpoints, orbs) and the course. |
 | `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
-| `app/Sound.hs` | Low-fi sound effects synthesised with WebAudio (landing, GA start, glide, checkpoint, death). |
+| `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, GA start, glide, checkpoint, death, orb pickup). |
 | `app/Render.hs` | The three.js scene (gruvbox dark), built from the same polygons the physics uses. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
 | `web/index.html` | Loads three.js and the wasm module, then calls `start` (the game's `main`). |
@@ -134,3 +139,8 @@ nix develop .#wasm
 wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour
 web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour)" publish
 ```
+
+## Credits
+
+- [Crow Caw](https://opengameart.org/content/crow-caw) by zeroisnotnull
+  (CC0), the orb pickup sound: `web/sounds/crow_caw.wav`.
