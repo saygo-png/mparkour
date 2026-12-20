@@ -23,7 +23,11 @@ module Mparkour.Geometry (
   pointSegmentDistance,
 ) where
 
-import Data.List (zipWith4)
+import Data.Foldable (toList)
+import Data.Foldable1 (foldl1')
+import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
+import Data.List.NonEmpty qualified as NE
+import Data.Semigroup (sconcat)
 import Mparkour.Math
 
 {- | The level's solid shapes. Each is turned into one convex polyhedron
@@ -46,13 +50,13 @@ the plane), and its corners, counter-clockwise seen from outside.
 data Face = Face
   { fNormal :: Vec
   , fOffset :: Double
-  , fVerts :: [Vec]
-  , fEdges :: [(Vec, Vec)]
+  , fVerts :: NonEmpty Vec
+  , fEdges :: NonEmpty (Vec, Vec)
   }
   deriving stock (Show)
 
 data Poly = Poly
-  { pFaces :: [Face]
+  { pFaces :: NonEmpty Face
   , polyMin :: Vec
   , polyMax :: Vec
   }
@@ -60,38 +64,43 @@ data Poly = Poly
 
 -- | The faces' corners, counter-clockwise seen from outside, for the renderer.
 polyFaces :: Poly -> [[Vec]]
-polyFaces = map (.fVerts) . (.pFaces)
+polyFaces = map (toList . (.fVerts)) . toList . (.pFaces)
 
 {- | Builds a convex polyhedron from its faces. Each face's winding is fixed up
 so its normal points away from the centroid, so faces can be listed in
 either winding.
 -}
-mkPoly :: [[Vec]] -> Poly
+mkPoly :: NonEmpty (NonEmpty Vec) -> Poly
 mkPoly faces =
   Poly
-    { pFaces = map face faces
-    , polyMin = foldr1 vmin allVerts
-    , polyMax = foldr1 vmax allVerts
+    { pFaces = fmap face faces
+    , polyMin = foldl1' vmin allVerts
+    , polyMax = foldl1' vmax allVerts
     }
   where
-    allVerts = concat faces
-    centroid = sum allVerts ^/ fromIntegral (length allVerts)
+    allVerts = sconcat faces
+    centroid = mean allVerts
     face vs0 =
-      let c = sum vs0 ^/ fromIntegral (length vs0)
+      let c = mean vs0
           n0 = newell vs0
-          (vs, n) = if dot n0 (c - centroid) < 0 then (reverse vs0, negate n0) else (vs0, n0)
-       in Face{fNormal = n, fOffset = dot n c, fVerts = vs, fEdges = zip vs (rotateList vs)}
+          (vs, n) = if dot n0 (c - centroid) < 0 then (NE.reverse vs0, negate n0) else (vs0, n0)
+       in Face{fNormal = n, fOffset = dot n c, fVerts = vs, fEdges = edges vs}
     -- Newell's method: the polygon's normal, robust for any planar polygon.
     newell vs =
-      normalize . sum $
-        zipWith
-          (\(V3 x1 y1 z1) (V3 x2 y2 z2) -> V3 ((y1 - y2) * (z1 + z2)) ((z1 - z2) * (x1 + x2)) ((x1 - x2) * (y1 + y2)))
-          vs
-          (rotateList vs)
+      normalize (sum [V3 ((y1 - y2) * (z1 + z2)) ((z1 - z2) * (x1 + x2)) ((x1 - x2) * (y1 + y2)) | (V3 x1 y1 z1, V3 x2 y2 z2) <- toList (edges vs)])
+    mean vs = sum vs ^/ fromIntegral (length vs)
 
--- | Each corner's successor round a polygon: the list from its second element on, then the first.
-rotateList :: [a] -> [a]
-rotateList xs = drop 1 xs ++ take 1 xs
+-- | A polygon's edges: each corner with its successor round the polygon.
+edges :: NonEmpty a -> NonEmpty (a, a)
+edges vs = NE.zip vs (rotate1 vs)
+
+-- | The list from its second element on, then the first.
+rotate1 :: NonEmpty a -> NonEmpty a
+rotate1 (x :| xs) = foldr NE.cons (x :| []) xs
+
+-- | A polygon from its corners.
+polygon :: Vec -> Vec -> Vec -> [Vec] -> NonEmpty Vec
+polygon a b c rest = a :| b : c : rest
 
 rotateY :: Double -> Vec -> Vec
 rotateY a (V3 x y z) = V3 (c * x + s * z) y (c * z - s * x)
@@ -104,34 +113,36 @@ shapePoly = \case
   Box centre half yaw ->
     let c = boxCorner centre half yaw
      in mkPoly
-          [ [c 1 (-1) (-1), c 1 1 (-1), c 1 1 1, c 1 (-1) 1]
-          , [c (-1) (-1) (-1), c (-1) (-1) 1, c (-1) 1 1, c (-1) 1 (-1)]
-          , [c (-1) 1 (-1), c (-1) 1 1, c 1 1 1, c 1 1 (-1)]
-          , [c (-1) (-1) (-1), c 1 (-1) (-1), c 1 (-1) 1, c (-1) (-1) 1]
-          , [c (-1) (-1) 1, c 1 (-1) 1, c 1 1 1, c (-1) 1 1]
-          , [c (-1) (-1) (-1), c (-1) 1 (-1), c 1 1 (-1), c 1 (-1) (-1)]
-          ]
+          ( polygon (c 1 (-1) (-1)) (c 1 1 (-1)) (c 1 1 1) [c 1 (-1) 1]
+              :| [ polygon (c (-1) (-1) (-1)) (c (-1) (-1) 1) (c (-1) 1 1) [c (-1) 1 (-1)]
+                 , polygon (c (-1) 1 (-1)) (c (-1) 1 1) (c 1 1 1) [c 1 1 (-1)]
+                 , polygon (c (-1) (-1) (-1)) (c 1 (-1) (-1)) (c 1 (-1) 1) [c (-1) (-1) 1]
+                 , polygon (c (-1) (-1) 1) (c 1 (-1) 1) (c 1 1 1) [c (-1) 1 1]
+                 , polygon (c (-1) (-1) (-1)) (c (-1) 1 (-1)) (c 1 1 (-1)) [c 1 (-1) (-1)]
+                 ]
+          )
   Ramp centre half yaw ->
     let c = boxCorner centre half yaw
      in mkPoly
-          [ [c (-1) (-1) (-1), c 1 (-1) (-1), c 1 (-1) 1, c (-1) (-1) 1]
-          , [c (-1) (-1) 1, c 1 (-1) 1, c 1 1 1, c (-1) 1 1]
-          , [c (-1) (-1) (-1), c (-1) 1 1, c 1 1 1, c 1 (-1) (-1)]
-          , [c 1 (-1) (-1), c 1 1 1, c 1 (-1) 1]
-          , [c (-1) (-1) (-1), c (-1) (-1) 1, c (-1) 1 1]
-          ]
+          ( polygon (c (-1) (-1) (-1)) (c 1 (-1) (-1)) (c 1 (-1) 1) [c (-1) (-1) 1]
+              :| [ polygon (c (-1) (-1) 1) (c 1 (-1) 1) (c 1 1 1) [c (-1) 1 1]
+                 , polygon (c (-1) (-1) (-1)) (c (-1) 1 1) (c 1 1 1) [c 1 (-1) (-1)]
+                 , polygon (c 1 (-1) (-1)) (c 1 1 1) (c 1 (-1) 1) []
+                 , polygon (c (-1) (-1) (-1)) (c (-1) (-1) 1) (c (-1) 1 1) []
+                 ]
+          )
   Prism centre r hh n ->
-    let ring y = [centre + V3 (r * cos a) y (r * sin a) | i <- [0 .. n - 1], let a = 2 * pi * fromIntegral i / fromIntegral n]
+    let ring y = fmap (\i -> let a = 2 * pi * fromIntegral i / fromIntegral n in centre + V3 (r * cos a) y (r * sin a)) (0 :| [1 .. n - 1])
         bottom = ring (-hh)
         top = ring hh
-        sides = zipWith4 (\a b c d -> [a, b, c, d]) bottom (rotateList bottom) (rotateList top) top
-     in mkPoly (top : reverse bottom : sides)
+        sides = NE.zipWith (\(a, b) (d, c) -> polygon a b c [d]) (edges bottom) (edges top)
+     in mkPoly (top :| NE.reverse bottom : toList sides)
   Diamond centre r hh ->
     let t = centre + V3 0 hh 0
         b = centre - V3 0 hh 0
-        ring = [centre + V3 (r * cos a) 0 (r * sin a) | i <- [0 :: Int .. 3], let a = pi / 2 * fromIntegral i]
-        pairs = zip ring (rotateList ring)
-     in mkPoly ([[t, p, q] | (p, q) <- pairs] ++ [[b, q, p] | (p, q) <- pairs])
+        ring = fmap (\i -> let a = pi / 2 * fromIntegral i in centre + V3 (r * cos a) 0 (r * sin a)) (0 :| [1 .. 3 :: Int])
+        pairs = edges ring
+     in mkPoly (fmap (\(p, q) -> polygon t p q []) pairs <> fmap (\(p, q) -> polygon b q p []) pairs)
 
 -- | A corner of a box turned about the vertical: each sign picks a side along x, y and z.
 boxCorner :: Vec -> Vec -> Double -> Double -> Double -> Double -> Vec
@@ -152,26 +163,27 @@ pointSegmentDistance a b p = norm (p - closestOnSegment a b p)
 and the outward direction from the surface to the point.
 -}
 signedDistance :: Poly -> Vec -> (Double, Vec)
-signedDistance poly p
-  | all ((<= 0) . fst) planes = maximumOn fst planes
-  | otherwise =
-      -- Outside, the closest point is on a face the point is in front of.
-      let candidates = [closestOnFace f | (d, f) <- withFaces, d > 0]
-          q = minimumOn (\x -> norm (p - x)) candidates
-          dist = norm (p - q)
-          frontNormal = snd (maximumOn fst planes)
-       in (dist, normOr frontNormal (p - q))
+signedDistance poly p = case nonEmpty [closestOnFace face | (dist, face) <- toList faces, dist > 0] of
+  -- Inside, the nearest face plane is the nearest surface.
+  Nothing -> (d, f.fNormal)
+  -- Outside, the closest point is on a face the point is in front of.
+  Just candidates ->
+    let q = nearest candidates
+     in (norm (p - q), normOr f.fNormal (p - q))
   where
-    withFaces = [(dot f.fNormal p - f.fOffset, f) | f <- pFaces poly]
-    planes = [(d, f.fNormal) | (d, f) <- withFaces]
-    closestOnFace f =
-      let q0 = p - (dot f.fNormal p - f.fOffset) *^ f.fNormal
-          inside = all (\(a, b) -> dot (cross (b - a) (q0 - a)) f.fNormal >= 0) f.fEdges
-       in if inside then q0 else minimumOn (\x -> norm (p - x)) [closestOnSegment a b p | (a, b) <- f.fEdges]
+    faces = fmap (\face -> (dot face.fNormal p - face.fOffset, face)) poly.pFaces
+    -- The face whose plane the point is furthest in front of.
+    (d, f) = maximumOn fst faces
+    nearest = minimumOn (\x -> norm (p - x))
+    closestOnFace face =
+      let q0 = p - (dot face.fNormal p - face.fOffset) *^ face.fNormal
+          inside = all (\(a, b) -> dot (cross (b - a) (q0 - a)) face.fNormal >= 0) face.fEdges
+       in if inside then q0 else nearest (fmap (\(a, b) -> closestOnSegment a b p) face.fEdges)
 
-maximumOn, minimumOn :: (Ord b) => (a -> b) -> [a] -> a
-maximumOn f = foldr1 (\x y -> if f x >= f y then x else y)
-minimumOn f = foldr1 (\x y -> if f x <= f y then x else y)
+-- | The first greatest or least element by a key.
+maximumOn, minimumOn :: (Ord b) => (a -> b) -> NonEmpty a -> a
+maximumOn f = foldl1' (\x y -> if f y > f x then y else x)
+minimumOn f = foldl1' (\x y -> if f y < f x then y else x)
 
 -- | A capsule: the segment between its two sphere centres, and its radius.
 data Capsule = Capsule Vec Vec Double
@@ -191,7 +203,7 @@ capsuleContact (Capsule a b r) poly
     pad = V3 r r r
     at t = signedDistance poly (a + t *^ (b - a))
     best = goldenMin (fst . at) 0 1 (28 :: Int)
-    (d, normal) = minimumOn fst [at 0, at 1, at best]
+    (d, normal) = minimumOn fst (at 0 :| [at 1, at best])
     depth = r - d
 
 goldenMin :: (Double -> Double) -> Double -> Double -> Int -> Double
@@ -221,7 +233,7 @@ the segment against each face plane).
 segmentHitsPoly :: Vec -> Vec -> Poly -> Bool
 segmentHitsPoly a b poly
   | not (aabbOverlap (vmin a b) (vmax a b) poly.polyMin poly.polyMax) = False
-  | otherwise = go 0 1 (pFaces poly)
+  | otherwise = go 0 1 (toList poly.pFaces)
   where
     go t0 t1 [] = t0 <= t1
     go t0 t1 (f : fs)

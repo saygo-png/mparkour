@@ -97,9 +97,37 @@
       optimized = game (optimizedWasmHaskellPackages pkgs);
     });
 
-    # `nix flake check` runs the acceptance tests (test/Acceptance.hs) natively.
-    checks = eachSystem (pkgs: {
-      acceptance = pkgs.haskell.lib.compose.doCheck ((wasmHaskellPackages pkgs).buildHaskellPackages.extend localPackages).mparkour;
+    # `nix flake check` runs the acceptance tests (test/Acceptance.hs)
+    # natively, hlint and stan.
+    checks = eachSystem (pkgs: let
+      native = (wasmHaskellPackages pkgs).buildHaskellPackages.extend localPackages;
+    in {
+      acceptance = pkgs.haskell.lib.compose.doCheck native.mparkour;
+
+      hlint = pkgs.runCommand "mparkour-hlint" {nativeBuildInputs = [pkgs.hlint];} ''
+        cd ${lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [./.hlint.yaml ./src ./app ./test];
+        }}
+        hlint src app test
+        touch $out
+      '';
+
+      # Stan reads the .hie files GHC writes while it builds the game, and
+      # fails the check on any observation .stan.toml doesn't turn off.
+      stan =
+        pkgs.haskell.lib.compose.overrideCabal (old: {
+          pname = "mparkour-stan";
+          doCheck = false;
+          doHaddock = false;
+          configureFlags = (old.configureFlags or []) ++ ["--ghc-option=-fwrite-ide-info"];
+          postBuild = ''
+            cp ${./.stan.toml} .stan.toml
+            ${lib.getExe native.stan} --hiedir dist
+            ${lib.getExe native.stan} --hiedir dist --json-output | ${lib.getExe pkgs.jq} -e '.observations == []' > /dev/null
+          '';
+        })
+        native.mparkour;
     });
 
     devShells = eachSystem (pkgs: let
@@ -111,6 +139,8 @@
         packages = p: [p.mparkour];
         nativeBuildInputs = [
           native.haskell-language-server
+          native.stan
+          pkgs.hlint
           pkgs.cabal-install
           (wasmHaskellPackages pkgs).ghc
           (wasmCabal pkgs)

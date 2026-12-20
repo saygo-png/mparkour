@@ -34,7 +34,8 @@ module Mparkour.Sim (
 ) where
 
 import Control.Applicative ((<|>))
-import Data.List (sortOn)
+import Control.Monad (guard)
+import Data.List (sortOn, (!?))
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Ord (Down (..))
 import Data.Set (Set)
@@ -47,7 +48,7 @@ import Mparkour.Math
 -- * Input
 
 data Action = Forward | Back | StrafeLeft | StrafeRight | Jump | Crouch | GuardianAngel | Beam
-  deriving stock (Show, Read, Eq, Ord, Enum, Bounded)
+  deriving stock (Show, Read, Eq, Ord)
 
 {- | 'Respawn' (R) sends the player back to the last checkpoint; it is input
 like any other, so it is in the log and replays.
@@ -71,7 +72,7 @@ data Event = Event
 
 -- | The "GA Target Priority" setting (6.4). Part of the run, since it changes outcomes.
 data TargetPriority = PreferBeam | PreferFacing | FacingOnly
-  deriving stock (Show, Read, Eq, Enum, Bounded)
+  deriving stock (Show, Read, Eq)
 
 -- * State
 
@@ -128,8 +129,8 @@ data PlayerState = PlayerState
   {- ^ GA was pressed and hasn't started yet. While GA stays held, it starts
   the first tick a target and the cooldown allow (the GA buffer).
   -}
-  , gaLeft :: Maybe Int
-  -- ^ GA uses left in this section; Nothing when unlimited.
+  , gaLeft :: GaLimit
+  -- ^ GA uses left in this section.
   , checkpoint :: Int
   , collected :: Set Int
   , ticks :: Int
@@ -166,7 +167,7 @@ newPlayer level prio =
       , bhopStored = False
       , beam = Nothing
       , gaArmed = False
-      , gaLeft = Nothing
+      , gaLeft = Unlimited
       , checkpoint = 0
       , collected = Set.empty
       , ticks = 0
@@ -182,28 +183,23 @@ newGame level prios = GameState{tick = 0, players = map (newPlayer level) prios}
 The look direction is input, so it is left alone.
 -}
 respawn :: Level -> PlayerState -> PlayerState
-respawn level p =
-  p
-    { pos = cp.cpCentre
-    , vel = 0
-    , grounded = False
-    , ga = Nothing
-    , cooldown = 0
-    , launchHeld = False
-    , grace = 0
-    , bhopStored = False
-    , beam = Nothing
-    , gaArmed = False
-    , gaLeft = if isJust p.finishedAt then Nothing else usesOf cp
-    , collected = Set.empty
-    }
-  where
-    cp = level.checkpoints !! p.checkpoint
-
-usesOf :: Checkpoint -> Maybe Int
-usesOf cp = case cp.cpGa of
-  Uses n -> Just n
-  Unlimited -> Nothing
+respawn level p = case level.checkpoints !? p.checkpoint of
+  Nothing -> p
+  Just cp ->
+    p
+      { pos = cp.cpCentre
+      , vel = 0
+      , grounded = False
+      , ga = Nothing
+      , cooldown = 0
+      , launchHeld = False
+      , grace = 0
+      , bhopStored = False
+      , beam = Nothing
+      , gaArmed = False
+      , gaLeft = if isJust p.finishedAt then Unlimited else cp.cpGa
+      , collected = Set.empty
+      }
 
 -- * Queries
 
@@ -230,7 +226,7 @@ slingDir :: PlayerState -> Vec
 slingDir p = dirOf p.yaw (min (pi / 2) (p.pitch + slingLift))
 
 dirOf :: Double -> Double -> Vec
-dirOf yaw pitch = V3 (-(sin yaw) * cos pitch) (sin pitch) (-(cos yaw) * cos pitch)
+dirOf yaw pitch = V3 (-(sin yaw * cos pitch)) (sin pitch) (-(cos yaw * cos pitch))
 
 -- | Straight ahead along the ground.
 forwardDir :: PlayerState -> Vec
@@ -243,29 +239,27 @@ wishDir p = normOr 0 (axis Forward Back *^ forwardDir p + axis StrafeRight Straf
     axis a b = (if Set.member a p.held then 1 else 0) - (if Set.member b p.held then 1 else 0)
     right = V3 (cos p.yaw) 0 (-(sin p.yaw))
 
-botCentre :: Level -> Int -> Vec
-botCentre level i = (level.bots !! i).botPos
+-- | A bot by its index, if the level has it.
+botCentre :: Level -> Int -> Maybe Vec
+botCentre level i = (.botPos) <$> level.bots !? i
 
--- | Nothing solid between the point and the bot's centre.
-lineOfSight :: Level -> Vec -> Int -> Bool
-lineOfSight level from i =
-  not (any (segmentHitsPoly from to . (.poly)) level.solids)
-  where
-    to = botCentre level i
+-- | Nothing solid between two points.
+lineOfSight :: Level -> Vec -> Vec -> Bool
+lineOfSight level from to = not (any (segmentHitsPoly from to . (.poly)) level.solids)
 
 -- | The bot nearest the crosshair inside the facing cone, in range and in sight.
 facingTarget :: Level -> PlayerState -> Double -> Maybe Int
 facingTarget level p range =
   fmap snd . listToMaybe . sortOn (Down . fst) $
     [ (c, i)
-    | i <- [0 .. length level.bots - 1]
-    , let d = botCentre level i - eye
+    | (i, bot) <- zip [0 ..] level.bots
+    , let d = bot.botPos - eye
           dist = norm d
           c = dot (lookDir p) d / dist
     , dist <= range
     , dist > 1e-6
     , c >= facingCosine
-    , lineOfSight level eye i
+    , lineOfSight level eye bot.botPos
     ]
   where
     eye = eyePos p
@@ -278,9 +272,11 @@ gaTarget level p = case p.priority of
   FacingOnly -> facing
   where
     facing = facingTarget level p gaRange
-    beamed = case p.beam of
-      Just (i, _) | norm (botCentre level i - eyePos p) <= gaRange -> Just i
-      _ -> Nothing
+    beamed = do
+      (i, _) <- p.beam
+      bot <- botCentre level i
+      guard (norm (bot - eyePos p) <= gaRange)
+      pure i
 
 -- | Whether a GA press would start a flight now.
 canGa :: Level -> PlayerState -> Bool
@@ -288,7 +284,9 @@ canGa level p = isNothing p.ga && p.cooldown <= 0 && hasUse p && isJust (gaTarge
 
 -- | Whether the player has a GA use left in this section.
 hasUse :: PlayerState -> Bool
-hasUse p = maybe True (> 0) p.gaLeft
+hasUse p = case p.gaLeft of
+  Uses n -> n > 0
+  Unlimited -> True
 
 runSeconds :: PlayerState -> Double
 runSeconds p = fromIntegral (fromMaybe p.ticks p.finishedAt) / simRate
@@ -383,7 +381,11 @@ press level a p = case a of
     | otherwise -> p{crouched = True, vel = withY (min p.vel.y (-crouchDownVel)) p.vel}
   GuardianAngel -> p{gaArmed = isNothing p.ga}
   Beam -> p{beam = fmap (,0) (facingTarget level p beamRange)}
-  _ -> p
+  -- Movement keys are read from 'held' each tick.
+  Forward -> p
+  Back -> p
+  StrafeLeft -> p
+  StrafeRight -> p
 
 release :: Level -> Action -> PlayerState -> PlayerState
 release level a p = case a of
@@ -393,7 +395,12 @@ release level a p = case a of
     | p.launchHeld -> p{launchHeld = False, gaArmed = False}
     | otherwise -> p{gaArmed = False}
   Crouch -> tryUncrouch level p
-  _ -> p
+  Forward -> p
+  Back -> p
+  StrafeLeft -> p
+  StrafeRight -> p
+  Jump -> p
+  Beam -> p
 
 {- | Cancel GA (6.3): the player keeps their velocity, and the air drain
 brings it back down. [measured: releasing cuts nothing]
@@ -418,7 +425,9 @@ updateBeam :: Level -> PlayerState -> PlayerState
 updateBeam level p = case p.beam of
   Nothing -> p
   Just (i, lost)
-    | norm (botCentre level i - eyePos p) <= beamRange && lineOfSight level (eyePos p) i -> p{beam = Just (i, 0)}
+    | Just bot <- botCentre level i
+    , norm (bot - eyePos p) <= beamRange && lineOfSight level (eyePos p) bot ->
+        p{beam = Just (i, 0)}
     | lost + tickDt > sightGrace -> p{beam = Nothing}
     | otherwise -> p{beam = Just (i, lost + tickDt)}
 
@@ -429,37 +438,42 @@ updateGa level p = case p.ga of
     , Just i <- gaTarget level p ->
         updateGa level (startGa level i p)
     | otherwise -> p
-  Just g
-    | unseen > sightGrace -> endGa
-    | g.gaCoast && p.grounded -> endGa
-    | otherwise ->
-        p
-          { ga =
-              Just
-                g
-                  { gaTime = g.gaTime + tickDt
-                  , gaCharge = min 1 (g.gaCharge + chargeRate * tickDt)
-                  , gaUnseen = unseen
-                  , gaPull = pull
-                  , gaCoast = g.gaCoast || pull < c.gcRelease
-                  , gaDir = dir
-                  }
-          }
-    where
-      c = level.gaCurve
-      endGa = p{ga = Nothing, cooldown = gaCooldown}
-      bot = botCentre level g.gaBot
-      dist = norm (bot - centre p)
-      unseen = if lineOfSight level (eyePos p) g.gaBot then 0 else g.gaUnseen + tickDt
-      -- Full speed, easing out near the target (6.1).
-      pull = min c.gcSpeed (c.gcEase * dist)
-      -- How far into the end window the flight is, 0 to 1.
-      e = clamp01 ((c.gcEndWindow - dist) / max 1e-6 c.gcEndWindow)
-      -- Main phase: straight at the target, whatever the camera does. End
-      -- window: the direction blends toward the camera forward (6.1).
-      toward = normOr g.gaDir (bot - centre p)
-      w = c.gcEndBlend * e
-      dir = normOr toward ((1 - w) *^ toward + w *^ lookDir p)
+  Just g -> maybe (endGa p) (fly level g p) (botCentre level g.gaBot)
+
+endGa :: PlayerState -> PlayerState
+endGa p = p{ga = Nothing, cooldown = gaCooldown}
+
+-- | One tick of a GA flight toward the bot at the given position.
+fly :: Level -> Ga -> PlayerState -> Vec -> PlayerState
+fly level g p bot
+  | unseen > sightGrace = endGa p
+  | g.gaCoast && p.grounded = endGa p
+  | otherwise =
+      p
+        { ga =
+            Just
+              g
+                { gaTime = g.gaTime + tickDt
+                , gaCharge = min 1 (g.gaCharge + chargeRate * tickDt)
+                , gaUnseen = unseen
+                , gaPull = pull
+                , gaCoast = g.gaCoast || pull < c.gcRelease
+                , gaDir = dir
+                }
+        }
+  where
+    c = level.gaCurve
+    dist = norm (bot - centre p)
+    unseen = if lineOfSight level (eyePos p) bot then 0 else g.gaUnseen + tickDt
+    -- Full speed, easing out near the target (6.1).
+    pull = min c.gcSpeed (c.gcEase * dist)
+    -- How far into the end window the flight is, 0 to 1.
+    e = clamp01 ((c.gcEndWindow - dist) / max 1e-6 c.gcEndWindow)
+    -- Main phase: straight at the target, whatever the camera does. End
+    -- window: the direction blends toward the camera forward (6.1).
+    toward = normOr g.gaDir (bot - centre p)
+    w = c.gcEndBlend * e
+    dir = normOr toward ((1 - w) *^ toward + w *^ lookDir p)
 
 {- | Latches GA onto a bot and uses up a GA. The flight starts from the
 player's velocity (6.1).
@@ -476,11 +490,11 @@ startGa level i p =
             , gaUnseen = 0
             , gaPull = 0
             , gaCoast = False
-            , gaDir = normOr (lookDir p) (botCentre level i - centre p)
+            , gaDir = maybe (lookDir p) (\bot -> normOr (lookDir p) (bot - centre p)) (botCentre level i)
             , gaVel = p.vel
             }
     , gaArmed = False
-    , gaLeft = subtract 1 <$> p.gaLeft
+    , gaLeft = addUses (-1) p.gaLeft
     , launchHeld = False
     , grace = 0
     }
@@ -594,24 +608,23 @@ triggers level onGround p
       | Set.member i q.collected || not (capsuleOverlapsSphere cap o.orbCentre o.orbRadius) = q
       | otherwise = case o.orbKind of
           -- A refresh orb resets the cooldown and gives a GA use back.
-          Refresh -> q{collected = Set.insert i q.collected, cooldown = 0, gaLeft = (+ 1) <$> q.gaLeft}
+          Refresh -> q{collected = Set.insert i q.collected, cooldown = 0, gaLeft = addUses 1 q.gaLeft}
           RequiredFor _ -> q{collected = Set.insert i q.collected}
     reachCheckpoint q
-      | next < length level.checkpoints
-      , cp <- level.checkpoints !! next
+      | Just cp <- level.checkpoints !? next
       , inCircle q.pos cp
       , and [Set.member i q.collected | (i, o) <- zip [0 ..] level.orbs, o.orbKind == RequiredFor next] =
           q
             { checkpoint = next
             , -- Finishing starts free mode, with unlimited GA.
-              gaLeft = if finishing then Nothing else usesOf cp
-            , collected = Set.filter (\i -> laterRequirement (level.orbs !! i).orbKind) q.collected
+              gaLeft = if finishing then Unlimited else cp.cpGa
+            , collected = Set.fromList [i | (i, o) <- zip [0 ..] level.orbs, Set.member i q.collected, laterRequirement o.orbKind]
             , finishedAt = if finishing then Just q.ticks else q.finishedAt
             }
       | otherwise = q
       where
         next = q.checkpoint + 1
-        finishing = next == length level.checkpoints - 1
+        finishing = isNothing (level.checkpoints !? (next + 1))
         laterRequirement = \case
           RequiredFor m -> m > next
           Refresh -> False

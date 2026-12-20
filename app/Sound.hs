@@ -13,7 +13,7 @@ module Sound (
   setGlide,
 ) where
 
-import Control.Monad (forM, forM_, when)
+import Control.Monad (forM, forM_, unless, when)
 import Data.IORef
 import Miso.DSL (JSVal, jsg, setField, toJSVal, (!))
 import Miso.String (MisoString)
@@ -117,7 +117,7 @@ setGlide (Audio ref) on = readIORef ref >>= mapM_ go
       playing <- readIORef s.glide
       t <- now s
       case playing of
-        Nothing | on -> do
+        Nothing -> when on $ do
           filt <- call s.ctx "createBiquadFilter" ()
           setField filt "type" ("lowpass" :: MisoString)
           setParam filt "frequency" 900
@@ -142,7 +142,7 @@ setGlide (Audio ref) on = readIORef ref >>= mapM_ go
           connect depth volume
           call_ lfo "start" [t]
           writeIORef s.glide (Just (Glide g (lfo : oscs)))
-        Just (Glide g oscs) | not on -> do
+        Just (Glide g oscs) -> unless on $ do
           volume <- g ! "gain"
           current <- get volume "value"
           call_ volume "cancelScheduledValues" [t]
@@ -150,7 +150,6 @@ setGlide (Audio ref) on = readIORef ref >>= mapM_ go
           call_ volume "linearRampToValueAtTime" (0 :: Double, t + 0.25)
           forM_ oscs $ \o -> call_ o "stop" [t + 0.3]
           writeIORef s.glide Nothing
-        _ -> pure ()
 
 -- * Synthesis
 

@@ -1,0 +1,41 @@
+# Stan (https://github.com/kowainik/stan): `nix build .#checks.x86_64-linux.stan`.
+# Checks turned off here are ones that don't fit this code.
+
+# Lists in the game are level data, input logs and polygon corners: all finite.
+[[check]]
+type = "Exclude"
+category = "Infinite"
+scope = "all"
+
+# Calls into three.js and the canvas take their JS arguments as one tuple.
+[[check]]
+type = "Exclude"
+id = "STAN-0302"
+directory = "app/"
+
+# Render walks every Material with [minBound .. maxBound]: derived Enum, two values.
+[[check]]
+type = "Exclude"
+id = "STAN-0010"
+file = "src/Mparkour/Level.hs"
+
+[[check]]
+type = "Exclude"
+id = "STAN-0011"
+file = "src/Mparkour/Level.hs"
+
+[[check]]
+type = "Exclude"
+id = "STAN-0012"
+file = "src/Mparkour/Level.hs"
+
+[[check]]
+type = "Exclude"
+id = "STAN-0210"
+file = "app/Render.hs"
+
+# In the tests a partial function failing is a failed test.
+[[check]]
+type = "Exclude"
+category = "Partial"
+directory = "test/"

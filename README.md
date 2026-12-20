@@ -11,7 +11,7 @@ compiled to WebAssembly, drawn with three.js through
 nix run              # build and serve on http://localhost:8000
 nix run . -- 8080    # another port
 nix run .#optimized  # optimized like the deployed build (slower to build)
-nix flake check      # the acceptance tests
+nix flake check      # the acceptance tests, hlint and stan
 ```
 
 Controls: mouse to look, `WASD` to move, hold `Shift` for GA (to the bot under

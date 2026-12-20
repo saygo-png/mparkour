@@ -1,0 +1,3 @@
+# The default extensions of mparkour.cabal: without OverloadedRecordDot hlint
+# reads (f x).field as composition.
+- arguments: [-XGHC2024, -XLambdaCase, -XMultiWayIf, -XOverloadedRecordDot, -XStrictData]

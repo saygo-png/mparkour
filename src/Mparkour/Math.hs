@@ -42,7 +42,7 @@ clamp01 :: Double -> Double
 clamp01 = max 0 . min 1
 
 -- | A 3D vector. Arithmetic works per axis.
-data V3 a = V3 !a !a !a
+data V3 a = V3 a a a
   deriving stock (Eq, Show, Functor, Foldable)
 
 instance Applicative V3 where
@@ -110,17 +110,16 @@ v ^* k = fmap (* k) v
 v ^/ k = fmap (/ k) v
 
 -- | A unit quaternion: scalar part, then vector part.
-data Quaternion = Quaternion !Double !Vec
+data Quaternion = Quaternion Double Vec
   deriving stock (Eq, Show)
 
--- | Composition: @a * b@ rotates by @b@, then by @a@. Only '*' is meaningful.
-instance Num Quaternion where
-  Quaternion aw a * Quaternion bw b = Quaternion (aw * bw - dot a b) (aw *^ b + bw *^ a + cross a b)
-  Quaternion aw a + Quaternion bw b = Quaternion (aw + bw) (a + b)
-  negate (Quaternion w v) = Quaternion (negate w) (negate v)
-  abs = id
-  signum = id
-  fromInteger n = Quaternion (fromInteger n) 0
+-- | Composition: @a <> b@ rotates by @b@, then by @a@.
+instance Semigroup Quaternion where
+  Quaternion aw a <> Quaternion bw b = Quaternion (aw * bw - dot a b) (aw *^ b + bw *^ a + cross a b)
+
+-- | No rotation.
+instance Monoid Quaternion where
+  mempty = Quaternion 1 0
 
 -- | A rotation by an angle (radians) about a unit axis.
 axisAngle :: Vec -> Double -> Quaternion
@@ -130,7 +129,7 @@ axisAngle axis a = Quaternion (cos (a / 2)) (sin (a / 2) *^ axis)
 pitch about the camera's own x axis (three.js Euler order @YXZ@).
 -}
 look :: Double -> Double -> Quaternion
-look yaw pitch = axisAngle up yaw * axisAngle (V3 1 0 0) pitch
+look yaw pitch = axisAngle up yaw <> axisAngle (V3 1 0 0) pitch
 
 rotate :: Quaternion -> Vec -> Vec
 rotate (Quaternion w u) v = v + w *^ t + cross u t
@@ -159,10 +158,11 @@ slerp a b0 t
   where
     -- q and -q are the same rotation: take the one nearer a.
     d = qdot a b0
-    (b, cosHalf) = if d < 0 then (negate b0, -d) else (b0, d)
+    (b, cosHalf) = if d < 0 then (scale (-1) b0, -d) else (b0, d)
     sinHalf = sqrt (1 - cosHalf * cosHalf)
     half = atan2 sinHalf cosHalf
-    mix ka kb = scale ka a + scale kb b
+    mix ka kb = add (scale ka a) (scale kb b)
+    add (Quaternion aw av) (Quaternion bw bv) = Quaternion (aw + bw) (av + bv)
 
 scale :: Double -> Quaternion -> Quaternion
 scale k (Quaternion w v) = Quaternion (k * w) (k *^ v)

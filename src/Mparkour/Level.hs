@@ -8,6 +8,7 @@ module Mparkour.Level (
   Bot (..),
   Checkpoint (..),
   GaLimit (..),
+  addUses,
   GaCurve (..),
   defaultGaCurve,
   OrbKind (..),
@@ -66,6 +67,12 @@ data Checkpoint = Checkpoint
 -}
 data GaLimit = Uses Int | Unlimited
   deriving stock (Show, Eq)
+
+-- | Gives uses back (or takes them, with a negative count).
+addUses :: Int -> GaLimit -> GaLimit
+addUses k = \case
+  Uses n -> Uses (n + k)
+  Unlimited -> Unlimited
 
 {- | The shape of the GA flight (6.1). Part of the level, not 'Mparkour.Config',
 so the game's tuning panel can change it live; a replay needs the same values.
