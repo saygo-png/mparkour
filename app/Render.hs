@@ -313,13 +313,10 @@ draw s f = do
   wandWiggle <- s.wand ! ("wiggle" :: MisoString)
   wandRot <- wandWiggle ! ("rotation" :: MisoString)
   setField wandRot "z" wiggle
-  -- The target glows, brighter, and the wand turns to point at it.
+  -- A faint glow appears around the target, and the wand turns to point at it.
   forM_ (zip [0 ..] s.botMeshes) $ \(i, (m, glow)) -> do
     let targeted = f.target == Just i
     setVisible glow targeted
-    mat <- m ! ("material" :: MisoString)
-    c <- mat ! ("color" :: MisoString)
-    void $ c # ("setHex" :: MisoString) $ [if targeted then 0xfde68a else yellow :: Int]
     rot <- m ! ("rotation" :: MisoString)
     setField rot "z" (if targeted then wiggle * 1.6 else 0)
   aimWand s.camera s.wand ((s.bots !!) <$> f.target)
@@ -423,7 +420,9 @@ aimWand camera wand target = do
     w.group.quaternion.slerp(goal, 0.25);
   |]
 
--- | A soft yellow glow: a camera-facing sprite with a radial gradient, added on top.
+{- | A faint yellow halo: a camera-facing sprite with a radial gradient. It
+depth-tests against the crystal, so it only shows around it.
+-}
 glowSprite :: IO JSVal
 glowSprite =
   [js|
@@ -431,8 +430,8 @@ glowSprite =
     c.width = c.height = 128;
     const g = c.getContext("2d");
     const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-    grad.addColorStop(0, "rgba(250, 189, 47, 0.9)");
-    grad.addColorStop(0.35, "rgba(250, 189, 47, 0.35)");
+    grad.addColorStop(0, "rgba(250, 189, 47, 0.4)");
+    grad.addColorStop(0.3, "rgba(250, 189, 47, 0.22)");
     grad.addColorStop(1, "rgba(250, 189, 47, 0)");
     g.fillStyle = grad;
     g.fillRect(0, 0, 128, 128);
@@ -440,6 +439,6 @@ glowSprite =
     tex.colorSpace = THREE.SRGBColorSpace;
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
       map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-    sprite.scale.set(3.2, 3.2, 1);
+    sprite.scale.set(2.4, 2.4, 1);
     return sprite;
   |]
