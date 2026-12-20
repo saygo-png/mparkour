@@ -12,7 +12,17 @@
   native = haskell.packages."ghc${lib.replaceStrings ["."] [""] ghcVersion}";
   wasi-sdk = callPackage "${ghc-wasm-meta}/pkgs/wasi-sdk.nix" {};
   ghc =
-    callPackage "${ghc-wasm-meta}/pkgs/wasm32-wasi-ghc.nix" {flavour = ghcVersion;}
+    (callPackage "${ghc-wasm-meta}/pkgs/wasm32-wasi-ghc.nix" {flavour = ghcVersion;}).overrideAttrs (old: {
+      # Half of the 4 GB install is docs and profiling libraries, which nothing
+      # here uses (no profiling builds, see below). Dropping them halves the Nix
+      # store CI restores.
+      postInstall =
+        (old.postInstall or "")
+        + ''
+          rm -r "$out/doc"
+          find "$out/lib" \( -name '*_p.a' -o -name '*.p_hi' \) -delete
+        '';
+    })
     // {
       # What nixpkgs' Haskell builder needs to know about its compiler.
       targetPrefix = "wasm32-wasi-";

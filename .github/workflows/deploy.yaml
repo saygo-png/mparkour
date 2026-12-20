@@ -81,8 +81,16 @@ jobs:
           restore-keys: hackage-${{ runner.os }}-
 
       # Kept as a GC root, so the cache's garbage collection keeps the toolchain.
+      # So are the flake inputs evaluating the dev shell needs (the others it
+      # uses are in its closure): cached, they aren't fetched again (~7 s).
       - name: Get the wasm toolchain
-        run: nix develop .#wasm --profile "$RUNNER_TEMP/wasm-shell" --command true
+        run: |
+          nix develop .#wasm --profile "$RUNNER_TEMP/wasm-shell" --command true
+          mkdir -p "$RUNNER_TEMP/flake-inputs"
+          for input in nixpkgs ghc-wasm-meta; do
+            nix-store --add-root "$RUNNER_TEMP/flake-inputs/$input" --realise \
+              "$(nix eval --impure --raw --expr "(builtins.getFlake \"git+file://$PWD\").inputs.$input.outPath")" > /dev/null
+          done
 
       - name: Build dependencies
         shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
