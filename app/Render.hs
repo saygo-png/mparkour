@@ -324,20 +324,47 @@ makeWand =
     };
     const wiggle = new THREE.Group();
     group.add(wiggle);
-    const main = stick(0.02, 0.009, 0.62);
-    wiggle.add(main);
-    [[0.3, 0.7, 0.12], [0.42, -0.8, 0.1], [0.5, 0.5, 0.07]].forEach(([y, a, len]) => {
-      const t = stick(0.007, 0.003, len);
-      t.position.y = y;
-      t.rotation.z = a;
-      t.rotation.y = y * 9;
-      main.add(t);
+    /* The stick: a few slightly bent segments, each starting at the end of the last,
+       with knots hiding the joints, a few twigs, and the glowing tip at the end. */
+    const segments = [
+      [0.21, 0.021, 0.018, 0.0, 0.0],
+      [0.17, 0.018, 0.015, 0.16, -0.1],
+      [0.15, 0.015, 0.012, -0.22, 0.12],
+      [0.11, 0.012, 0.008, 0.14, 0.18],
+    ];
+    let parent = wiggle;
+    const segs = [];
+    segments.forEach(([len, r0, r1, bendZ, bendX], i) => {
+      const seg = stick(r0, r1, len);
+      if (i > 0) seg.position.y = segments[i - 1][0];
+      seg.rotation.z = bendZ;
+      seg.rotation.x = bendX;
+      parent.add(seg);
+      segs.push(seg);
+      if (i > 0) {
+        const knot = new THREE.Mesh(new THREE.DodecahedronGeometry(r0 * 1.15, 0), wood);
+        seg.add(knot);
+      }
+      parent = seg;
     });
+    const twig = (seg, y, angle, spin, len) => {
+      const t = stick(0.007, 0.002, len);
+      t.position.y = y;
+      t.rotation.set(0, spin, angle);
+      const bend = stick(0.003, 0.0015, len * 0.5);
+      bend.position.y = len;
+      bend.rotation.z = -angle * 0.6;
+      t.add(bend);
+      seg.add(t);
+    };
+    twig(segs[1], 0.09, 0.8, 0.5, 0.1);
+    twig(segs[2], 0.05, -0.9, 2.2, 0.09);
+    twig(segs[3], 0.06, 0.6, 4.0, 0.06);
     const tip = new THREE.Mesh(
       new THREE.IcosahedronGeometry(0.022, 0),
       new THREE.MeshBasicMaterial({ color: 0xfabd2f }));
-    tip.position.y = 0.63;
-    main.add(tip);
+    tip.position.y = segments[3][0] + 0.012;
+    parent.add(tip);
     /* From just past the bottom-right corner of the view, reaching in toward the middle. */
     const base = new THREE.Vector3(0.82, -0.52, -0.55);
     const toward = new THREE.Vector3(0.3, -0.17, -0.85);
