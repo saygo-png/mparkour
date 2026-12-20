@@ -6,14 +6,15 @@ Mercy parkour is a community-made game type from Overwatch. Players use Mercy's 
 Guardian Angel (GA) dash, to cross obstacle courses. It is not an official mode: the courses are built
 with the game's custom-game scripting tools and shared as codes.
 
-- The course is a series of checkpoints. The floor is lava: touching the ground or a kill zone returns you
-  to the last checkpoint.
+- The course is a series of checkpoints on flat ground. Standing on the ground anywhere except inside the
+  current or next checkpoint circle returns you to the last checkpoint (section 10). Kill zones do the
+  same.
 - GA locks onto a target and flies you to it. In a real match the target is an ally. In parkour the targets
   are stationary "bots" placed around the course.
 - The skill is chaining techniques around GA. The community has named dozens of them (slingshot,
   superjump, bunnyhop, propjump and others), and each checkpoint is designed around one or more of them.
-- Orbs support the course: refresh orbs reset the GA cooldown mid-air, and some orbs must be collected
-  before the next checkpoint counts.
+- Each checkpoint section allows a limited number of GAs, usually one (section 10). Refresh orbs give one
+  back and reset the cooldown mid-air, and some orbs must be collected before the next checkpoint counts.
 - Courses usually have a timer for speedruns, per-level hints, and several players running the same course
   in parallel without interacting.
 
@@ -64,8 +65,8 @@ Definitions [SITE]:
 - Angelic Descent: hold jump in the air to slow your fall.
 
 Default inputs (all rebindable): GA = Shift (hold to fly, release to cancel), jump/descent = Space,
-crouch = C, beam = left click, move = WASD, look = mouse. Ctrl is avoided because it collides with browser
-shortcuts such as Ctrl+W.
+crouch = C, beam = left click, move = WASD, look = mouse, R = back to the last checkpoint, Shift+F+E =
+restart the whole run. Ctrl is avoided because it collides with browser shortcuts such as Ctrl+W. [USER]
 
 ---
 
@@ -87,7 +88,7 @@ Keep all of these in one config file.
 | Crouch / uncrouch velocity | MEASURE | see 5.1 |
 | Launch speed range, cancel residual k_cancel, wall restitution | MEASURE | |
 | Beam range, LOS-loss grace | 15 m, 1.5 s | grace [SITE] |
-| Input buffer | about 35 ms | [HYP] |
+| GA buffer | while GA is held | GA starts the first tick a target and the cooldown allow (6.1) [USER] |
 
 ---
 
@@ -99,7 +100,7 @@ Keep all of these in one config file.
   last two sim states. Some behaviour depends on tick granularity (for example the crouch velocity lasting a
   tick or two in 5.1), so the sim rate is a constant of the game and must not follow the monitor. If
   measurement shows the original behaves according to its own tick rate, pick yours to match.
-- **Timing windows (input buffer, tech windows) are in milliseconds**, so feel is identical at any display
+- **Timing windows (tech windows) are in milliseconds**, so feel is identical at any display
   rate.
 - **Collision response** keeps the tangent velocity and reflects a fraction of the normal velocity when the
   normal speed is above a threshold (otherwise zeroes it). Capsule contacts with corners and edges give
@@ -117,17 +118,20 @@ collision shape must be exactly the shape the player sees.
 - **One source of truth.** Each solid is a single record in the level data (shape, transform, size,
   material). The renderer builds the visible mesh from that record and the physics builds the collider from
   the same record. Colliders are never authored separately.
-- **Collider = model.** For every solid thing (platform, wall, ramp, pillar, bot, prop, cloud, moving
-  element), the collision shape equals the drawn shape, with no padding, shrinking or simplification.
+- **Collider = model.** For every solid thing (platform, wall, ramp, pillar, prop, cloud, moving element),
+  the collision shape equals the drawn shape, with no padding, shrinking or simplification.
+- **Bots have no collision.** They are GA targets only: the player, GA flight and launches pass through
+  them, and they don't block line of sight. [USER]
 - **Primitives first.** Build solids from boxes, cylinders, spheres, capsules, wedges (ramps) and convex
   hulls, which have exact collision and cheap sweeps. A free-form triangle mesh is allowed only if the
   collider uses those exact triangles (for example through a static BVH), never a simplified copy.
 - **No decoration in reach.** Anything drawn inside the playable space is solid. Scenery that is not solid
   must be out of reach (beyond the kill zones and the course bounds), not just un-collided.
-- **Trigger volumes are what they look like.** Checkpoints and orbs are drawn as the same sphere they
-  trigger on. Kill zones are drawn as their exact volume.
+- **Trigger volumes are what they look like.** Checkpoints are drawn as the flat circle they trigger on
+  (section 10). Orbs are drawn as the same sphere they trigger on. Kill zones are drawn as their exact
+  volume.
 - **Line of sight uses the same geometry.** GA targeting, beam line of sight and propjump obstruction all
-  query the same colliders, so what blocks your view blocks GA.
+  query the same colliders (bots excluded), so what blocks your view blocks GA.
 - **The player is the exception that is also exact.** The player collider is the capsule (3). Any visible
   player model, including ghosts in multiplayer, is drawn as or inside that capsule, so it never claims more
   space than it has.
@@ -153,6 +157,8 @@ second event simply sees the state the first one left behind.
 ### 5.1 Crouch is velocity
 
 - Crouch press sets `vel.y = min(vel.y, -c_down)`. Uncrouch sets `vel.y = max(vel.y, +c_up)`. [USER]
+- No crouching in the air. A crouch press in the air does nothing, except during GA (or its launch grace)
+  where it is the superjump (6.3). Crouch velocity therefore only comes from the ground. [USER]
 - GA does not read crouch state. It starts from whatever velocity the player has (6.1).
 - Ground contact removes the impulse a tick or two later, so GA only inherits it if it starts in the same
   tick or the next. That creates the short "crouch slightly first" window with no timer. [HYP]
@@ -176,7 +182,9 @@ second event simply sees the state the first one left behind.
 
 ### 6.1 Flight
 
-- Start: GA key down, valid target, cooldown ready. Latch the target.
+- Start: GA key down, valid target, cooldown ready, and a GA left in this section (10). Latch the target.
+- GA buffer: while the GA key stays held, GA starts on the first tick a target is under the crosshair and
+  the cooldown allows it. Releasing the key drops the buffered GA. [USER]
 - GA blends from the player's current velocity toward the flight direction. This is why crouch GA
   (downward velocity), Walking Slant Jump (stepping down) and Reverse Crouch GA (upward velocity from
   uncrouch) all change the path with no extra rules. [SITE, USER]
@@ -296,11 +304,19 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 - A level is a list of solid records (section 4, "Exact colliders") plus trigger records. The renderer and
   the physics are both generated from this one list.
-- Checkpoint: sphere trigger, radius 2-3 m, drawn as that sphere, with a swept segment test so fast
-  movement cannot skip it. Workshop checkpoint tools use a radius per checkpoint.
-- Refresh orbs reset the GA cooldown mid-air. Required orbs must be collected before the next
-  checkpoint counts.
-- A checkpoint stores: position, radius, respawn pose, required orbs, intended techs (for hints).
+- Ground: the course sits on flat ground (material Ground). Standing on Ground outside the current or next
+  checkpoint circle returns you to the last checkpoint. Other solids (Stone and so on) are safe. Old,
+  completed checkpoints count as ground. Kill zones also return you, anywhere. [USER]
+- Checkpoint: a flat circle on the ground, radius per checkpoint (2.8 m on the main course). It counts only
+  when you land on the ground inside it, not while passing above it. It is drawn as the circle plus a short
+  cylinder wall whose colour fades upward to 10% opacity. [USER]
+- GA limit per section: each checkpoint sets how many GAs the section after it allows: a number (1 by
+  default, which about 95% of levels use) or unlimited. Respawning refills it. [USER]
+- Refresh orbs give one GA use back and reset the GA cooldown mid-air. Required orbs must be collected
+  before the next checkpoint counts.
+- Free mode: after the last checkpoint, the ground no longer returns you, deaths stop counting and GA is
+  unlimited until the run is restarted. [USER]
+- A checkpoint stores: position, radius, GA limit, respawn pose, required orbs, intended techs (for hints).
   Respawn is instant, with GA state, charge and cooldown reset.
 - A level is valid when the intended tech script from section 8 passes and no cheaper script does.
 
@@ -319,6 +335,20 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   collection hitches.
 - Language: the sim is small enough for any language. If it runs in wasm, keep the boundary narrow: send
   inputs in, read player state out once per frame.
+
+### 11.1 Presentation [USER]
+
+- Look: gruvbox dark palette, with a grid on the ground.
+- HUD: a vertical GA meter to the right of the crosshair, no beam meter. GA uses left are not counted on
+  screen; an ∞ symbol shows only when GA is unlimited. A finish banner shows the time and that free mode is
+  on.
+- Viewmodel: a branchy wooden wand coming from the bottom-right corner, with a crystal. The GA beam is
+  thick and comes from the wand tip. The tip glows yellow while GA is available (not in GA, off cooldown,
+  uses left).
+- Target hover: the bot under the crosshair gets a soft glow around it (a vertically stretched halo that
+  doesn't recolour the bot). While hovering, the wand points at the bot and the crystal wiggles, in sync.
+- Sounds, low-fi: ground hit, GA start, a pleasant Angelic Descent sound, checkpoint reached, and a crow
+  caw on orb pickup.
 
 ---
 
