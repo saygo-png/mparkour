@@ -1,5 +1,4 @@
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE QuasiQuotes #-}
 
 {- | Browser input, turned into timestamped events for the sim (AGENTS.md
 section 11): keys and mouse buttons as presses and releases, and pointer-lock
@@ -18,14 +17,15 @@ module Input (
   exitLock,
 ) where
 
-import Control.Monad (void, when)
+import Control.Monad (unless, void, when)
 import Data.IORef
+import Data.List (isInfixOf)
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Miso.DSL hiding ((!!))
-import Miso.FFI.QQ (js)
-import Miso.String (MisoString)
+import Miso.DSL hiding (call, new, (!!))
+import Miso.String (MisoString, fromMisoString)
 import Mparkour.Sim (Action (..), EventKind (..))
+import Web
 
 data RawKind
   = RawEvent EventKind
@@ -79,7 +79,7 @@ install = do
   doc <- jsg "document"
   let listen target name handler = do
         cb <- syncCallback1 handler
-        void $ target # ("addEventListener" :: MisoString) $ (name :: MisoString, cb)
+        call_ target "addEventListener" (name :: MisoString, cb)
       key pressed e = do
         isLocked <- readIORef input.locked
         code <- fromJSValUnchecked =<< e ! "code"
@@ -94,7 +94,7 @@ install = do
                 && any (`Set.member` held) ["ShiftLeft", "ShiftRight"]
         case keyAction code of
           Just a | isLocked -> do
-            void $ e # ("preventDefault" :: MisoString) $ ()
+            call_ e "preventDefault" ()
             when (not isRepeat) $ push input e (RawEvent (if pressed then Press a else Release a))
           _ | code == "KeyR" && pressed && isLocked && not isRepeat -> push input e (RawEvent Respawn)
           _ -> pure ()
@@ -122,7 +122,7 @@ install = do
         Raw{rawKind = RawEvent Look} : rest -> Raw t (RawEvent Look) y p : rest
         rest -> Raw t (RawEvent Look) y p : rest
   listen doc "pointerlockchange" $ \e -> do
-    isLocked <- [js| return document.pointerLockElement !== null; |]
+    isLocked <- pointerLocked
     writeIORef input.locked isLocked
     -- Key-ups can go missing while unfocused.
     writeIORef input.down Set.empty
@@ -148,12 +148,13 @@ passes the protocol's microsecond time where GDK's milliseconds are
 expected.
 -}
 eventTime :: JSVal -> IO Double
-eventTime e =
-  [js|
-    const now = performance.now();
-    const t = ${e}.timeStamp;
-    return (Number.isFinite(t) && t > 0 && t <= now + 1000) ? t : now;
-  |]
+eventTime e = do
+  now <- call (jsg "performance") "now" () >>= fromJSValUnchecked
+  t <- get e "timeStamp"
+  pure (if not (isNaN t || isInfinite t) && t > 0 && t <= now + 1000 then t else now)
+
+pointerLocked :: IO Bool
+pointerLocked = not <$> isNull (jsg "document" ! "pointerLockElement")
 
 -- | The events since the last call, oldest first.
 drain :: Input -> IO [Raw]
@@ -183,31 +184,43 @@ Linux browsers have no raw mouse movement and turn @unadjustedMovement@ down
 so on Linux the lock is asked for without it.
 -}
 requestLock :: Input -> IO ()
-requestLock _ =
-  [js|
-    const root = document.documentElement;
-    const body = document.body;
-    const linux = /Linux/.test(navigator.platform) && !/Android/.test(navigator.userAgent);
-    const lock = () => {
-      if (document.pointerLockElement) return;
-      const plain = () => { try { const q = body.requestPointerLock(); if (q && q.catch) q.catch(() => {}); } catch (e) {} };
-      if (linux) { plain(); return; }
-      try {
-        const p = body.requestPointerLock({ unadjustedMovement: true });
-        if (p && p.catch) p.catch(plain);
-      } catch (e) { plain(); }
-    };
-    lock();
-    if (!document.fullscreenElement && root.requestFullscreen) {
-      document.addEventListener("fullscreenchange", () => { if (document.fullscreenElement) lock(); }, { once: true });
-      try {
-        const f = root.requestFullscreen({ navigationUI: "hide" });
-        if (f && f.catch) f.catch(() => {});
-      } catch (e) {}
-    }
-    const keys = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyC", "KeyR", "KeyF", "KeyE", "KeyQ", "KeyT", "KeyN", "Space", "Tab"];
-    if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(keys).catch(() => {});
-  |]
+requestLock _ = do
+  doc <- jsg "document"
+  body <- doc ! "body"
+  root <- doc ! "documentElement"
+  linux <- onLinux
+  let plain = (forget =<< call body "requestPointerLock" ()) `orElse` pure ()
+      -- Raw mouse movement; when it's turned down, ask again without it.
+      raw = do
+        p <- call body "requestPointerLock" . (: []) =<< object ["unadjustedMovement" := True]
+        background (void (await p) `orElse` plain)
+      lock = do
+        isLocked <- pointerLocked
+        unless isLocked $ if linux then plain else raw `orElse` plain
+  lock
+  fullscreen <- not <$> isNull (doc ! "fullscreenElement")
+  canFullscreen <- not <$> isUndefined (root ! "requestFullscreen")
+  when (not fullscreen && canFullscreen) $ do
+    onFullscreen <- syncCallback $ do
+      nowFullscreen <- not <$> isNull (doc ! "fullscreenElement")
+      when nowFullscreen lock
+    once <- object ["once" := True]
+    call_ doc "addEventListener" ("fullscreenchange" :: MisoString, onFullscreen, once)
+    (forget =<< call root "requestFullscreen" . (: []) =<< object ["navigationUI" := ("hide" :: MisoString)]) `orElse` pure ()
+  keyboard <- jsg "navigator" ! "keyboard"
+  hasKeyboardLock <- not <$> isUndefined keyboard
+  when hasKeyboardLock $
+    (forget =<< call keyboard "lock" [lockedKeys]) `orElse` pure ()
+  where
+    lockedKeys :: [MisoString]
+    lockedKeys = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyC", "KeyR", "KeyF", "KeyE", "KeyQ", "KeyT", "KeyN", "Space", "Tab"]
+
+-- | Linux, not counting Android.
+onLinux :: IO Bool
+onLinux = do
+  platform <- fromMisoString <$> get (jsg "navigator") "platform"
+  agent <- fromMisoString <$> get (jsg "navigator") "userAgent"
+  pure ("Linux" `isInfixOf` platform && not ("Android" `isInfixOf` (agent :: String)))
 
 exitLock :: IO ()
-exitLock = [js| document.exitPointerLock(); |]
+exitLock = call_ (jsg "document") "exitPointerLock" ()

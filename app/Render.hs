@@ -1,13 +1,16 @@
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE QuasiQuotes #-}
 
-{- | Draws the level with three.js (through the three.hs bindings and miso's JS
-DSL). Every solid is drawn from the same polygons the physics collides with
+{- | Draws the level with three.js (through miso's JS DSL and the helpers in
+"Web"). Every solid is drawn from the same polygons the physics collides with
 ('polyFaces'), so what you see is what you hit.
 
 Draw calls stay low: one merged mesh per solid material, one for all the
 bots, two grids on the ground, and one small mesh per orb, checkpoint and
 marker.
+
+Where things go in the view (the camera, the wand turning toward a bot, the
+beam from its tip) is worked out here in Haskell with "Mparkour.Rotation";
+three.js only gets the results.
 
 The palette is gruvbox dark.
 -}
@@ -18,37 +21,29 @@ module Render (
   draw,
 ) where
 
-import Control.Monad (forM, forM_, void, when)
+import Control.Monad (forM, forM_, unless, when)
 import Data.IORef
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Miso.DSL hiding ((!!))
-import Miso.FFI.QQ (js)
+import Miso.CSS.Color (Color, hex, rgba)
+import Miso.Canvas qualified as Canvas
+import Miso.DSL (JSVal, ToJSVal (..), ToObject, jsg, setField, (!))
 import Miso.String (MisoString)
 import Mparkour.Geometry
 import Mparkour.Level
-import THREE.Internal qualified as THREE
-import THREE.Mesh (Mesh (..))
-import THREE.MeshBasicMaterial (MeshBasicMaterial (..))
-import THREE.MeshLambertMaterial (MeshLambertMaterial (..))
-import THREE.PerspectiveCamera (PerspectiveCamera (..))
-import THREE.PerspectiveCamera qualified as PerspectiveCamera
-import THREE.Scene (Scene (..))
-import THREE.Scene qualified as Scene
-import THREE.WebGLRenderer (WebGLRenderer (..))
-import THREE.WebGLRenderer qualified as WebGLRenderer
+import Mparkour.Rotation
+import Web
 
 data Scene3D = Scene3D
-  { renderer :: WebGLRenderer
-  , scene :: Scene
-  , camera :: PerspectiveCamera
-  , orbMeshes :: [Mesh]
-  , checkpointMeshes :: [(Mesh, JSVal)]
+  { renderer :: JSVal
+  , scene :: JSVal
+  , camera :: JSVal
+  , orbMeshes :: [JSVal]
+  , checkpointMeshes :: [(JSVal, JSVal)]
   -- ^ Each checkpoint's circle, and the short fading wall standing on its edge.
-  , botMeshes :: [(Mesh, JSVal)]
+  , botMeshes :: [(JSVal, JSVal)]
   -- ^ Each bot's crystal, and the soft glow shown around it when it is the target.
-  , wand :: JSVal
-  -- ^ The wand in the player's hand: @{group, tip, wiggle}@, a child of the camera.
+  , wand :: Wand
   , beam :: JSVal
   -- ^ The beam from the wand's tip to the beamed bot: a stretched cylinder.
   , bots :: [V3]
@@ -77,67 +72,53 @@ setup :: Level -> JSVal -> IO Scene3D
 setup level canvas = do
   -- The context is made here so it can ask for a fast GPU and a low-latency
   -- (desynchronized) canvas.
-  ctxOpts <- createWith [("antialias" :: MisoString, True), ("desynchronized", True)]
-  setField ctxOpts "powerPreference" ("high-performance" :: MisoString)
-  ctx <- canvas # ("getContext" :: MisoString) $ ("webgl2" :: MisoString, ctxOpts)
-  rendererOpts <- create
-  setField rendererOpts "canvas" canvas
-  setField rendererOpts "context" ctx
-  renderer <- THREE.new WebGLRenderer "WebGLRenderer" rendererOpts
-  dpr <- fromJSValUnchecked =<< jsg "window" ! "devicePixelRatio"
-  void $ renderer # ("setPixelRatio" :: MisoString) $ [min 1.5 (dpr :: Double)]
+  ctx <-
+    call canvas "getContext" . ("webgl2" :: MisoString,)
+      =<< object ["antialias" := True, "desynchronized" := True, "powerPreference" := ("high-performance" :: MisoString)]
+  renderer <- three "WebGLRenderer" =<< object ["canvas" := canvas, "context" := ctx]
+  dpr <- get (jsg "window") "devicePixelRatio"
+  call_ renderer "setPixelRatio" [min 1.5 (dpr :: Double)]
 
-  scene <- Scene.new
-  setField scene "background" =<< color bg
-  fog <- THREE.new id "Fog" (bg, 70 :: Double, 280 :: Double)
-  setField scene "fog" fog
-  hemi <- THREE.new id "HemisphereLight" (0xfbf1c7 :: Int, bg, 2.0 :: Double)
-  sun <- THREE.new id "DirectionalLight" (0xfbf1c7 :: Int, 1.4 :: Double)
-  sunPos <- sun ! "position"
-  void $ sunPos # ("set" :: MisoString) $ (0.4 :: Double, 1 :: Double, 0.25 :: Double)
+  scene <- three "Scene" ()
+  setField scene "background" =<< three "Color" [bg]
+  setField scene "fog" =<< three "Fog" (bg, 70 :: Double, 280 :: Double)
+  hemi <- three "HemisphereLight" (0xfbf1c7 :: Int, bg, 2.0 :: Double)
+  sun <- three "DirectionalLight" (0xfbf1c7 :: Int, 1.4 :: Double)
+  setPosition sun (v3 0.4 1 0.25)
   mapM_ (add scene) [hemi, sun]
 
-  camera <- PerspectiveCamera.new (80, 16 / 9, 0.05, 1000)
-  camRot <- camera ! "rotation"
-  setField camRot "order" ("YXZ" :: MisoString)
+  camera <- three "PerspectiveCamera" (80 :: Double, 16 / 9 :: Double, 0.05 :: Double, 1000 :: Double)
 
   -- The level: one merged mesh per material, built from the collision polygons.
   forM_ [minBound .. maxBound] $ \m -> do
     let faces = concat [polyFaces s.poly | s <- level.solids, s.material == m]
-    when (not (null faces)) $ do
-      mat <- solidMaterial m
-      add scene =<< polygonMesh faces mat
-  forM_ level.killZones $ \k -> do
-    mat <- basic red 0.35
-    add scene =<< polygonMesh (polyFaces k.poly) mat
+    unless (null faces) $ add scene =<< polygonMesh faces =<< solidMaterial m
+  forM_ level.killZones $ \k -> add scene =<< polygonMesh (polyFaces k.poly) =<< basic red 0.35
   -- The bots: not solid, drawn from the same diamond the targeting aims at.
   -- One mesh per bot (built around its centre, so it can wiggle in place),
   -- and a soft glow around it for when it is the target.
   let crystal = polyFaces (shapePoly (botShape (Bot 0)))
   botMeshes <- forM level.bots $ \b -> do
-    mat <- basic yellow 1
-    m <- polygonMesh crystal mat
+    m <- polygonMesh crystal =<< basic yellow 1
     setPosition m b.botPos
-    glow <- glowSprite
+    glow <- botGlow
     setVisible glow False
-    void $ m # ("add" :: MisoString) $ [glow]
+    add m glow
     add scene m
     pure (m, glow)
 
   orbMeshes <- forM level.orbs $ \o -> do
-    mat <- basic (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) 0.9
-    m <- sphere o.orbCentre o.orbRadius mat
+    m <- sphere o.orbCentre o.orbRadius =<< basic (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) 0.9
     add scene m
     pure m
   -- Checkpoints: flat circles on the ground, the same circle the feet must land in.
   checkpointMeshes <- forM level.checkpoints $ \c -> do
     mat <- basic green 0.8
     setField mat "depthWrite" False
-    geo <- THREE.new id "CircleGeometry" (c.cpRadius, 48 :: Int)
-    m <- THREE.new Mesh "Mesh" (geo, mat)
+    geo <- three "CircleGeometry" (c.cpRadius, 48 :: Int)
+    m <- three "Mesh" (geo, mat)
     setPosition m (c.cpCentre + v3 0 0.03 0)
-    rot <- m ! "rotation"
-    setField rot "x" (-(pi / 2) :: Double)
+    setQuaternion m (axisAngle (v3 1 0 0) (-(pi / 2)))
     add scene m
     wall <- fadingWall c.cpRadius
     setPosition wall c.cpCentre
@@ -147,29 +128,16 @@ setup level canvas = do
   -- The wand is a child of the camera, so the camera joins the scene.
   add scene camera
   wand <- makeWand
-  void $ camera # ("add" :: MisoString) $ [wand ! ("group" :: MisoString)]
-  beam <-
-    [js|
-      const m = new THREE.Mesh(
-        new THREE.CylinderGeometry(1, 1, 1, 10, 1, true),
-        new THREE.MeshBasicMaterial({ color: 0xfabd2f, transparent: true, opacity: 0.8, depthWrite: false }));
-      m.frustumCulled = false;
-      m.visible = false;
-      return m;
-    |]
+  add camera wand.group
+  beam <- makeBeam
   add scene beam
 
   size <- newIORef (0, 0)
   pure Scene3D{renderer, scene, camera, orbMeshes, checkpointMeshes, botMeshes, wand, beam, bots = map (.botPos) level.bots, size}
-  where
-    add :: (ToObject parent, ToJSVal child) => parent -> child -> IO ()
-    add parent child = do
-      c <- toJSVal child
-      void $ parent # ("add" :: MisoString) $ [c]
 
 -- * Gruvbox dark
 
-bg, red, green, yellow, blue, purple, aqua, orange, gray :: Int
+bg, red, green, yellow, blue, purple, aqua, gray :: Int
 bg = 0x282828
 red = 0xfb4934
 green = 0xb8bb26
@@ -177,29 +145,51 @@ yellow = 0xfabd2f
 blue = 0x83a598
 purple = 0xd3869b
 aqua = 0x8ec07c
-orange = 0xfe8019
 gray = 0x928374
 
-color :: Int -> IO JSVal
-color hex = THREE.new id "Color" [hex]
+-- * three.js constants
 
-basic :: Int -> Double -> IO MeshBasicMaterial
-basic hex opacity = do
-  opts <- createWith [("transparent" :: MisoString, opacity < 1)]
-  setField opts "color" hex
-  setField opts "opacity" opacity
-  THREE.new MeshBasicMaterial "MeshBasicMaterial" opts
+repeatWrapping, additiveBlending, doubleSide :: Int
+repeatWrapping = 1000
+additiveBlending = 2
+doubleSide = 2
+
+srgb :: MisoString
+srgb = "srgb"
+
+-- * Building blocks
+
+add :: (ToObject parent, ToJSVal child) => parent -> child -> IO ()
+add parent child = call_ parent "add" . (: []) =<< toJSVal child
+
+setPosition :: (ToObject o) => o -> V3 -> IO ()
+setPosition o (Vector3 x y z) = do
+  p <- o ! "position"
+  call_ p "set" (x, y, z)
+
+setQuaternion :: (ToObject o) => o -> Quat -> IO ()
+setQuaternion o (Quat x y z w) = do
+  q <- o ! "quaternion"
+  call_ q "set" (x, y, z, w)
+
+setScale :: (ToObject o) => o -> V3 -> IO ()
+setScale o (Vector3 x y z) = do
+  s <- o ! "scale"
+  call_ s "set" (x, y, z)
+
+setVisible :: (ToObject o) => o -> Bool -> IO ()
+setVisible o = setField o "visible"
+
+basic :: Int -> Double -> IO JSVal
+basic colour opacity = three "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := (opacity < 1), "opacity" := opacity]
 
 solidMaterial :: Material -> IO JSVal
 solidMaterial = \case
-  Stone -> lambert 0xa89984 (Nothing :: Maybe JSVal)
-  Ground -> lambert 0xffffff . Just =<< gridTexture
+  Stone -> lambert 0xa89984 []
+  Ground -> lambert 0xffffff . (: []) . ("map" :=) =<< gridTexture
   where
-    lambert hex texture = do
-      opts <- createWith [("color" :: MisoString, hex :: Int)]
-      setField opts "flatShading" True
-      mapM_ (setField opts "map") texture
-      toJSVal =<< THREE.new MeshLambertMaterial "MeshLambertMaterial" opts
+    lambert :: Int -> [Field] -> IO JSVal
+    lambert colour extra = three "MeshLambertMaterial" =<< object (["color" := colour, "flatShading" := True] ++ extra)
 
 {- | The ground's pattern, to show distance: one tile is 10 m (the UVs are
 world x and z over 10), with a line every 2 m and a brighter one every 10 m.
@@ -207,35 +197,22 @@ Mipmaps and anisotropy keep it from shimmering in the distance.
 -}
 gridTexture :: IO JSVal
 gridTexture = do
-  canvas :: JSVal <-
-    [js|
-      const c = document.createElement("canvas");
-      c.width = c.height = 320;
-      const g = c.getContext("2d");
-      g.fillStyle = "#3c3836";
-      g.fillRect(0, 0, 320, 320);
-      g.fillStyle = "#504945";
-      for (let i = 0; i < 5; i++) { g.fillRect(i * 64, 0, 2, 320); g.fillRect(0, i * 64, 320, 2); }
-      g.fillStyle = "#7c6f64";
-      g.fillRect(0, 0, 4, 320);
-      g.fillRect(0, 0, 320, 4);
-      return c;
-    |]
-  tex :: JSVal <- THREE.new id "CanvasTexture" [canvas]
-  setField tex "wrapS" (1000 :: Int) -- THREE.RepeatWrapping
-  setField tex "wrapT" (1000 :: Int)
+  tex <- canvasTexture 320 320 $ do
+    fill "3c3836" [(0, 0, 320, 320)]
+    fill "504945" (concat [[(i * 64, 0, 2, 320), (0, i * 64, 320, 2)] | i <- [0 .. 4]])
+    fill "7c6f64" [(0, 0, 4, 320), (0, 0, 320, 4)]
+  setField tex "wrapS" repeatWrapping
+  setField tex "wrapT" repeatWrapping
   setField tex "anisotropy" (8 :: Int)
-  setField tex "colorSpace" ("srgb" :: MisoString)
+  setField tex "colorSpace" srgb
   pure tex
-
-float32Attribute :: Int -> [Double] -> IO JSVal
-float32Attribute itemSize xs = do
-  arr <- toJSVal xs
-  typed <- THREE.new id "Float32BufferAttribute" (arr, itemSize)
-  pure typed
+  where
+    fill colour rects = do
+      Canvas.fillStyle (Canvas.color (hex colour))
+      mapM_ Canvas.fillRect rects
 
 -- | A mesh of convex polygons (fanned into triangles), with flat face normals.
-polygonMesh :: (ToJSVal mat) => [[V3]] -> mat -> IO Mesh
+polygonMesh :: [[V3]] -> JSVal -> IO JSVal
 polygonMesh faces mat = do
   let tris = [(n, [a, b, c]) | face@(a : rest) <- faces, let n = faceNormal face, (b, c) <- zip rest (drop 1 rest)]
       coords (Vector3 x y z) = [x, y, z]
@@ -243,67 +220,169 @@ polygonMesh faces mat = do
       normals = concat [concat (replicate 3 (coords n)) | (n, _) <- tris]
       -- Texture coordinates from the world's x and z, one unit per 10 m.
       uvs = concat [[x / 10, -(z / 10)] | (_, vs) <- tris, Vector3 x _ z <- vs]
-  geo <- THREE.new id "BufferGeometry" ()
-  posAttr <- float32Attribute 3 positions
-  nrmAttr <- float32Attribute 3 normals
-  uvAttr <- float32Attribute 2 uvs
-  void $ geo # ("setAttribute" :: MisoString) $ ("position" :: MisoString, posAttr)
-  void $ geo # ("setAttribute" :: MisoString) $ ("normal" :: MisoString, nrmAttr)
-  void $ geo # ("setAttribute" :: MisoString) $ ("uv" :: MisoString, uvAttr)
-  void $ geo # ("computeBoundingSphere" :: MisoString) $ ()
-  matVal <- toJSVal mat
-  THREE.new Mesh "Mesh" (geo, matVal)
+  geo <- three "BufferGeometry" ()
+  forM_ [("position", 3, positions), ("normal", 3, normals), ("uv", 2, uvs)] $ \(name, itemSize, xs) -> do
+    attr <- three "Float32BufferAttribute" . (,itemSize :: Int) =<< toJSVal xs
+    call_ geo "setAttribute" (name :: MisoString, attr)
+  call_ geo "computeBoundingSphere" ()
+  three "Mesh" (geo, mat)
   where
     faceNormal (a : b : c : _) = vnormalise (vcross (b - a) (c - a))
     faceNormal _ = up
 
-sphere :: (ToJSVal mat) => V3 -> Double -> mat -> IO Mesh
+sphere :: V3 -> Double -> JSVal -> IO JSVal
 sphere centre r mat = do
   -- Finely tessellated: these are trigger volumes, drawn as the sphere they trigger on.
-  geo <- THREE.new id "SphereGeometry" (r, 32 :: Int, 20 :: Int)
-  matVal <- toJSVal mat
-  m <- THREE.new Mesh "Mesh" (geo, matVal)
+  geo <- three "SphereGeometry" (r, 32 :: Int, 20 :: Int)
+  m <- three "Mesh" (geo, mat)
   setPosition m centre
   pure m
 
-setPosition :: (ToObject o) => o -> V3 -> IO ()
-setPosition o (Vector3 x y z) = do
-  p <- o ! "position"
-  void $ p # ("set" :: MisoString) $ (x, y, z)
+-- | A cylinder (tapered, maybe open-ended) standing on the origin: bottom and top radius, height, sides.
+cylinder :: Bool -> Double -> Double -> Double -> Int -> IO JSVal
+cylinder open bottom top height sides = do
+  geo <- three "CylinderGeometry" (top, bottom, height, sides, 1 :: Int, open)
+  call_ geo "translate" (0 :: Double, height / 2, 0 :: Double)
+  pure geo
 
-setVisible :: (ToObject o) => o -> Bool -> IO ()
-setVisible o = setField o "visible"
+{- | A camera-facing sprite with a round glow: a radial gradient through the
+given colour stops, drawn additively.
+-}
+glowSprite :: [(Double, Color)] -> IO JSVal
+glowSprite stops = do
+  tex <- canvasTexture 128 128 $ do
+    g <- Canvas.createRadialGradient (64, 64, 0, 64, 64, 64)
+    mapM_ (`Canvas.addColorStop` g) stops
+    fillGradient g
+    Canvas.fillRect (0, 0, 128, 128)
+  setField tex "colorSpace" srgb
+  mat <- three "SpriteMaterial" =<< object ["map" := tex, "blending" := additiveBlending, "depthWrite" := False, "transparent" := True]
+  three "Sprite" [mat]
+
+{- | A faint yellow halo around a bot, stretched vertically to match the
+diamond. It depth-tests against the crystal, so it only shows around it.
+-}
+botGlow :: IO JSVal
+botGlow = do
+  s <- glowSprite [(0, rgba 250 189 47 0.4), (0.3, rgba 250 189 47 0.22), (1, rgba 250 189 47 0)]
+  setScale s (v3 1.9 2.5 1)
+  pure s
+
+{- | The wall of an open cylinder standing on a checkpoint's circle: the
+circle's colour at the bottom, fading upward to 10%. Short, so it just marks the
+circle when the ground is seen at a low angle.
+-}
+fadingWall :: Double -> IO JSVal
+fadingWall radius = do
+  fade <- canvasTexture 4 64 $ do
+    g <- Canvas.createLinearGradient (0, 0, 0, 64)
+    Canvas.addColorStop (0, hex "1a1a1a") g
+    Canvas.addColorStop (1, hex "fff") g
+    fillGradient g
+    Canvas.fillRect (0, 0, 4, 64)
+  geo <- cylinder True radius radius 0.49 64
+  mat <- three "MeshBasicMaterial" =<< object ["color" := green, "alphaMap" := fade, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
+  three "Mesh" (geo, mat)
+
+-- | The beam: a unit open cylinder, stretched each frame from the wand's tip to the bot.
+makeBeam :: IO JSVal
+makeBeam = do
+  geo <- three "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
+  mat <- three "MeshBasicMaterial" =<< object ["color" := yellow, "transparent" := True, "opacity" := (0.8 :: Double), "depthWrite" := False]
+  m <- three "Mesh" (geo, mat)
+  setField m "frustumCulled" False
+  setVisible m False
+  pure m
+
+-- * The wand
+
+{- | A branchy stick with a glowing tip, coming in from the bottom-right
+corner of the view. It lives in the camera's space.
+-}
+data Wand = Wand
+  { group :: JSVal
+  -- ^ The whole wand, at 'wandBase', turned by 'turn'.
+  , wiggle :: JSVal
+  -- ^ The part that shakes when a GA starts.
+  , tip :: JSVal
+  -- ^ The glow on the tip, shown while GA is ready. The beam starts here.
+  , turn :: IORef Quat
+  , glow :: IORef Double
+  -- ^ The tip glow's opacity: it fades in and out.
+  }
+
+-- | Where the wand is held, in the camera's space: just past the bottom-right corner.
+wandBase :: V3
+wandBase = v3 0.82 (-0.52) (-0.55)
+
+wandLength :: Double
+wandLength = 0.62
+
+-- | The wand's rotation with no target: reaching in toward the middle of the view.
+wandRest :: Quat
+wandRest = fromUnitVectors up (vnormalise (v3 0.3 (-0.17) (-0.85) - wandBase))
+
+makeWand :: IO Wand
+makeWand = do
+  wood <- three "MeshLambertMaterial" =<< object ["color" := (0x8f6a46 :: Int), "flatShading" := True]
+  let stick r0 r1 len = three "Mesh" . (,wood) =<< cylinder False r0 r1 len 6
+  group <- three "Group" ()
+  wiggle <- three "Group" ()
+  add group wiggle
+  main <- stick 0.02 0.009 wandLength
+  add wiggle main
+  forM_ [(0.3, 0.7, 0.12), (0.42, -0.8, 0.1), (0.5, 0.5, 0.07)] $ \(y, angle, len) -> do
+    twig <- stick 0.007 0.003 len
+    setPosition twig (v3 0 y 0)
+    rot <- twig ! "rotation"
+    setField rot "z" (angle :: Double)
+    setField rot "y" (y * 9)
+    add main twig
+  tip <- glowSprite [(0, rgba 255 236 170 1), (0.2, rgba 250 189 47 0.8), (0.5, rgba 250 189 47 0.25), (1, rgba 250 189 47 0)]
+  setScale tip (v3 0.11 0.11 1)
+  setPosition tip (v3 0 wandLength 0)
+  setVisible tip False
+  add main tip
+  setPosition group wandBase
+  setQuaternion group wandRest
+  Wand group wiggle tip <$> newIORef wandRest <*> newIORef 0
+
+-- | Eases a value a quarter of the way toward a goal: the wand's motion and glow take a few frames.
+ease :: IORef a -> (a -> a -> Double -> a) -> a -> IO a
+ease ref towards goal = atomicModifyIORef' ref (\v -> let v' = towards v goal 0.25 in (v', v'))
+
+-- * Drawing
 
 draw :: Scene3D -> Frame -> IO ()
 draw s f = do
   -- Follow the window size.
-  w <- fromJSValUnchecked =<< jsg "window" ! "innerWidth"
-  h <- fromJSValUnchecked =<< jsg "window" ! "innerHeight"
+  w <- get (jsg "window") "innerWidth"
+  h <- get (jsg "window") "innerHeight"
   old <- readIORef s.size
   when (old /= (w, h)) $ do
     writeIORef s.size (w, h)
-    void $ s.renderer # ("setSize" :: MisoString) $ (w, h, True)
+    call_ s.renderer "setSize" (w, h, True)
     setField s.camera "aspect" (w / h)
-    void $ s.camera # ("updateProjectionMatrix" :: MisoString) $ ()
+    call_ s.camera "updateProjectionMatrix" ()
 
+  let view = look f.yaw f.pitch
   setPosition s.camera f.eye
-  rot <- s.camera ! "rotation"
-  void $ rot # ("set" :: MisoString) $ (f.pitch, f.yaw, 0 :: Double)
+  setQuaternion s.camera view
 
   forM_ (zip [0 ..] s.orbMeshes) $ \(i, m) -> setVisible m (not (Set.member i f.collected))
   -- The next checkpoint is bright, the current one softer, the rest gray.
   -- Old ones are ground now: gray, with no wall.
   forM_ (zip [0 ..] s.checkpointMeshes) $ \(i, (m, wall)) -> do
-    let (hex, opacity, wallOpacity) =
+    let (colour, opacity, wallOpacity) =
           if
             | i == f.checkpoint + 1 -> (green, 0.85 :: Double, 0.9 :: Double)
             | i == f.checkpoint -> (aqua, 0.5, 0.55)
             | i > f.checkpoint -> (green, 0.35, 0.4)
             | otherwise -> (gray, 0.25, 0)
-    forM_ [(toJSVal m, opacity), (toJSVal wall, wallOpacity)] $ \(obj, o) -> do
-      mat <- obj >>= (! ("material" :: MisoString))
-      c <- mat ! ("color" :: MisoString)
-      void $ c # ("setHex" :: MisoString) $ [hex]
+    forM_ [(m, opacity), (wall, wallOpacity)] $ \(obj, o) -> do
+      mat <- obj ! "material"
+      c <- mat ! "color"
+      call_ c "setHex" [colour]
       setField mat "opacity" o
     setVisible wall (wallOpacity > 0)
 
@@ -312,159 +391,39 @@ draw s f = do
   let wiggle = case f.sinceGa of
         Just t | t < 0.45 -> sin (t * 45) * 0.3 * (1 - t / 0.45)
         _ -> 0
-  wandWiggle <- s.wand ! ("wiggle" :: MisoString)
-  wandRot <- wandWiggle ! ("rotation" :: MisoString)
-  setField wandRot "z" wiggle
-  glowTip s.wand f.gaReady
-  -- A faint glow appears around the target, and the wand turns to point at it.
+      bot = (s.bots !!)
+  wiggleRot <- s.wand.wiggle ! "rotation"
+  setField wiggleRot "z" wiggle
   forM_ (zip [0 ..] s.botMeshes) $ \(i, (m, glow)) -> do
     let targeted = f.target == Just i
+    -- A faint glow appears around the target.
     setVisible glow targeted
-    rot <- m ! ("rotation" :: MisoString)
+    rot <- m ! "rotation"
     setField rot "z" (if targeted then wiggle * 1.6 else 0)
-  aimWand s.camera s.wand ((s.bots !!) <$> f.target)
+
+  -- The tip glows while GA is ready.
+  glow <- ease s.wand.glow (\a b t -> a + (b - a) * t) (if f.gaReady then 1 else 0)
+  tipMat <- s.wand.tip ! "material"
+  setField tipMat "opacity" glow
+  setVisible s.wand.tip (glow > 0.01)
+
+  -- The wand turns to point at the target, or back to rest.
+  let toView p = rotate (conjugate view) (p - f.eye)
+      aim = maybe wandRest (\i -> fromUnitVectors up (vnormalise (toView (bot i) - wandBase))) f.target
+  turn <- ease s.wand.turn slerp aim
+  setQuaternion s.wand.group turn
+
+  -- The beam, from the wand's tip to the beamed bot.
   case f.beamed of
-    Just i -> stretchBeam s.camera s.wand s.beam (s.bots !! i)
+    Just i -> do
+      let tipInView = wandBase + rotate turn (rotate (axisAngle (v3 0 0 1) wiggle) (v3 0 wandLength 0))
+          from = f.eye + rotate view tipInView
+          d = bot i - from
+          len = vmag d
+      setPosition s.beam (from + 0.5 *| d)
+      setScale s.beam (v3 0.035 len 0.035)
+      setQuaternion s.beam (fromUnitVectors up (d |/ len))
+      setVisible s.beam True
     Nothing -> setVisible s.beam False
 
-  WebGLRenderer.render (s.scene, s.camera) s.renderer
-
-{- | A branchy stick with a glowing tip, coming in from the bottom-right
-corner of the view. Returns @{group, tip, wiggle, base, rest}@: @wiggle@ is the part that
-shakes when a GA starts.
--}
-makeWand :: IO JSVal
-makeWand =
-  [js|
-    const wood = new THREE.MeshLambertMaterial({ color: 0x8f6a46, flatShading: true });
-    const group = new THREE.Group();
-    const stick = (r0, r1, len) => {
-      const g = new THREE.CylinderGeometry(r1, r0, len, 6);
-      g.translate(0, len / 2, 0);
-      return new THREE.Mesh(g, wood);
-    };
-    const wiggle = new THREE.Group();
-    group.add(wiggle);
-    const main = stick(0.02, 0.009, 0.62);
-    wiggle.add(main);
-    [[0.3, 0.7, 0.12], [0.42, -0.8, 0.1], [0.5, 0.5, 0.07]].forEach(([y, a, len]) => {
-      const t = stick(0.007, 0.003, len);
-      t.position.y = y;
-      t.rotation.z = a;
-      t.rotation.y = y * 9;
-      main.add(t);
-    });
-    /* The tip: a soft yellow glow, shown while GA is ready. The beam starts here. */
-    const c = document.createElement("canvas");
-    c.width = c.height = 64;
-    const g = c.getContext("2d");
-    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grad.addColorStop(0, "rgba(255, 236, 170, 1)");
-    grad.addColorStop(0.2, "rgba(250, 189, 47, 0.8)");
-    grad.addColorStop(0.5, "rgba(250, 189, 47, 0.25)");
-    grad.addColorStop(1, "rgba(250, 189, 47, 0)");
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 64, 64);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const tip = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
-    tip.scale.set(0.11, 0.11, 1);
-    tip.position.y = 0.62;
-    main.add(tip);
-    /* From just past the bottom-right corner of the view, reaching in toward the middle. */
-    const base = new THREE.Vector3(0.82, -0.52, -0.55);
-    const toward = new THREE.Vector3(0.3, -0.17, -0.85);
-    group.position.copy(base);
-    group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toward.sub(base).normalize());
-    return { group, tip, wiggle, base, rest: group.quaternion.clone() };
-  |]
-
--- | Fades the wand's tip glow in while GA is ready, and out while it isn't.
-glowTip :: JSVal -> Bool -> IO ()
-glowTip wand ready =
-  [js|
-    const m = ${wand}.tip.material;
-    m.opacity += ((${ready} ? 1 : 0) - m.opacity) * 0.25;
-    ${wand}.tip.visible = m.opacity > 0.01;
-  |]
-
--- | Points the beam from the wand's tip to the bot.
-stretchBeam :: PerspectiveCamera -> JSVal -> JSVal -> V3 -> IO ()
-stretchBeam camera wand beam (Vector3 x y z) =
-  [js|
-    ${camera}.updateMatrixWorld(true);
-    const from = ${wand}.tip.getWorldPosition(new THREE.Vector3());
-    const to = new THREE.Vector3(${x}, ${y}, ${z});
-    const d = to.clone().sub(from);
-    const len = d.length();
-    ${beam}.position.copy(from).addScaledVector(d, 0.5);
-    ${beam}.scale.set(0.035, len, 0.035);
-    ${beam}.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(len));
-    ${beam}.visible = true;
-  |]
-
-{- | The wall of an open cylinder standing on a checkpoint's circle: the
-circle's colour at the bottom, fading upward to 10%. Short, so it just marks the
-circle when the ground is seen at a low angle.
--}
-fadingWall :: Double -> IO JSVal
-fadingWall radius =
-  [js|
-    const c = document.createElement("canvas");
-    c.width = 4; c.height = 64;
-    const g = c.getContext("2d");
-    const grad = g.createLinearGradient(0, 0, 0, 64);
-    grad.addColorStop(0, "#1a1a1a");
-    grad.addColorStop(1, "#fff");
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 4, 64);
-    const fade = new THREE.CanvasTexture(c);
-    const geo = new THREE.CylinderGeometry(${radius}, ${radius}, 0.49, 64, 1, true);
-    geo.translate(0, 0.245, 0);
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xb8bb26, alphaMap: fade, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-    return new THREE.Mesh(geo, mat);
-  |]
-
-{- | Turns the wand toward the target (smoothly, over a few frames), or back
-to its resting angle when there is none.
--}
-aimWand :: PerspectiveCamera -> JSVal -> Maybe V3 -> IO ()
-aimWand camera wand target = do
-  let (has, Vector3 x y z) = maybe (False, 0) (True,) target
-  [js|
-    const w = ${wand};
-    let goal = w.rest;
-    if (${has}) {
-      ${camera}.updateMatrixWorld(true);
-      const local = ${camera}.worldToLocal(new THREE.Vector3(${x}, ${y}, ${z}));
-      const dir = local.sub(w.base).normalize();
-      goal = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    }
-    w.group.quaternion.slerp(goal, 0.25);
-  |]
-
-{- | A faint yellow halo: a camera-facing sprite with a radial gradient,
-stretched vertically to match the diamond. It
-depth-tests against the crystal, so it only shows around it.
--}
-glowSprite :: IO JSVal
-glowSprite =
-  [js|
-    const c = document.createElement("canvas");
-    c.width = c.height = 128;
-    const g = c.getContext("2d");
-    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-    grad.addColorStop(0, "rgba(250, 189, 47, 0.4)");
-    grad.addColorStop(0.3, "rgba(250, 189, 47, 0.22)");
-    grad.addColorStop(1, "rgba(250, 189, 47, 0)");
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 128, 128);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-    sprite.scale.set(1.9, 2.5, 1);
-    return sprite;
-  |]
+  call_ s.renderer "render" (s.scene, s.camera)

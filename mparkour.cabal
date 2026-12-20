@@ -27,6 +27,7 @@ library
     Mparkour.Course
     Mparkour.Geometry
     Mparkour.Level
+    Mparkour.Rotation
     Mparkour.Sim
 
   build-depends:
@@ -43,13 +44,14 @@ executable mparkour
     Input
     Render
     Sound
+    Web
 
   build-depends:
     , base
     , containers
     , miso        ^>=1.14
     , mparkour
-    , three
+    , mtl
 
   -- In the browser it's a wasm module whose exported `start` (Main.main)
   -- web/index.html calls. Native builds are for HLS.
