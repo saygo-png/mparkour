@@ -230,7 +230,7 @@ dirOf yaw pitch = V3 (-(sin yaw * cos pitch)) (sin pitch) (-(cos yaw * cos pitch
 
 -- | Straight ahead along the ground.
 forwardDir :: PlayerState -> Vec
-forwardDir p = V3 (-(sin p.yaw)) 0 (-(cos p.yaw))
+forwardDir p = dirOf p.yaw 0
 
 -- | The horizontal direction the movement keys ask for (zero if none).
 wishDir :: PlayerState -> Vec
@@ -353,15 +353,7 @@ launchCharge p = case p.ga of
 
 -- | Ends GA (and starts the cooldown) for a launch, which may be cancelled while GA is still held.
 launch :: Vec -> PlayerState -> PlayerState
-launch v p =
-  p
-    { vel = v
-    , ga = Nothing
-    , cooldown = gaCooldown
-    , grace = 0
-    , launchHeld = Set.member GuardianAngel p.held
-    , grounded = False
-    }
+launch v p = (endGa p){vel = v, grace = 0, launchHeld = Set.member GuardianAngel p.held, grounded = False}
 
 press :: Level -> Action -> PlayerState -> PlayerState
 press level a p = case a of
@@ -406,13 +398,7 @@ release level a p = case a of
 brings it back down. [measured: releasing cuts nothing]
 -}
 cancelGa :: Ga -> PlayerState -> PlayerState
-cancelGa g p =
-  p
-    { ga = Nothing
-    , cooldown = gaCooldown
-    , grace = launchGrace
-    , graceCharge = g.gaCharge
-    }
+cancelGa g p = (endGa p){grace = launchGrace, graceCharge = g.gaCharge}
 
 -- | Stands up if there is room: the uncrouch velocity (5.1) and the taller capsule.
 tryUncrouch :: Level -> PlayerState -> PlayerState

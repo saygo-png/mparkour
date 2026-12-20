@@ -110,39 +110,29 @@ rotateY a (V3 x y z) = V3 (c * x + s * z) y (c * z - s * x)
 
 shapePoly :: Shape -> Poly
 shapePoly = \case
-  Box centre half yaw ->
-    let c = boxCorner centre half yaw
-     in mkPoly
-          ( polygon (c 1 (-1) (-1)) (c 1 1 (-1)) (c 1 1 1) [c 1 (-1) 1]
-              :| [ polygon (c (-1) (-1) (-1)) (c (-1) (-1) 1) (c (-1) 1 1) [c (-1) 1 (-1)]
-                 , polygon (c (-1) 1 (-1)) (c (-1) 1 1) (c 1 1 1) [c 1 1 (-1)]
-                 , polygon (c (-1) (-1) (-1)) (c 1 (-1) (-1)) (c 1 (-1) 1) [c (-1) (-1) 1]
-                 , polygon (c (-1) (-1) 1) (c 1 (-1) 1) (c 1 1 1) [c (-1) 1 1]
-                 , polygon (c (-1) (-1) (-1)) (c (-1) 1 (-1)) (c 1 1 (-1)) [c 1 (-1) (-1)]
-                 ]
-          )
-  Ramp centre half yaw ->
-    let c = boxCorner centre half yaw
-     in mkPoly
-          ( polygon (c (-1) (-1) (-1)) (c 1 (-1) (-1)) (c 1 (-1) 1) [c (-1) (-1) 1]
-              :| [ polygon (c (-1) (-1) 1) (c 1 (-1) 1) (c 1 1 1) [c (-1) 1 1]
-                 , polygon (c (-1) (-1) (-1)) (c (-1) 1 1) (c 1 1 1) [c 1 (-1) (-1)]
-                 , polygon (c 1 (-1) (-1)) (c 1 1 1) (c 1 (-1) 1) []
-                 , polygon (c (-1) (-1) (-1)) (c (-1) (-1) 1) (c (-1) 1 1) []
-                 ]
-          )
+  -- A square across x and z, from the bottom (y = -1) to the top.
+  Box centre half yaw -> prism (\(x, z) y -> boxCorner centre half yaw x y z) ((1, -1) :| [(1, 1), (-1, 1), (-1, -1)])
+  -- A right triangle across y and z (low at -z, high at +z), from side to side.
+  Ramp centre half yaw -> prism (\(y, z) x -> boxCorner centre half yaw x y z) ((-1, -1) :| [(-1, 1), (1, 1)])
   Prism centre r hh n ->
-    let ring y = fmap (\i -> let a = 2 * pi * fromIntegral i / fromIntegral n in centre + V3 (r * cos a) y (r * sin a)) (0 :| [1 .. n - 1])
-        bottom = ring (-hh)
-        top = ring hh
-        sides = NE.zipWith (\(a, b) (d, c) -> polygon a b c [d]) (edges bottom) (edges top)
-     in mkPoly (top :| NE.reverse bottom : toList sides)
+    let corner i y = let a = 2 * pi * fromIntegral i / fromIntegral n in centre + V3 (r * cos a) (y * hh) (r * sin a)
+     in prism corner (0 :| [1 .. n - 1])
   Diamond centre r hh ->
     let t = centre + V3 0 hh 0
         b = centre - V3 0 hh 0
         ring = fmap (\i -> let a = pi / 2 * fromIntegral i in centre + V3 (r * cos a) 0 (r * sin a)) (0 :| [1 .. 3 :: Int])
         pairs = edges ring
      in mkPoly (fmap (\(p, q) -> polygon t p q []) pairs <> fmap (\(p, q) -> polygon b q p []) pairs)
+
+{- | The convex solid between two copies of a polygon: @corner k side@ is the
+polygon's corner k on side -1 or 1.
+-}
+prism :: (k -> Double -> Vec) -> NonEmpty k -> Poly
+prism corner ks = mkPoly (top :| NE.reverse bottom : toList sides)
+  where
+    bottom = fmap (`corner` (-1)) ks
+    top = fmap (`corner` 1) ks
+    sides = NE.zipWith (\(a, b) (d, c) -> polygon a b c [d]) (edges bottom) (edges top)
 
 -- | A corner of a box turned about the vertical: each sign picks a side along x, y and z.
 boxCorner :: Vec -> Vec -> Double -> Double -> Double -> Double -> Vec

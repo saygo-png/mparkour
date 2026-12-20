@@ -71,11 +71,19 @@ scene solids botList cps =
     { levelName = "test"
     , solids = map (uncurry solid) solids
     , bots = map Bot botList
-    , checkpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpGa = Unlimited, cpHint = ""} | c <- cps]
+    , checkpoints = circles Unlimited cps
     , orbs = []
     , killZones = []
     , gaCurve = defaultGaCurve
     }
+
+-- | Checkpoint circles at the given centres.
+circles :: GaLimit -> [Vec] -> [Checkpoint]
+circles ga cps = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpGa = ga, cpHint = ""} | c <- cps]
+
+-- | A stone floor with one bot over it, and a checkpoint at the origin.
+oneBot :: Vec -> Level
+oneBot bot = scene [floorAt Stone 0] [bot] [0]
 
 floorAt :: Material -> Double -> (Material, Shape)
 floorAt m top = (m, Box (V3 0 (top - 1) (-50)) (V3 100 1 100) 0)
@@ -146,7 +154,7 @@ cuts nothing by itself, so the order of release and jump no longer matters
 -}
 cancelOrder :: Assertion
 cancelOrder = do
-  let level = scene [floorAt Stone 0] [V3 0 12 (-10)] [0]
+  let level = oneBot (V3 0 12 (-10))
       t = 500
       held = [lookAt 0 0 45 (Press GuardianAngel), lookAt t 0 0 (Press Jump)]
       released = held ++ [lookAt (t + ticksMs 2) 0 0 (Release GuardianAngel)]
@@ -158,7 +166,7 @@ cancelOrder = do
 
 -- | Crouch on the ground and GA in the same tick, before the ground removes the crouch velocity.
 crouchGaScene :: Level
-crouchGaScene = scene [floorAt Stone 0] [V3 0 6 (-20)] [V3 0 0 0]
+crouchGaScene = oneBot (V3 0 6 (-20))
 
 -- | Ticks until GA arrives, and the lowest centre height on the way.
 flight :: [PlayerState] -> (Int, Double)
@@ -182,7 +190,7 @@ only when GA starts while the crouch velocity still exists.
 -}
 crouchWindow :: Assertion
 crouchWindow = do
-  let level = scene [floorAt Stone 0] [V3 0 6 (-20)] [0]
+  let level = crouchGaScene
       -- Crouched, but long after the crouch velocity is gone.
       plainT = withDelay 60
       withDelay d =
@@ -190,7 +198,7 @@ crouchWindow = do
       results = [(d, withDelay d) | d <- [0 .. 6]]
       extra = [d | (d, low) <- results, low < plainT - 0.1]
   printf "    crouched long before: lowest %.2f m; crouch delay -> lowest: %s\n" plainT (show [(d, fromIntegral (round (l * 100) :: Int) / 100 :: Double) | (d, l) <- results])
-  -- Measured: GA reaches full speed within a log sample (gaAccel), so the
+  -- Measured: GA reaches full speed within a log sample (gcAccel), so the
   -- crouch velocity is gone before it can bend the flight. What lowers a
   -- crouch GA is the crouched capsule, whatever the delay. The spec's short
   -- window [HYP] needs a labelled crouch-GA clip to settle.
@@ -198,7 +206,7 @@ crouchWindow = do
 
 uncrouchGaUp :: Assertion
 uncrouchGaUp = do
-  let level = scene [floorAt Stone 0] [V3 0 6 (-20)] [0]
+  let level = crouchGaScene
       firstGaVy events = head [p.vel.y | p <- run level events 1, isJust p.ga]
       plain = firstGaVy [lookAt 200 0 10 (Press GuardianAngel)]
       uncrouch = firstGaVy [lookAt 50 0 10 (Press Crouch), lookAt 200 0 10 (Release Crouch), lookAt 201 0 10 (Press GuardianAngel)]
@@ -208,7 +216,7 @@ uncrouchGaUp = do
 -- | Looking away early in the flight changes nothing; inside the end window it changes the end.
 cameraEndWindow :: Assertion
 cameraEndWindow = do
-  let level = scene [floorAt Stone 0] [V3 0 8 (-25)] [0]
+  let level = oneBot (V3 0 8 (-25))
       base = [lookAt 0 0 15 (Press GuardianAngel)]
       arrivalPos events = (.pos) . head $ [p | p <- run level events 3, maybe False (.gaCoast) p.ga]
       plain = arrivalPos base
@@ -222,7 +230,7 @@ cameraEndWindow = do
 -- | Jumping later in the flight launches faster.
 lateSlingGain :: Assertion
 lateSlingGain = do
-  let level = scene [floorAt Stone 0] [V3 0 8 (-25)] [0]
+  let level = oneBot (V3 0 8 (-25))
       launchSpeed t = norm (head [p.vel | p <- run level [lookAt 0 0 15 (Press GuardianAngel), lookAt t 0 15 (Press Jump)] 3, p.launchHeld])
       speeds = [(t, launchSpeed t) | t <- [300, 500, 700, 900, 1100]]
   printf "    jump time (ms) -> launch speed: %s\n" (show [(t, fromIntegral (round (s * 10) :: Int) / 10 :: Double) | (t, s) <- speeds])
@@ -339,7 +347,7 @@ noCrouchInAir = do
 -- | At the same charge, a superjump climbs higher than a slingshot looking straight up.
 superjumpBeatsSling :: Assertion
 superjumpBeatsSling = do
-  let level = scene [floorAt Stone 0] [V3 0 6 (-25)] [0]
+  let level = oneBot (V3 0 6 (-25))
       peak t k = maximum [p.pos.y | p <- run level [lookAt 0 0 12 (Press GuardianAngel), lookAt t 0 89 k] 4]
       pairs = [(t, peak t (Press Crouch), peak t (Press Jump)) | t <- [200, 600, 1000]]
   printf "    launch time -> superjump / upward sling peak: %s\n" (show [(t, round1 a, round1 b) | (t, a, b) <- pairs])
@@ -354,7 +362,7 @@ gaLimit :: Assertion
 gaLimit = do
   let mk orbs =
         (scene [floorAt Stone 0] [V3 0 4 (-12), V3 0 4 (-40)] [])
-          { checkpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpGa = Uses 1, cpHint = ""} | c <- [0, V3 0 0 (-500)]]
+          { checkpoints = circles (Uses 1) [0, V3 0 0 (-500)]
           , orbs
           }
       -- GA to the first bot, cancel, wait out the cooldown, then try the second.
@@ -383,7 +391,7 @@ freeMode :: Assertion
 freeMode = do
   let level =
         (scene [floorAt Ground 0] [] [0, V3 0 0 (-6)])
-          { checkpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpGa = Uses 1, cpHint = ""} | c <- [0, V3 0 0 (-6)]]
+          { checkpoints = circles (Uses 1) [0, V3 0 0 (-6)]
           }
       states = run level [at 0 (Press Forward), at 3500 Respawn] 4
       final = last states
@@ -485,7 +493,7 @@ respawnKey = do
 -- | GA held with nothing targeted starts the moment the crosshair finds a bot.
 gaBuffer :: Assertion
 gaBuffer = do
-  let level = scene [floorAt Stone 0] [V3 0 5 (-15)] [0]
+  let level = oneBot (V3 0 5 (-15))
       states = run level [lookAt 0 90 0 (Press GuardianAngel), lookAt 300 0 15 Look] 1
       started = length (takeWhile (isNothing . (.ga)) states)
   printf "    GA started on tick %d (look at the bot on tick %d)\n" started (round (0.3 * simRate) :: Int)
@@ -498,7 +506,7 @@ gaBuffer = do
 gaStopsShort :: Assertion
 gaStopsShort = do
   let bot = V3 0 6 (-25)
-      level = scene [floorAt Stone 0] [bot] [0]
+      level = oneBot bot
       states = take 240 (run level [lookAt 0 0 12 (Press GuardianAngel)] 2)
       closest = minimum [norm (centre p - bot) | p <- states]
       inGa = [p | p <- states, isJust p.ga]
@@ -521,7 +529,7 @@ botsNoCollision = do
 -- | Strafing during GA does nothing.
 noSteeringInGa :: Assertion
 noSteeringInGa = do
-  let level = scene [floorAt Stone 0] [V3 0 6 (-25)] [0]
+  let level = oneBot (V3 0 6 (-25))
       path events = [p.pos | p <- run level events 1.2, isJust p.ga]
       plain = path [lookAt 0 0 12 (Press GuardianAngel)]
       strafed = path [lookAt 0 0 12 (Press GuardianAngel), lookAt 200 0 12 (Press StrafeRight)]
@@ -530,7 +538,7 @@ noSteeringInGa = do
 -- | After a slingshot, the movement keys steer again.
 airControlAfterLaunch :: Assertion
 airControlAfterLaunch = do
-  let level = scene [floorAt Stone 0] [V3 0 6 (-25)] [0]
+  let level = oneBot (V3 0 6 (-25))
       base = [lookAt 0 0 12 (Press GuardianAngel), lookAt 600 0 20 (Press Jump), lookAt 700 0 20 (Release GuardianAngel)]
       sideways events = (last (run level events 1.6)).pos.x
       plain = sideways base
@@ -548,7 +556,7 @@ replayDeterministic = do
       highest = maximumBy (comparing (.pos.y)) s
   printf "    on the course: furthest z %.1f, highest y %.1f\n" fastest.pos.z highest.pos.y
 
--- * View rotations ("Mparkour.Rotation", used by the renderer)
+-- * View rotations ("Mparkour.Math", used by the renderer)
 
 near :: Vec -> Vec -> Bool
 near a b = norm (a - b) < 1e-9

@@ -89,41 +89,43 @@ maxSubstep = 0.2
 
 -- * Guardian Angel
 
-gaRange, gaSpeed, gaAccel, gaCooldown, gaEase, gaRelease :: Double
+{- | The shape of the GA flight (6.1). The level carries one ('Mparkour.Level.gaCurve'),
+so the game's tuning panel can change it live; a replay needs the same values.
+-}
+data GaCurve = GaCurve
+  { gcSpeed :: Double
+  -- ^ Flight speed (m/s). [measured: 17 m/s]
+  , gcAccel :: Double
+  {- ^ How fast the velocity turns toward the flight direction (m/s²). High: GA
+  is at full speed within a few ticks (one log sample) while still blending
+  from the velocity the player had.
+  -}
+  , gcEndWindow :: Double
+  -- ^ Distance from the bot where the end window starts (m).
+  , gcEndBlend :: Double
+  -- ^ How far the direction blends toward the camera forward at the end (0-1).
+  , gcEase :: Double
+  {- ^ Ease-out: the speed is at most this times the distance left (1/s), so
+  it starts slowing about @gcSpeed / gcEase@ metres out. [measured: 2.5/s]
+  -}
+  , gcRelease :: Double
+  {- ^ Below this eased speed GA stops pulling: the player keeps their velocity
+  and falls (the dip), still in GA until they land, release or launch (m/s).
+  [measured: about 7 m/s]
+  -}
+  }
+  deriving stock (Show, Read, Eq)
+
+defaultGaCurve :: GaCurve
+defaultGaCurve = GaCurve{gcSpeed = 17.0, gcAccel = 400.0, gcEndWindow = 7.0, gcEndBlend = 0.4, gcEase = 2.5, gcRelease = 7.0}
+
+gaRange, gaCooldown :: Double
 gaRange = 30
-
--- | Flight speed. [measured: 17 m/s]
-gaSpeed = 17
-
-{- | How fast the velocity turns toward the flight direction. High: GA is at
-full speed within a few ticks (one log sample) while still blending from the
-velocity the player had.
--}
-gaAccel = 400
-
 gaCooldown = 1.5
-
-{- | Ease-out near the target: the flight speed is @min gaSpeed (gaEase * distance)@,
-so it starts slowing about @gaSpeed / gaEase@ metres out. [measured: 2.5/s]
--}
-gaEase = 2.5
-
-{- | Once the eased speed falls below this, GA stops pulling: the player keeps
-their velocity and falls (the dip), still in GA until they land, release or
-launch. [measured: about 7 m/s]
--}
-gaRelease = 7
 
 -- | The cone around the crosshair in which a bot counts as faced (cosine of the half angle).
 facingCosine :: Double
 facingCosine = cos (20 * pi / 180)
-
-{- | End window: in the last 'endWindowDistance' metres before arrival the
-flight direction blends toward the camera forward, up to 'endWindowMaxBlend'.
--}
-endWindowDistance, endWindowMaxBlend :: Double
-endWindowDistance = 7
-endWindowMaxBlend = 0.4
 
 -- | Charge per second while GA is active (full after 1 / rate seconds).
 chargeRate :: Double

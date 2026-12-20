@@ -14,7 +14,6 @@ module Input (
   currentLook,
   setSensitivity,
   requestLock,
-  exitLock,
 ) where
 
 import Control.Monad (unless, void, when)
@@ -189,8 +188,8 @@ Linux browsers have no raw mouse movement and turn @unadjustedMovement@ down
 (Firefox since 152), and asking again after that is too late for the click,
 so on Linux the lock is asked for without it.
 -}
-requestLock :: Input -> IO ()
-requestLock _ = do
+requestLock :: IO ()
+requestLock = do
   doc <- jsg "document"
   body <- doc ! "body"
   root <- doc ! "documentElement"
@@ -227,6 +226,3 @@ onLinux = do
   platform <- fromMisoString <$> get (jsg "navigator") "platform"
   agent <- fromMisoString <$> get (jsg "navigator") "userAgent"
   pure ("Linux" `isInfixOf` platform && not ("Android" `isInfixOf` (agent :: String)))
-
-exitLock :: IO ()
-exitLock = call_ (jsg "document") "exitPointerLock" ()

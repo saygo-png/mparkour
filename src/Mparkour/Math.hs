@@ -20,7 +20,6 @@ module Mparkour.Math (
   normalize,
   normOr,
   (*^),
-  (^*),
   (^/),
 
   -- * Rotations
@@ -98,13 +97,10 @@ normOr fallback v
   where
     m = norm v
 
-infixl 7 *^, ^*, ^/
+infixl 7 *^, ^/
 
 (*^) :: Double -> Vec -> Vec
 k *^ v = fmap (k *) v
-
-(^*) :: Vec -> Double -> Vec
-v ^* k = fmap (* k) v
 
 (^/) :: Vec -> Double -> Vec
 v ^/ k = fmap (/ k) v

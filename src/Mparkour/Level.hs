@@ -17,7 +17,7 @@ module Mparkour.Level (
   botShape,
 ) where
 
-import Mparkour.Config
+import Mparkour.Config (GaCurve (..), defaultGaCurve)
 import Mparkour.Geometry
 import Mparkour.Math
 
@@ -73,36 +73,6 @@ addUses :: Int -> GaLimit -> GaLimit
 addUses k = \case
   Uses n -> Uses (n + k)
   Unlimited -> Unlimited
-
-{- | The shape of the GA flight (6.1). Part of the level, not 'Mparkour.Config',
-so the game's tuning panel can change it live; a replay needs the same values.
--}
-data GaCurve = GaCurve
-  { gcSpeed :: Double
-  -- ^ Flight speed (m/s).
-  , gcAccel :: Double
-  -- ^ How fast the velocity turns toward the flight direction (m/s²).
-  , gcEndWindow :: Double
-  -- ^ Distance from the bot where the end window starts (m).
-  , gcEndBlend :: Double
-  -- ^ How far the direction blends toward the camera at the end (0-1).
-  , gcEase :: Double
-  -- ^ Ease-out: the speed is at most this times the distance left (1/s).
-  , gcRelease :: Double
-  -- ^ Below this eased speed GA stops pulling and the player falls (m/s).
-  }
-  deriving stock (Show, Read, Eq)
-
-defaultGaCurve :: GaCurve
-defaultGaCurve =
-  GaCurve
-    { gcSpeed = gaSpeed
-    , gcAccel = gaAccel
-    , gcEndWindow = endWindowDistance
-    , gcEndBlend = endWindowMaxBlend
-    , gcEase = gaEase
-    , gcRelease = gaRelease
-    }
 
 data OrbKind
   = -- | Resets the GA cooldown.

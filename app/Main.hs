@@ -121,7 +121,7 @@ updateModel input audio = \case
     sync_ $ do
       mapM_ (Sound.play audio) m.sounds
       Sound.setGlide audio (m.playing && gliding m.cur)
-  Play -> sync_ (Sound.resume audio >> Input.requestLock input)
+  Play -> sync_ (Sound.resume audio >> Input.requestLock)
   SetPriority pr -> modify (\m -> restart m{prio = pr})
   SetSensitivity s -> do
     let v = fromMisoString s
@@ -192,15 +192,15 @@ levelOf m = course{gaCurve = m.curve}
 
 data Knob = Knob {knobLabel :: MisoString, lo :: Double, hi :: Double, stepBy :: Double, knobGet :: GaCurve -> Double, knobSet :: Double -> GaCurve -> GaCurve}
 
--- | The tuning panel's sliders, by the name of their default in "Mparkour.Config".
-curveKnobs :: [(String, Knob)]
+-- | The tuning panel's sliders.
+curveKnobs :: [Knob]
 curveKnobs =
-  [ ("gaSpeed", Knob "Flight speed (m/s)" 8 40 0.5 (.gcSpeed) (\v c -> c{gcSpeed = v}))
-  , ("gaAccel", Knob "Turn acceleration (m/s²)" 20 1000 5 (.gcAccel) (\v c -> c{gcAccel = v}))
-  , ("endWindowDistance", Knob "End window starts at (m)" 2 15 0.1 (.gcEndWindow) (\v c -> c{gcEndWindow = v}))
-  , ("endWindowMaxBlend", Knob "End blend toward camera" 0 1 0.01 (.gcEndBlend) (\v c -> c{gcEndBlend = v}))
-  , ("gaEase", Knob "Ease-out rate (1/s)" 0.5 8 0.05 (.gcEase) (\v c -> c{gcEase = v}))
-  , ("gaRelease", Knob "Release below speed (m/s)" 0 15 0.1 (.gcRelease) (\v c -> c{gcRelease = v}))
+  [ Knob "Flight speed (m/s)" 8 40 0.5 (.gcSpeed) (\v c -> c{gcSpeed = v})
+  , Knob "Turn acceleration (m/s²)" 20 1000 5 (.gcAccel) (\v c -> c{gcAccel = v})
+  , Knob "End window starts at (m)" 2 15 0.1 (.gcEndWindow) (\v c -> c{gcEndWindow = v})
+  , Knob "End blend toward camera" 0 1 0.01 (.gcEndBlend) (\v c -> c{gcEndBlend = v})
+  , Knob "Ease-out rate (1/s)" 0.5 8 0.05 (.gcEase) (\v c -> c{gcEase = v})
+  , Knob "Release below speed (m/s)" 0 15 0.1 (.gcRelease) (\v c -> c{gcRelease = v})
   ]
 
 -- | What a tick sounds like.
@@ -352,11 +352,11 @@ tuning m =
                   , onInput (SetCurve k)
                   ]
               ]
-            | (_, k) <- curveKnobs
+            | k <- curveKnobs
             ]
         )
     , button_ [onClick ResetCurve] [text "Reset"]
-    , pre_ [] [text (ms (unlines [name <> " = " <> show (k.knobGet m.curve) | (name, k) <- curveKnobs]))]
+    , pre_ [] [text (ms ("defaultGaCurve = " <> show m.curve))]
     ]
 
 main :: IO ()

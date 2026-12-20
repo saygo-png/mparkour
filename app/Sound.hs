@@ -177,15 +177,18 @@ setParam node name v = do
   p <- node ! name
   setField p "value" v
 
-{- | A quick attack to a peak, then an exponential decay to silence: the
-volume shape of every effect.
+{- | A volume into the master that rises quickly to a peak at time t, then
+decays exponentially to silence: the shape of every effect.
 -}
-envelope :: JSVal -> Double -> Double -> Double -> Double -> IO ()
-envelope g t attack decay peak = do
+envelope :: Synth -> Double -> Double -> Double -> Double -> IO JSVal
+envelope s t attack decay peak = do
+  g <- gainNode s.ctx 0
   v <- g ! "gain"
   call_ v "setValueAtTime" (0 :: Double, t)
   call_ v "linearRampToValueAtTime" (peak, t + attack)
   call_ v "exponentialRampToValueAtTime" (0.0001 :: Double, t + attack + decay)
+  connect g s.master
+  pure g
 
 -- | A tone sliding from one frequency to another: wave, from, to (Hz), length (s), peak volume, delay (s).
 tone :: Synth -> MisoString -> Double -> Double -> Double -> Double -> Double -> IO ()
@@ -195,10 +198,7 @@ tone s wave f0 f1 dur peak delay = do
   freq <- o ! "frequency"
   call_ freq "setValueAtTime" (f0, t)
   call_ freq "exponentialRampToValueAtTime" (f1, t + dur)
-  g <- gainNode s.ctx 0
-  envelope g t 0.005 dur peak
-  connect o g
-  connect g s.master
+  connect o =<< envelope s t 0.005 dur peak
   call_ o "start" [t]
   call_ o "stop" [t + dur + 0.05]
 
@@ -211,11 +211,8 @@ noiseBurst s dur cutoff peak = do
   filt <- call s.ctx "createBiquadFilter" ()
   setField filt "type" ("lowpass" :: MisoString)
   setParam filt "frequency" cutoff
-  g <- gainNode s.ctx 0
-  envelope g t 0.003 dur peak
   connect src filt
-  connect filt g
-  connect g s.master
+  connect filt =<< envelope s t 0.003 dur peak
   -- A different slice of the noise each time.
   let offset = 0.8 * (t * 7.3 - fromIntegral (floor (t * 7.3) :: Int))
   call_ src "start" (t, offset, dur)

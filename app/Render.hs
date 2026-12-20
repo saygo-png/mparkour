@@ -138,13 +138,13 @@ setup level canvas = do
   forM_ [minBound .. maxBound] $ \m -> do
     let faces = concat [polyFaces s.poly | s <- level.solids, s.material == m]
     unless (null faces) $ add scene =<< polygonMesh faces =<< solidMaterial m
-  forM_ level.killZones $ \k -> add scene =<< polygonMesh (polyFaces k.poly) =<< basic red 0.35
+  forM_ level.killZones $ \k -> add scene =<< polygonMesh (polyFaces k.poly) =<< basic red 0.35 []
   -- The bots: not solid, drawn from the same diamond the targeting aims at.
   -- One mesh per bot (built around its centre, so it can wiggle in place),
   -- and a soft glow around it for when it is the target.
   let crystal = polyFaces (shapePoly (botShape (Bot 0)))
   botMeshes <- forM level.bots $ \b -> do
-    m <- polygonMesh crystal =<< basic yellow 1
+    m <- polygonMesh crystal =<< basic yellow 1 []
     setPosition m b.botPos
     glow <- botGlow
     setVisible glow False
@@ -153,13 +153,12 @@ setup level canvas = do
     pure (m, glow)
 
   orbMeshes <- forM level.orbs $ \o -> do
-    m <- sphere o.orbCentre o.orbRadius =<< basic (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) 0.9
+    m <- sphere o.orbCentre o.orbRadius =<< basic (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) 0.9 []
     add scene m
     pure m
   -- Checkpoints: flat circles on the ground, the same circle the feet must land in.
   checkpointViews <- forM level.checkpoints $ \c -> do
-    circle <- basic green 0.8
-    (Material.depthWrite .= False) circle
+    circle <- basic green 0.8 ["depthWrite" := False]
     geo <- new BufferGeometry "CircleGeometry" (c.cpRadius, 48 :: Int)
     m <- Mesh.new (geo, circle)
     setPosition m (c.cpCentre + V3 0 0.03 0)
@@ -207,26 +206,19 @@ srgb = "srgb"
 add :: (Object3D parent, Object3D child) => parent -> child -> IO ()
 add parent child = call_ parent "add" . (: []) =<< toJSVal child
 
-setPosition :: (Object3D o) => o -> Vec -> IO ()
-setPosition o (V3 x y z) = do
-  p <- o ! "position"
-  call_ p "set" (x, y, z)
+setPosition, setScale :: (Object3D o) => o -> Vec -> IO ()
+setPosition o (V3 x y z) = o ! "position" >>= \v -> call_ v "set" (x, y, z)
+setScale o (V3 x y z) = o ! "scale" >>= \v -> call_ v "set" (x, y, z)
 
 setQuaternion :: (Object3D o) => o -> Quaternion -> IO ()
-setQuaternion o (Quaternion w (V3 x y z)) = do
-  q <- o ! "quaternion"
-  call_ q "set" (x, y, z, w)
-
-setScale :: (Object3D o) => o -> Vec -> IO ()
-setScale o (V3 x y z) = do
-  s <- o ! "scale"
-  call_ s "set" (x, y, z)
+setQuaternion o (Quaternion w (V3 x y z)) = o ! "quaternion" >>= \q -> call_ q "set" (x, y, z, w)
 
 setVisible :: (Object3D o) => o -> Bool -> IO ()
 setVisible o v = (Object3D.visible .= v) o
 
-basic :: Int -> Double -> IO MeshBasicMaterial
-basic colour opacity = new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := (opacity < 1), "opacity" := opacity]
+-- | An unlit material: colour, opacity, and any other fields.
+basic :: Int -> Double -> [Field] -> IO MeshBasicMaterial
+basic colour opacity extra = new MeshBasicMaterial "MeshBasicMaterial" =<< object (["color" := colour, "transparent" := (opacity < 1), "opacity" := opacity] ++ extra)
 
 solidMaterial :: Material -> IO MeshLambertMaterial
 solidMaterial = \case
@@ -327,16 +319,15 @@ fadingWall radius = do
     fillGradient g
     Canvas.fillRect (0, 0, 4, 64)
   geo <- cylinder True radius radius 0.49 64
-  mat <- new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := green, "alphaMap" := fade, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
+  mat <- basic green 1 ["alphaMap" := fade, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
   m <- Mesh.new (geo, mat)
   pure (m, mat)
 
 -- | The beam: a unit open cylinder, stretched each frame from the wand's tip to the bot.
 makeBeam :: IO Mesh
 makeBeam = do
-  geo <- new BufferGeometry "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
-  mat <- new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := yellow, "transparent" := True, "opacity" := (0.8 :: Double), "depthWrite" := False]
-  m <- Mesh.new (geo, mat)
+  geo <- cylinder True 1 1 1 10
+  m <- Mesh.new . (geo,) =<< basic yellow 0.8 ["depthWrite" := False]
   (Object3D.frustumCulled .= False) m
   setVisible m False
   pure m
@@ -464,7 +455,7 @@ draw s f = do
           from = f.eye + rotate view tipInView
           d = b - from
           len = norm d
-      setPosition s.beam (from + 0.5 *^ d)
+      setPosition s.beam from
       setScale s.beam (V3 0.035 len 0.035)
       setQuaternion s.beam (fromUnitVectors up (d ^/ len))
       setVisible s.beam True
