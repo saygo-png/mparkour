@@ -115,7 +115,7 @@ install = do
       s <- readIORef input.sensitivity
       modifyIORef' input.look $ \(y, p) ->
         (wrap (y - dx * s), max (-limit) (min limit (p - dy * s)))
-      t <- fromJSValUnchecked =<< e ! "timeStamp"
+      t <- eventTime e
       (y, p) <- readIORef input.look
       -- Consecutive look changes collapse into the latest one.
       modifyIORef' input.queue $ \case
@@ -137,9 +137,23 @@ install = do
 
 push :: Input -> JSVal -> RawKind -> IO ()
 push input e kind = do
-  t <- fromJSValUnchecked =<< e ! "timeStamp"
+  t <- eventTime e
   (y, p) <- readIORef input.look
   modifyIORef' input.queue (Raw t kind y p :)
+
+{- | When the event happened (ms, the page's clock): its @timeStamp@, or now
+when that's broken. Firefox on Wayland gives pointer-locked mouse moves a
+timeStamp of about -9.2e15 (an unset time): its relative-pointer handler
+passes the protocol's microsecond time where GDK's milliseconds are
+expected.
+-}
+eventTime :: JSVal -> IO Double
+eventTime e =
+  [js|
+    const now = performance.now();
+    const t = ${e}.timeStamp;
+    return (Number.isFinite(t) && t > 0 && t <= now + 1000) ? t : now;
+  |]
 
 -- | The events since the last call, oldest first.
 drain :: Input -> IO [Raw]
