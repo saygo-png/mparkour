@@ -32,7 +32,7 @@ import Miso.DSL (JSVal, ToJSVal (..), jsg, setField, (!))
 import Miso.String (MisoString)
 import Mparkour.Geometry
 import Mparkour.Level
-import Mparkour.Rotation
+import Mparkour.Math
 import THREE.BufferGeometry (BufferGeometry (..))
 import THREE.CanvasTexture (CanvasTexture)
 import THREE.Color qualified as Three
@@ -211,7 +211,7 @@ setPosition o (V3 x y z) = do
   p <- o ! "position"
   call_ p "set" (x, y, z)
 
-setQuaternion :: (Object3D o) => o -> Quaternion Double -> IO ()
+setQuaternion :: (Object3D o) => o -> Quaternion -> IO ()
 setQuaternion o (Quaternion w (V3 x y z)) = do
   q <- o ! "quaternion"
   call_ q "set" (x, y, z, w)
@@ -353,7 +353,7 @@ data Wand = Wand
   , tip :: Sprite
   -- ^ The glow on the tip, shown while GA is ready. The beam starts here.
   , tipMaterial :: SpriteMaterial
-  , turn :: IORef (Quaternion Double)
+  , turn :: IORef (Quaternion)
   , glow :: IORef Double
   -- ^ The tip glow's opacity: it fades in and out.
   }
@@ -366,7 +366,7 @@ wandLength :: Double
 wandLength = 0.62
 
 -- | The wand's rotation with no target: reaching in toward the middle of the view.
-wandRest :: Quaternion Double
+wandRest :: Quaternion
 wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
 
 makeWand :: IO Wand
