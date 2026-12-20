@@ -31,9 +31,9 @@ library
     Mparkour.Sim
 
   build-depends:
-    , AC-Vector   ^>=2.4
-    , base        >=4.18 && <5
-    , containers  >=0.6  && <0.9
+    , base        >=4.18  && <5
+    , containers  >=0.6   && <0.9
+    , linear      ^>=1.23
 
 -- The browser game: a miso app around the sim, rendering with three.js.
 executable mparkour
@@ -52,6 +52,7 @@ executable mparkour
     , miso        ^>=1.14
     , mparkour
     , mtl
+    , random
     , three
 
   -- In the browser it's a wasm module whose exported `start` (Main.main)
