@@ -3,7 +3,7 @@
     treefmt-nix.url = "github:numtide/treefmt-nix";
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     ghc-wasm-meta = {
-      url = "gitlab:haskell-wasm/ghc-wasm-meta?host=gitlab.haskell.org";
+      url = "git+https://github.com/haskell-wasm/ghc-wasm-meta?shallow=1";
       flake = false;
     };
     systems = {
@@ -16,9 +16,14 @@
       url = "https://hackage.haskell.org/package/miso-1.14.0.0/miso-1.14.0.0.tar.gz";
       flake = false;
     };
+    # three.js bindings for miso (not on Hackage); cabal.project pins the same commit.
+    three-hs = {
+      url = "git+https://github.com/three-hs/three.hs?rev=e4d5d21e7e9294498f7228316e4e1e4d977a3dc6";
+      flake = false;
+    };
     # JS libraries the page loads.
-    box2d3-wasm = {
-      url = "https://registry.npmjs.org/box2d3-wasm/-/box2d3-wasm-5.2.0.tgz";
+    three = {
+      url = "https://registry.npmjs.org/three/-/three-0.187.0.tgz";
       flake = false;
     };
     browser-wasi-shim = {
@@ -45,9 +50,10 @@
     localPackages = self: _: {
       # template-haskell for Miso.FFI.QQ, as in cabal.project.
       miso = self.callCabal2nixWithOptions "miso" inputs.miso "-ftemplate-haskell" {};
-      mparkour2d = self.callCabal2nix "mparkour2d" (lib.fileset.toSource {
+      three = self.callCabal2nix "three" inputs.three-hs {};
+      mparkour = self.callCabal2nix "mparkour" (lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [./mparkour2d.cabal ./src];
+        fileset = lib.fileset.unions [./mparkour.cabal ./src ./app ./test];
       }) {};
     };
     wasmHaskellPackagesWith = pkgs: overrides:
@@ -59,7 +65,7 @@
     # The game without optimization, so it rebuilds quickly.
     wasmHaskellPackages = pkgs:
       wasmHaskellPackagesWith pkgs (_: super: {
-        mparkour2d = pkgs.haskell.lib.compose.disableOptimization super.mparkour2d;
+        mparkour = pkgs.haskell.lib.compose.disableOptimization super.mparkour;
       });
     # Optimized like cabal.project.release: -O2 for every package, with their
     # unfoldings exposed so GHC can specialise them for the game.
@@ -82,7 +88,7 @@
           wasmHaskellPackages = haskellPackages;
           site = pkgs.callPackage ./nix/site.nix {
             wasmHaskellPackages = haskellPackages;
-            inherit (inputs) box2d3-wasm browser-wasi-shim;
+            inherit (inputs) three browser-wasi-shim;
           };
         };
     in {
@@ -92,13 +98,18 @@
       optimized = game (optimizedWasmHaskellPackages pkgs);
     });
 
+    # `nix flake check` runs the acceptance tests (test/Acceptance.hs) natively.
+    checks = eachSystem (pkgs: {
+      acceptance = pkgs.haskell.lib.compose.doCheck ((wasmHaskellPackages pkgs).buildHaskellPackages.extend localPackages).mparkour;
+    });
+
     devShells = eachSystem (pkgs: let
       native = (wasmHaskellPackages pkgs).buildHaskellPackages.extend localPackages;
     in {
       # Native GHC with the game's dependencies, cabal and HLS, for working on
       # the game. Also wasm32-wasi-ghc and wasm32-wasi-cabal for the wasm side.
       default = native.shellFor {
-        packages = p: [p.mparkour2d];
+        packages = p: [p.mparkour];
         nativeBuildInputs = [
           native.haskell-language-server
           pkgs.cabal-install
@@ -113,7 +124,7 @@
       # package's Setup.hs natively.
       wasm = pkgs.mkShellNoCC {
         packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs];
-        BOX2D3_WASM = inputs.box2d3-wasm;
+        THREE = inputs.three;
         BROWSER_WASI_SHIM = inputs.browser-wasi-shim;
       };
     });

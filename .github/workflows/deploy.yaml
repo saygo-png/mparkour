@@ -70,7 +70,7 @@ jobs:
         shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
         run: |
           wasm32-wasi-cabal update
-          wasm32-wasi-cabal build --project-file=cabal.project.release --only-dependencies exe:mparkour2d
+          wasm32-wasi-cabal build --project-file=cabal.project.release --only-dependencies exe:mparkour
 
       # Saved right after the dependencies are built, so a failing game build does not throw them away.
       - name: Save cabal store
@@ -83,8 +83,8 @@ jobs:
       - name: Build website
         shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
         run: |
-          wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour2d
-          web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour2d)" publish
+          wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour
+          web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour)" publish
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5

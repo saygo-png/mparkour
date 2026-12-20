@@ -1,0 +1,545 @@
+{- | The movement rules, as a pure fixed-tick step (AGENTS.md sections 4-6 and 12).
+
+Nothing here reads the renderer, the DOM or a clock: a run is the level, the
+sim rate and an input log, and replaying the log reproduces the run.
+-}
+module Mparkour.Sim (
+  -- * Input
+  Action (..),
+  EventKind (..),
+  Event (..),
+  TargetPriority (..),
+
+  -- * State
+  Ga (..),
+  PlayerState (..),
+  GameState (..),
+  newPlayer,
+  newGame,
+
+  -- * Stepping
+  step,
+  tickPlayer,
+  runLog,
+
+  -- * Queries (for the camera, HUD and tests)
+  eyePos,
+  lookDir,
+  centre,
+  playerHeight,
+  gaTarget,
+  canGa,
+  runSeconds,
+) where
+
+import Control.Applicative ((<|>))
+import Data.Maybe (isJust, isNothing)
+import Data.Set (Set)
+import Data.Set qualified as Set
+import Mparkour.Config
+import Mparkour.Geometry
+import Mparkour.Level
+
+-- * Input
+
+data Action = Forward | Back | StrafeLeft | StrafeRight | Jump | Crouch | GuardianAngel | Beam
+  deriving stock (Show, Read, Eq, Ord, Enum, Bounded)
+
+data EventKind = Press Action | Release Action | Look
+  deriving stock (Show, Read, Eq)
+
+{- | A timestamped input command. Every event carries the look direction at its
+time, so a slingshot uses the exact direction at the key press.
+-}
+data Event = Event
+  { evTime :: Double
+  -- ^ Milliseconds since the run started.
+  , evYaw :: Double
+  -- ^ Radians; 0 looks along -z, positive turns left.
+  , evPitch :: Double
+  -- ^ Radians; positive looks up.
+  , evKind :: EventKind
+  }
+  deriving stock (Show, Read, Eq)
+
+-- | The "GA Target Priority" setting (6.4). Part of the run, since it changes outcomes.
+data TargetPriority = PreferBeam | PreferFacing | FacingOnly
+  deriving stock (Show, Read, Eq, Enum, Bounded)
+
+-- * State
+
+-- | An active Guardian Angel.
+data Ga = Ga
+  { gaBot :: Int
+  , gaTime :: Double
+  , gaCharge :: Double
+  , gaUnseen :: Double
+  -- ^ How long the latched target has been out of sight.
+  , gaLingerLeft :: Maybe Double
+  -- ^ Set on arrival.
+  , gaDir :: V3
+  -- ^ The current flight direction.
+  , gaVel :: V3
+  {- ^ The flight velocity. It starts from the player's velocity and blends
+  toward the flight direction; collisions slide the player but don't change
+  it, so a blocked GA keeps pushing (6.1) and an inherited crouch velocity
+  survives the ground contact that follows.
+  -}
+  }
+  deriving stock (Show, Eq)
+
+-- | Everything about one player that changes during a run.
+data PlayerState = PlayerState
+  { pos :: V3
+  -- ^ The bottom of the capsule.
+  , vel :: V3
+  , yaw :: Double
+  , pitch :: Double
+  , held :: Set Action
+  , grounded :: Bool
+  , crouched :: Bool
+  , ga :: Maybe Ga
+  , cooldown :: Double
+  , boost :: Double
+  -- ^ Time left in which releasing GA cancels the last launch.
+  , grace :: Double
+  -- ^ Time left in which a jump or crouch still launches after Cancel GA.
+  , graceCharge :: Double
+  , landingArmed :: Bool
+  , beam :: Maybe (Int, Double)
+  -- ^ The beamed bot, and how long it has been out of sight or range.
+  , gaBuffer :: Double
+  -- ^ Time left to retry a GA press that couldn't start.
+  , checkpoint :: Int
+  , collected :: Set Int
+  , ticks :: Int
+  -- ^ The run timer, in ticks.
+  , finishedAt :: Maybe Int
+  , deaths :: Int
+  , priority :: TargetPriority
+  }
+  deriving stock (Show, Eq)
+
+data GameState = GameState
+  { tick :: Int
+  , players :: [PlayerState]
+  }
+  deriving stock (Show, Eq)
+
+newPlayer :: Level -> TargetPriority -> PlayerState
+newPlayer level prio =
+  respawn
+    level
+    PlayerState
+      { pos = 0
+      , vel = 0
+      , yaw = 0
+      , pitch = 0
+      , held = Set.empty
+      , grounded = False
+      , crouched = False
+      , ga = Nothing
+      , cooldown = 0
+      , boost = 0
+      , grace = 0
+      , graceCharge = 0
+      , landingArmed = False
+      , beam = Nothing
+      , gaBuffer = 0
+      , checkpoint = 0
+      , collected = Set.empty
+      , ticks = 0
+      , finishedAt = Nothing
+      , deaths = 0
+      , priority = prio
+      }
+
+newGame :: Level -> [TargetPriority] -> GameState
+newGame level prios = GameState{tick = 0, players = map (newPlayer level) prios}
+
+{- | Back to the current checkpoint, with GA state, charge and cooldown reset.
+The look direction is input, so it is left alone.
+-}
+respawn :: Level -> PlayerState -> PlayerState
+respawn level p =
+  p
+    { pos = cp.cpSpawn
+    , vel = 0
+    , grounded = False
+    , ga = Nothing
+    , cooldown = 0
+    , boost = 0
+    , grace = 0
+    , landingArmed = False
+    , beam = Nothing
+    , gaBuffer = 0
+    , collected = Set.empty
+    }
+  where
+    cp = level.checkpoints !! p.checkpoint
+
+-- * Queries
+
+playerHeight :: PlayerState -> Double
+playerHeight p = if p.crouched then crouchHeight else standHeight
+
+capsuleAt :: Double -> V3 -> Capsule
+capsuleAt h feet = Capsule (feet + v3 0 playerRadius 0) (feet + v3 0 (h - playerRadius) 0) playerRadius
+
+capsule :: PlayerState -> Capsule
+capsule p = capsuleAt (playerHeight p) p.pos
+
+centre :: PlayerState -> V3
+centre p = p.pos + v3 0 (playerHeight p / 2) 0
+
+eyePos :: PlayerState -> V3
+eyePos p = p.pos + v3 0 (playerHeight p - eyeBelowTop) 0
+
+lookDir :: PlayerState -> V3
+lookDir p = v3 (-(sin p.yaw) * cos p.pitch) (sin p.pitch) (-(cos p.yaw) * cos p.pitch)
+
+-- | The horizontal direction the movement keys ask for (zero if none).
+wishDir :: PlayerState -> V3
+wishDir p = normOr 0 (axis Forward Back *| fwd + axis StrafeRight StrafeLeft *| right)
+  where
+    axis a b = (if Set.member a p.held then 1 else 0) - (if Set.member b p.held then 1 else 0)
+    fwd = v3 (-(sin p.yaw)) 0 (-(cos p.yaw))
+    right = v3 (cos p.yaw) 0 (-(sin p.yaw))
+
+botCentre :: Level -> Int -> V3
+botCentre level i = (level.bots !! i).botPos
+
+-- | Nothing solid between the point and the bot's centre (the bot itself aside).
+lineOfSight :: Level -> V3 -> Int -> Bool
+lineOfSight level from i =
+  not (or [segmentHitsPoly from to s.poly | (j, s) <- zip [0 ..] level.solids, j /= level.botSolid0 + i])
+  where
+    to = botCentre level i
+
+-- | The bot nearest the crosshair inside the facing cone, in range and in sight.
+facingTarget :: Level -> PlayerState -> Double -> Maybe Int
+facingTarget level p range =
+  fmap snd . foldl' best Nothing $
+    [ (c, i)
+    | i <- [0 .. length level.bots - 1]
+    , let d = botCentre level i - eye
+          dist = vmag d
+          c = vdot look d / dist
+    , dist <= range
+    , dist > 1e-6
+    , c >= facingCosine
+    , lineOfSight level eye i
+    ]
+  where
+    eye = eyePos p
+    look = lookDir p
+    best acc x = case acc of
+      Just y | fst y >= fst x -> acc
+      _ -> Just x
+
+-- | The bot GA would fly to now, by the target priority setting (6.4).
+gaTarget :: Level -> PlayerState -> Maybe Int
+gaTarget level p = case p.priority of
+  PreferBeam -> beamed <|> facing
+  PreferFacing -> facing <|> beamed
+  FacingOnly -> facing
+  where
+    facing = facingTarget level p gaRange
+    beamed = case p.beam of
+      Just (i, _) | vmag (botCentre level i - eyePos p) <= gaRange -> Just i
+      _ -> Nothing
+
+-- | Whether a GA press would start a flight now.
+canGa :: Level -> PlayerState -> Bool
+canGa level p = isNothing p.ga && p.cooldown <= 0 && isJust (gaTarget level p)
+
+runSeconds :: PlayerState -> Double
+runSeconds p = fromIntegral (maybe p.ticks id p.finishedAt) / simRate
+
+-- * Stepping
+
+{- | One tick for every player. Each player gets the events that fall inside
+this tick, in timestamp order.
+-}
+step :: Level -> [[Event]] -> GameState -> GameState
+step level inputs g =
+  GameState{tick = g.tick + 1, players = zipWith (tickPlayer level) (inputs ++ repeat []) g.players}
+
+{- | Runs a player through an input log for a number of ticks, giving the state
+after every tick. Tests and replays use this.
+-}
+runLog :: Level -> PlayerState -> [Event] -> Int -> [PlayerState]
+runLog level p0 events n = go 0 p0 events
+  where
+    go k p evs
+      | k >= n = []
+      | otherwise =
+          let end = fromIntegral (k + 1) * tickMs
+              (now, later) = span ((< end) . (.evTime)) evs
+              p' = tickPlayer level now p
+           in p' : go (k + 1) p' later
+
+-- | The tick order of AGENTS.md section 5.
+tickPlayer :: Level -> [Event] -> PlayerState -> PlayerState
+tickPlayer level events p0 =
+  let
+    -- 1-2. Input events in order; crouch velocity is applied as they come.
+    p1 = foldl' (applyEvent level) p0 events
+    -- 3. GA start (after the crouch velocity), flight, arrival, expiry; and the beam.
+    p2 = updateGa level (updateBeam level p1)
+    -- 4-5, 8. Desired velocity, acceleration, gravity, descent; friction only
+    -- if grounded at the start of the tick and no jump happened.
+    p3 = integrate p2
+    -- 6. Move and collide (9. triggers are checked at every sub-step).
+    (p4, died) = moveAndCollide level p3
+    -- 7. Landing jump.
+    p5 = landingJump p3 p4
+   in
+    timers level (if died then respawn level p5{deaths = p5.deaths + 1} else p5)
+
+applyEvent :: Level -> PlayerState -> Event -> PlayerState
+applyEvent level p0 e = case e.evKind of
+  Look -> p
+  Press a
+    | Set.member a p.held -> p
+    | otherwise -> press level a p{held = Set.insert a p.held}
+  Release a
+    | Set.member a p.held -> release level a p{held = Set.delete a p.held}
+    | otherwise -> p
+  where
+    p = p0{yaw = e.evYaw, pitch = e.evPitch}
+
+launchCharge :: PlayerState -> Maybe Double
+launchCharge p = case p.ga of
+  Just g -> Just g.gaCharge
+  Nothing | p.grace > 0 -> Just p.graceCharge
+  Nothing -> Nothing
+
+-- | Ends GA (and starts the cooldown) for a launch, which may be cancelled while GA is still held.
+launch :: V3 -> PlayerState -> PlayerState
+launch v p =
+  p
+    { vel = v
+    , ga = Nothing
+    , cooldown = gaCooldown
+    , grace = 0
+    , boost = if Set.member GuardianAngel p.held then boostTime else 0
+    , grounded = False
+    }
+
+press :: Level -> Action -> PlayerState -> PlayerState
+press level a p = case a of
+  Jump
+    -- Slingshot (6.3): along the look direction at the press, vertical included.
+    | Just c <- launchCharge p -> launch (lerp slingMin slingMax c *| lookDir p) p
+    | p.grounded -> p{vel = (horizontal p.vel){v3y = jumpVelocity}, grounded = False}
+    | otherwise -> p{landingArmed = True}
+  Crouch
+    -- Superjump (6.3): straight up, plus a nudge from the movement keys.
+    | Just c <- launchCharge p -> (launch (lerp superjumpMin superjumpMax c *| up + superjumpNudge *| wishDir p) p){crouched = True}
+    -- Crouch is velocity (5.1).
+    | otherwise -> p{crouched = True, vel = p.vel{v3y = min p.vel.v3y (-crouchDownVel)}}
+  GuardianAngel -> p{gaBuffer = inputBuffer}
+  Beam -> p{beam = fmap (,0) (facingTarget level p beamRange)}
+  _ -> p
+
+release :: Level -> Action -> PlayerState -> PlayerState
+release level a p = case a of
+  GuardianAngel
+    | Just g <- p.ga -> cancelGa g p{gaBuffer = 0}
+    | p.boost > 0 -> p{vel = boostCancelFactor *| p.vel, boost = 0, gaBuffer = 0}
+    | otherwise -> p{gaBuffer = 0}
+  Crouch -> tryUncrouch level p
+  _ -> p
+
+-- | Cancel GA (6.3): keep part of the speed along the flight direction.
+cancelGa :: Ga -> PlayerState -> PlayerState
+cancelGa g p =
+  p
+    { vel = v
+    , ga = Nothing
+    , cooldown = gaCooldown
+    , grace = launchGrace
+    , graceCharge = g.gaCharge
+    }
+  where
+    along = vdot p.vel g.gaDir
+    v = case g.gaLingerLeft of
+      Just _ -> cancelFactor *| p.vel
+      Nothing -> max cancelMinSpeed (cancelFactor * along) *| g.gaDir
+
+-- | Stands up if there is room: the uncrouch velocity (5.1) and the taller capsule.
+tryUncrouch :: Level -> PlayerState -> PlayerState
+tryUncrouch level p
+  | not p.crouched || Set.member Crouch p.held = p
+  | any (isJust . capsuleContact (capsuleAt standHeight p.pos) . (.poly)) level.solids = p
+  | otherwise = p{crouched = False, vel = p.vel{v3y = max p.vel.v3y crouchUpVel}}
+
+updateBeam :: Level -> PlayerState -> PlayerState
+updateBeam level p = case p.beam of
+  Nothing -> p
+  Just (i, lost)
+    | vmag (botCentre level i - eyePos p) <= beamRange && lineOfSight level (eyePos p) i -> p{beam = Just (i, 0)}
+    | lost + tickDt > sightGrace -> p{beam = Nothing}
+    | otherwise -> p{beam = Just (i, lost + tickDt)}
+
+updateGa :: Level -> PlayerState -> PlayerState
+updateGa level p = case p.ga of
+  Nothing
+    | p.gaBuffer > 0 && p.cooldown <= 0 && Set.member GuardianAngel p.held
+    , Just i <- gaTarget level p ->
+        updateGa
+          level
+          p
+            { ga = Just Ga{gaBot = i, gaTime = 0, gaCharge = 0, gaUnseen = 0, gaLingerLeft = Nothing, gaDir = normOr (lookDir p) (botCentre level i - centre p), gaVel = p.vel}
+            , gaBuffer = 0
+            , boost = 0
+            , grace = 0
+            }
+    | otherwise -> p
+  Just g
+    | unseen > sightGrace -> endGa
+    | Just l <- g.gaLingerLeft, l <= tickDt -> endGa
+    | otherwise ->
+        p
+          { ga =
+              Just
+                g
+                  { gaTime = g.gaTime + tickDt
+                  , gaCharge = min 1 (g.gaCharge + chargeRate * tickDt)
+                  , gaUnseen = unseen
+                  , gaLingerLeft = case g.gaLingerLeft of
+                      Just l -> Just (l - tickDt)
+                      Nothing | dist <= gaArriveDistance -> Just gaLinger
+                      Nothing -> Nothing
+                  , gaDir = dir
+                  }
+          }
+    where
+      endGa = p{ga = Nothing, cooldown = gaCooldown}
+      toTarget = botCentre level g.gaBot - centre p
+      dist = vmag toTarget
+      unseen = if lineOfSight level (eyePos p) g.gaBot then 0 else g.gaUnseen + tickDt
+      -- Main phase: straight at the target, whatever the camera does. End
+      -- window: blend toward the camera forward (6.1).
+      toward = normOr g.gaDir toTarget
+      w = endWindowMaxBlend * clamp01 ((endWindowDistance - dist) / (endWindowDistance - gaArriveDistance))
+      dir = normOr toward ((1 - w) *| toward + w *| lookDir p)
+
+-- | Moves the velocity toward the target by at most maxDelta.
+approach :: V3 -> V3 -> Double -> V3
+approach v target maxDelta
+  | m <= maxDelta = target
+  | otherwise = v + (maxDelta / m) *| d
+  where
+    d = target - v
+    m = vmag d
+
+integrate :: PlayerState -> PlayerState
+integrate p = case p.ga of
+  Just g ->
+    let wish = wishDir p
+        sideways = wish - vdot wish g.gaDir *| g.gaDir
+        desired
+          | isJust g.gaLingerLeft = 0
+          | otherwise = gaSpeed *| g.gaDir + gaNudgeSpeed *| sideways
+        v = approach g.gaVel desired (gaAccel * tickDt)
+     in p{vel = v, ga = Just g{gaVel = v}}
+  Nothing ->
+    let fall = p.vel.v3y - gravity * tickDt
+        vy
+          | Set.member Jump p.held && not p.grounded = max fall (-descentFallSpeed)
+          | otherwise = fall
+        wish = wishDir p
+        h = horizontal p.vel
+        h'
+          | p.grounded = approach h ((if p.crouched then crouchSpeed else runSpeed) *| wish) (groundAccel * tickDt)
+          | otherwise =
+              let add = airMaxSpeed - vdot h wish
+               in if add <= 0 then h else h + min add (airAccel * tickDt) *| wish
+     in p{vel = h'{v3y = vy}}
+
+{- | Collide-and-slide in sub-steps short enough that nothing tunnels. Also
+checks the triggers at every sub-step, so fast movement can't skip them.
+Returns whether the player died.
+-}
+moveAndCollide :: Level -> PlayerState -> (PlayerState, Bool)
+moveAndCollide level p0 = go n p0{grounded = False}
+  where
+    n = max 1 (ceiling (vmag p0.vel * tickDt / maxSubstep)) :: Int
+    go 0 p = (p, False)
+    go k p =
+      let moved = p{pos = p.pos + (tickDt / fromIntegral n) *| p.vel}
+          (resolved, hitLava) = resolve (4 :: Int) moved False
+          (triggered, dead) = triggers level resolved
+       in if hitLava || dead then (triggered, True) else go (k - 1) triggered
+    resolve 0 p lava = (p, lava)
+    resolve iters p lava =
+      let cap = capsule p
+          contacts = [(d, nrm, s.material) | s <- level.solids, Just (d, nrm) <- [capsuleContact cap s.poly]]
+       in case contacts of
+            [] -> (p, lava)
+            _ ->
+              let (d, nrm, mat) = foldr1 (\a b -> if fst3 a >= fst3 b then a else b) contacts
+                  vn = vdot p.vel nrm
+                  ground = nrm.v3y >= walkableNormalY
+                  v
+                    | vn >= 0 = p.vel
+                    | not ground && -vn > bounceThreshold = p.vel - ((1 + restitution) * vn) *| nrm
+                    | otherwise = p.vel - vn *| nrm
+               in resolve
+                    (iters - 1)
+                    p{pos = p.pos + (d + 1e-5) *| nrm, vel = v, grounded = p.grounded || ground}
+                    (lava || mat == Lava)
+    fst3 (a, _, _) = a
+
+-- | Checkpoints, orbs and kill zones (9).
+triggers :: Level -> PlayerState -> (PlayerState, Bool)
+triggers level p
+  | any (isJust . capsuleContact cap . (.poly)) level.killZones = (p, True)
+  | otherwise = (reachCheckpoint (foldl' takeOrb p (zip [0 ..] level.orbs)), False)
+  where
+    cap = capsule p
+    takeOrb q (i, o)
+      | Set.member i q.collected || not (capsuleOverlapsSphere cap o.orbCentre o.orbRadius) = q
+      | otherwise = case o.orbKind of
+          Refresh -> q{collected = Set.insert i q.collected, cooldown = 0}
+          RequiredFor _ -> q{collected = Set.insert i q.collected}
+    reachCheckpoint q
+      | next < length level.checkpoints
+      , cp <- level.checkpoints !! next
+      , capsuleOverlapsSphere cap cp.cpCentre cp.cpRadius
+      , and [Set.member i q.collected | (i, o) <- zip [0 ..] level.orbs, o.orbKind == RequiredFor next] =
+          q
+            { checkpoint = next
+            , collected = Set.filter (\i -> laterRequirement (level.orbs !! i).orbKind) q.collected
+            , finishedAt = if next == length level.checkpoints - 1 then Just q.ticks else q.finishedAt
+            }
+      | otherwise = q
+      where
+        next = q.checkpoint + 1
+        laterRequirement = \case
+          RequiredFor m -> m > next
+          Refresh -> False
+
+{- | The landing jump (5.2): landing with a jump armed in the air and still
+held jumps at once, keeping the horizontal speed.
+-}
+landingJump :: PlayerState -> PlayerState -> PlayerState
+landingJump before after
+  | before.grounded || not after.grounded = after
+  | after.landingArmed && Set.member Jump after.held && isNothing after.ga =
+      after{vel = after.vel{v3y = jumpVelocity}, grounded = False, landingArmed = False}
+  | otherwise = after{landingArmed = False}
+
+timers :: Level -> PlayerState -> PlayerState
+timers level p =
+  tryUncrouch
+    level
+    p
+      { ticks = if isJust p.finishedAt then p.ticks else p.ticks + 1
+      , cooldown = if isJust p.ga then p.cooldown else max 0 (p.cooldown - tickDt)
+      , boost = max 0 (p.boost - tickDt)
+      , grace = max 0 (p.grace - tickDt)
+      , gaBuffer = max 0 (p.gaBuffer - tickDt)
+      }

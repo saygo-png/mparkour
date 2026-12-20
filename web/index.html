@@ -2,27 +2,48 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>mparkour2d</title>
+    <title>mparkour</title>
     <style>
-      body { margin: 0; height: 100vh; display: grid; place-items: center; overflow: hidden; background: #000; }
-      canvas { width: min(100vw, calc(100vh * 16 / 9)); }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #9cc9f0; font: 15px/1.4 system-ui, sans-serif; color: #fff; user-select: none; }
+      #view { position: fixed; inset: 0; display: block; }
+      .game > div { position: fixed; text-shadow: 0 1px 3px #0009; }
+      .crosshair { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #fffc; box-shadow: 0 0 0 1px #0006; }
+      .crosshair.ready { width: 14px; height: 14px; margin: -7px 0 0 -7px; background: none; border: 2px solid #ffd23f; box-sizing: border-box; }
+      .timer { top: 12px; left: 16px; font: 600 28px ui-monospace, monospace; }
+      .status { top: 12px; right: 16px; text-align: right; }
+      .hint { bottom: 18px; left: 50%; transform: translateX(-50%); max-width: 60ch; text-align: center; background: #0005; padding: 6px 12px; border-radius: 6px; }
+      .bars { bottom: 70px; left: 50%; transform: translateX(-50%); display: flex; gap: 12px; }
+      .bar { position: relative; width: 140px; height: 16px; background: #0006; border-radius: 4px; overflow: hidden; font-size: 12px; }
+      .bar .fill { position: absolute; inset: 0 auto 0 0; background: #ffd23f; }
+      .bar.cooldown .fill { background: #8899aa; }
+      .bar.charge .fill { background: #ff9d3f; }
+      .bar.beam .fill { background: #ffe680; }
+      .bar span { position: relative; padding-left: 6px; }
+      .finished { top: 35%; left: 50%; transform: translateX(-50%); font-size: 32px; font-weight: 700; }
+      .menu { inset: 0; background: #0b1d33d0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-shadow: none !important; }
+      .menu h1 { margin: 0; font-size: 48px; letter-spacing: 2px; }
+      .menu button { font: inherit; color: #fff; background: #ffffff22; border: 1px solid #fff6; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+      .menu button.play { font-size: 22px; padding: 10px 28px; background: #39c6a0; border: none; }
+      .menu button.on { background: #ffd23f; color: #000; }
+      .menu td { padding: 2px 10px; } .menu td:first-child { text-align: right; font-weight: 600; }
+      .settings { display: grid; grid-template-columns: auto auto; gap: 8px 12px; align-items: center; }
+      .choices { display: flex; gap: 6px; }
     </style>
   </head>
   <body>
     <script type="module">
-      // The game draws on the canvas miso adds to <body>, and uses Box2D through
-      // the global `b2` (see src/Box2D.hs).
-      import box2d from "./vendor/box2d3-wasm/Box2D.compat.mjs";
+      // three.hs (the game's three.js bindings) uses the global THREE.
+      import * as THREE from "./vendor/three/three.module.js";
       import { WASI, OpenFile, File, ConsoleStdout } from "./vendor/browser_wasi_shim/index.js";
       import jsffi from "./ghc_wasm_jsffi.js";
 
-      globalThis.b2 = await box2d();
+      globalThis.THREE = THREE;
 
       // Standard GHC wasm JSFFI loader; `start` is the game's `main`.
       const stdio = [new OpenFile(new File([])), ConsoleStdout.lineBuffered(console.log), ConsoleStdout.lineBuffered(console.error)];
       const wasi = new WASI([], [], stdio, { debug: false });
       const exports = {};
-      const { instance } = await WebAssembly.instantiateStreaming(fetch("mparkour2d.wasm"), {
+      const { instance } = await WebAssembly.instantiateStreaming(fetch("mparkour.wasm"), {
         wasi_snapshot_preview1: wasi.wasiImport,
         ghc_wasm_jsffi: jsffi(exports),
       });

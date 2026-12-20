@@ -1,83 +1,79 @@
-# mparkour2d
+# mparkour
 
-A 2D Box2D game in Haskell that runs in the browser. It is compiled to
-WebAssembly, written in the Elm architecture with
-[miso](https://github.com/haskell-miso/miso), and works offline.
+A first-person parkour game in the browser, built around a winged-healer
+movement kit: fly to targets with Guardian Angel (GA), launch out of it with
+slingshots and superjumps, glide, and bunnyhop across a course where the floor
+is lava. It is a Haskell [miso](https://github.com/haskell-miso/miso) app
+compiled to WebAssembly, drawn with three.js through
+[three.hs](https://github.com/three-hs/three.hs). `AGENTS.md` is the design spec.
 
 ```sh
 nix run              # build and serve on http://localhost:8000
 nix run . -- 8080    # another port
 nix run .#optimized  # optimized like the deployed build (slower to build)
+nix flake check      # the acceptance tests
 ```
 
-Controls: `A`/`D` push left and right, `Space` pushes up, `P` prints the mouse
-position to the browser console. `Shift` uses the GA: a dash to the target
-(brown dot) nearest the mouse, within the pink circle. It has a 3 second
-cooldown, and `Space` during it jumps out towards the mouse.
+Controls: mouse to look, `WASD` to move, hold `Shift` for GA (to the bot under
+the crosshair, or the beamed one), `Space` to jump (in GA: slingshot where you
+look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
+beam a bot, `R` to restart, `Esc` to pause. The menu sets the GA target
+priority and the mouse sensitivity.
 
 ## How it works
 
 | Path | What it is |
 | --- | --- |
-| `src/Main.hs` | The game, as a miso app: a `Model`, the `Msg`s that change it, `update`, and a `view` that draws the model on a canvas. |
-| `src/Box2D.hs` | The Box2D functions the game uses, each a few lines of JS. |
-| `web/index.html` | Loads Box2D and the wasm module, then calls `start` (the game's `main`). |
+| `src/Mparkour/Sim.hs` | The movement rules as a pure fixed-tick step: input events in, player state out. |
+| `src/Mparkour/Config.hs` | Every tunable constant (sim rate, speeds, GA, launches, windows). |
+| `src/Mparkour/Geometry.hs` | Convex polyhedra from level records, exact signed distance, capsule contacts, line of sight. |
+| `src/Mparkour/Level.hs`, `Course.hs` | Level records (solids, bots, checkpoints, orbs) and the course. |
+| `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
+| `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
+| `app/Render.hs` | The three.js scene, built from the same polygons the physics uses. |
+| `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
+| `web/index.html` | Loads three.js and the wasm module, then calls `start` (the game's `main`). |
 
-Each frame miso sends `Frame time` (from `rAFSub`). `update` then pushes the
-player according to the held keys (from `keyboardSub`), steps the physics world,
-and stores the player's new position. miso redraws the canvas from the new
-model with `view`.
+**The sim** (`Mparkour.Sim`) is `tickPlayer :: Level -> [Event] -> PlayerState
+-> PlayerState` at a fixed 120 Hz. It reads nothing but its arguments, so a run
+is the level, the sim rate and the input log, and replaying the log reproduces
+it: the tests do exactly that. An `Event` is a key press or release (or a look
+change) with its time in milliseconds and the look direction at that moment, so
+a slingshot uses the direction you looked at the instant you pressed jump. Each
+tick follows the tick order of `AGENTS.md` section 5: events in order, GA,
+desired velocity and gravity, move and collide in sub-steps, the landing jump,
+then checkpoints, orbs and kill zones. Techs (slingshot, superjump, crouch GA,
+cancel GA slingshot, bunnyhop, propjump, ...) are not coded anywhere; they come
+out of those rules, and the tests check that they do.
 
-The camera keeps the player in the middle of the screen. Positions in the model
-are world positions, except the mouse's, which is on the screen;
-`screenToWorld` and `worldToScreen` convert between them. `drawWorld` draws in
-world positions (the canvas is translated for it), and the text around it is
-drawn on the screen.
+**Exact colliders.** Every solid is a convex polyhedron built from one record
+(box, ramp, prism, or a bot's diamond). The physics uses its exact signed
+distance; the renderer draws `polyFaces` of the same polyhedron. Checkpoints
+and orbs are spheres, drawn finely tessellated.
 
-Each `Miso.Canvas` call costs a few JS values, so drawing hundreds of shapes
-every frame is slow: draw only what is on the screen, as `drawWorld` does with
-the targets.
+**The frame loop** (`app/Main.hs`). On each animation frame the app takes the
+input events that arrived (`Input.drain`), maps their browser timestamps onto
+the run clock, runs as many sim ticks as the clock has passed, and stores the
+last two states. The view interpolates between them and draws the scene on the
+`<canvas>` (`Render.draw`, through miso's `Canvas.canvas_`) and the HUD as miso
+HTML. The camera uses the latest mouse look, so turning never waits for a tick.
 
-Box2D is [box2d3-wasm](https://github.com/Birch-san/box2d3-wasm), Box2D v3
-compiled to wasm by Emscripten. It is a separate wasm module, so the game uses
-it through JS, as the global `b2`. Box2D's objects (worlds, bodies, shapes) stay
-in JS; the game holds them as `JSVal`s and passes them back to Box2D. Physics is
-y-up and the screen is y-down; `flipY` and `v2` in `Main.hs` convert between
-them.
+**JS calls** go through three.hs (the three.js objects) and miso's DSL (`#`
+calls a method, `!` reads a property, `setField` writes one), with miso's
+`[js| ... |]` quasiquote for the few lines that are easier as JS
+(`Input.requestLock`).
 
-### Using more of Box2D
-
-Add a function to `src/Box2D.hs`. miso's `[js| ... |]` quasiquote runs the JS
-with `${x}` replaced by the Haskell value `x`, and converts what it returns to
-the function's result type:
-
-```haskell
-applyLinearImpulseToCenter :: Body -> Vector2 -> IO ()
-applyLinearImpulseToCenter body (Vector2 x y) =
-  [js|
-    const i = new b2.b2Vec2(${x}, ${y});
-    b2.b2Body_ApplyLinearImpulseToCenter(${body}, i, true);
-    i.delete();
-  |]
-```
-
-Box2D's vectors and definitions are Emscripten objects; `.delete()` the ones you
-create. The JS API mirrors Box2D's C API (`b2Body_ApplyLinearImpulseToCenter(bodyId,
-impulse, wake)`), see the [Box2D docs](https://box2d.org/documentation/).
-
-Call it from `update` inside `sync_`, which runs `IO` after the update. `sync`
-and `io` also turn the result into the next `Msg`; `io` runs it in a new
-thread, which is too slow for every frame.
-
-The physics runs `timeScale` (10) times faster than real time, so velocities
-in Box2D are a tenth of the speed on screen; `setVelocity` in `Main.hs` converts.
+**Tuning.** All constants are starting values (the spec marks most as to be
+measured). Change them in `Mparkour/Config.hs` and run the tests; the
+`course sections clear` tests fail if a change makes the course impossible.
 
 ## Developing
 
 `nix develop` gives you native GHC with the game's dependencies, `cabal`
 and HLS. miso compiles natively too (its JS calls just aren't usable there), so
-HLS and `cabal build` work on all of the code. For the real thing, `nix run`
-builds it for wasm; after the first build only the game is rebuilt.
+HLS and `cabal build` work on all of the code, and `cabal test` runs the
+acceptance tests. For the real thing, `nix run` builds it for wasm; after the
+first build only the game is rebuilt.
 
 The shell also has `wasm32-wasi-cabal`, for building the wasm by hand
 (`wasm32-wasi-cabal build`).
@@ -86,12 +82,13 @@ The shell also has `wasm32-wasi-cabal`, for building the wasm by hand
 
 - `nix/wasm-haskell.nix` is nixpkgs' Haskell package set, with its
   compiler swapped for the wasm GHC from
-  [ghc-wasm-meta](https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta).
+  [ghc-wasm-meta](https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta)
+  (fetched from its GitHub mirror).
   Dependency versions come from nixpkgs, and each dependency is its own cached
   derivation. The GHC version is `ghcVersion` in `flake.nix`, the one place to
   change it; it picks both the wasm GHC and nixpkgs' native package set.
-- `flake.nix` adds miso (with its `template-haskell` flag, for `[js| |]`) and
-  `mparkour2d` to that set with `callCabal2nix`, building the game without
+- `flake.nix` adds miso (with its `template-haskell` flag, for `[js| |]`),
+  three.hs and `mparkour` to that set with `callCabal2nix`, building the game without
   optimization for `nix run`. `nix run .#optimized` uses a second set where
   every package gets the flags of `cabal.project.release`. It also adds them to
   the native set, for the dev shell.
@@ -103,10 +100,10 @@ The shell also has `wasm32-wasi-cabal`, for building the wasm by hand
   site with caching turned off. Everything in the Nix store is dated 1970, so a browser
   that caches the files never notices a new build.
 - Every external piece is a flake input: nixpkgs (and with it the Haskell
-  dependencies), ghc-wasm-meta, miso, box2d3-wasm and browser_wasi_shim (which
-  gives the wasm module stdout/stderr in the console). `nix flake update`
-  updates them; miso and the JS libraries are tarballs pinned by version in
-  `flake.nix`.
+  dependencies), ghc-wasm-meta, miso, three.hs, three.js and browser_wasi_shim
+  (which gives the wasm module stdout/stderr in the console). `nix flake update`
+  updates them; miso and the JS libraries are tarballs pinned by version, and
+  three.hs a commit, in `flake.nix` (and the same commit in `cabal.project`).
 
 ## Deploying
 
@@ -130,6 +127,6 @@ To build what CI deploys locally:
 
 ```sh
 nix develop .#wasm
-wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour2d
-web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour2d)" publish
+wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour
+web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour)" publish
 ```

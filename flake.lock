@@ -1,18 +1,5 @@
 {
   "nodes": {
-    "box2d3-wasm": {
-      "flake": false,
-      "locked": {
-        "lastModified": 499162500,
-        "narHash": "sha256-cx0uetjGkl5RgxF1PAWZd+lCcYkPmch8xV1wvzTrx10=",
-        "type": "tarball",
-        "url": "https://registry.npmjs.org/box2d3-wasm/-/box2d3-wasm-5.2.0.tgz"
-      },
-      "original": {
-        "type": "tarball",
-        "url": "https://registry.npmjs.org/box2d3-wasm/-/box2d3-wasm-5.2.0.tgz"
-      }
-    },
     "browser-wasi-shim": {
       "flake": false,
       "locked": {
@@ -29,19 +16,18 @@
     "ghc-wasm-meta": {
       "flake": false,
       "locked": {
-        "host": "gitlab.haskell.org",
-        "lastModified": 1791804790,
-        "narHash": "sha256-Bi4vIdDi1kp21EwXoYOQJQZFvETRhPBC2QIFdu8A5K8=",
-        "owner": "haskell-wasm",
-        "repo": "ghc-wasm-meta",
-        "rev": "8079eb96bbc63823d99ad8acaff0765532625474",
-        "type": "gitlab"
+        "lastModified": 1797602677,
+        "narHash": "sha256-cE5jMhw+wutjd9dsZGNCfZ+VsuAzujk6BWSgxOliWp0=",
+        "ref": "refs/heads/master",
+        "rev": "5f0010a1fcad8bcbf6526be245d0aed0ff4b066e",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/haskell-wasm/ghc-wasm-meta"
       },
       "original": {
-        "host": "gitlab.haskell.org",
-        "owner": "haskell-wasm",
-        "repo": "ghc-wasm-meta",
-        "type": "gitlab"
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/haskell-wasm/ghc-wasm-meta"
       }
     },
     "miso": {
@@ -91,12 +77,13 @@
     },
     "root": {
       "inputs": {
-        "box2d3-wasm": "box2d3-wasm",
         "browser-wasi-shim": "browser-wasi-shim",
         "ghc-wasm-meta": "ghc-wasm-meta",
         "miso": "miso",
         "nixpkgs": "nixpkgs",
         "systems": "systems",
+        "three": "three",
+        "three-hs": "three-hs",
         "treefmt-nix": "treefmt-nix"
       }
     },
@@ -111,6 +98,36 @@
         "type": "path"
       },
       "parent": []
+    },
+    "three": {
+      "flake": false,
+      "locked": {
+        "lastModified": 499162500,
+        "narHash": "sha256-HFdldQ0izSBNUuHYo8517KrH3MFFXr8/S9pzI0iVHFE=",
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/three/-/three-0.187.0.tgz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/three/-/three-0.187.0.tgz"
+      }
+    },
+    "three-hs": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1789774380,
+        "narHash": "sha256-8b/38YiylCDYL8n14/6Fi6BKOviCaDPVxrPWuSttC+w=",
+        "ref": "refs/heads/master",
+        "rev": "e4d5d21e7e9294498f7228316e4e1e4d977a3dc6",
+        "revCount": 90,
+        "type": "git",
+        "url": "https://github.com/three-hs/three.hs"
+      },
+      "original": {
+        "rev": "e4d5d21e7e9294498f7228316e4e1e4d977a3dc6",
+        "type": "git",
+        "url": "https://github.com/three-hs/three.hs"
+      }
     },
     "treefmt-nix": {
       "inputs": {

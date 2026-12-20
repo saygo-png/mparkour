@@ -1,4 +1,4 @@
-# `bin/mparkour2d` serves the site (see site.nix) on localhost.
+# `bin/mparkour` serves the site (see site.nix) on localhost.
 {
   runCommand,
   makeWrapper,
@@ -15,9 +15,9 @@
     }
     ./serve.hs;
 in
-  runCommand "mparkour2d" {
+  runCommand "mparkour" {
     nativeBuildInputs = [makeWrapper];
-    meta.mainProgram = "mparkour2d";
+    meta.mainProgram = "mparkour";
   } ''
-    makeWrapper ${serve}/bin/serve $out/bin/mparkour2d --add-flags ${site}
+    makeWrapper ${serve}/bin/serve $out/bin/mparkour --add-flags ${site}
   ''

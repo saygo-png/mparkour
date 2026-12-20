@@ -1,0 +1,318 @@
+{- | The acceptance tests of AGENTS.md section 8: tiny scenes, timestamped
+input scripts (the same 'Event' log a replay uses) and an expected outcome.
+-}
+module Main (main) where
+
+import CourseRuns (sectionRuns)
+import Data.List (maximumBy, minimumBy)
+import Data.Maybe (isJust, isNothing)
+import Data.Ord (comparing)
+import Mparkour.Config
+import Mparkour.Course (course)
+import Mparkour.Geometry
+import Mparkour.Level
+import Mparkour.Sim
+import Test.Tasty
+import Test.Tasty.HUnit
+import Text.Printf (printf)
+
+main :: IO ()
+main =
+  defaultMain $
+    testGroup
+      "acceptance"
+      [ testCase "slingshot_basic" slingshotBasic
+      , testCase "slingshot_basic timing window" slingshotWindow
+      , testCase "cancel_order" cancelOrder
+      , testCase "crouch_ga_farther" crouchGaFarther
+      , testCase "crouch_window" crouchWindow
+      , testCase "uncrouch_ga_up" uncrouchGaUp
+      , testCase "camera_end_window" cameraEndWindow
+      , testCase "late_sling_gain" lateSlingGain
+      , testCase "bunnyhop_speed" bunnyhopSpeed
+      , testCase "propjump_height" propjumpHeight
+      , testCase "wall_bounce_speed" wallBounceSpeed
+      , testCase "collider_matches_model" colliderMatchesModel
+      , testCase "no_invisible_walls" noInvisibleWalls
+      , testCase "lava_respawns" lavaRespawns
+      , testCase "replay_is_deterministic" replayDeterministic
+      , testGroup "course sections clear" [testCase ("section " <> show i) (sectionClears i events) | (i, events) <- sectionRuns]
+      ]
+
+-- * Scenes and scripts
+
+-- | A scene: solids, bots, and checkpoints given as (pad top centre) points.
+scene :: [(Material, Shape)] -> [V3] -> [V3] -> Level
+scene solids botList cps =
+  mkLevel
+    LevelSpec
+      { specName = "test"
+      , specSolids = solids
+      , specBots = botList
+      , specCheckpoints = [Checkpoint{cpCentre = c + v3 0 1.5 0, cpRadius = 2.5, cpSpawn = c, cpHint = ""} | c <- cps]
+      , specOrbs = []
+      , specKillZones = []
+      }
+
+floorAt :: Material -> Double -> (Material, Shape)
+floorAt m top = (m, Box (v3 0 (top - 1) (-50)) (v3 100 1 100) 0)
+
+padAt :: V3 -> (Material, Shape)
+padAt (Vector3 x top z) = (Pad, Box (v3 x (top - 0.5) z) (v3 3 0.5 3) 0)
+
+-- | An event at a time in ms, looking along -z with the given pitch (degrees).
+at :: Double -> EventKind -> Event
+at t = lookAt t 0 0
+
+-- | An event with a look direction in degrees.
+lookAt :: Double -> Double -> Double -> EventKind -> Event
+lookAt t yawDeg pitchDeg = Event t (yawDeg * pi / 180) (pitchDeg * pi / 180)
+
+-- | Milliseconds of a number of ticks.
+ticksMs :: Int -> Double
+ticksMs n = fromIntegral n * tickMs
+
+run :: Level -> [Event] -> Double -> [PlayerState]
+run level events seconds = runLog level (newPlayer level PreferBeam) events (round (seconds * simRate))
+
+runFrom :: Level -> PlayerState -> [Event] -> Double -> [PlayerState]
+runFrom level p events seconds = runLog level p events (round (seconds * simRate))
+
+hdist :: V3 -> V3 -> Double
+hdist a b = vmag (horizontal (a - b))
+
+assertBool' :: String -> Bool -> Assertion
+assertBool' = assertBool
+
+-- * Tests
+
+slingScene :: Level
+slingScene = scene [floorAt Lava 0, padAt (v3 0 5 0), padAt (v3 0 5 (-34))] [v3 3 8 (-16)] [v3 0 5 0, v3 0 5 (-34)]
+
+{- | GA to a raised bot across a gap, jump at t=0.45 s holding GA, glide with
+jump held: lands on the next checkpoint.
+-}
+slingScript :: [Event]
+slingScript =
+  [ lookAt 0 (-10) 5 Look
+  , lookAt 10 (-10) 5 (Press GuardianAngel)
+  , lookAt 440 0 30 Look
+  , lookAt 450 0 30 (Press Jump)
+  , lookAt 900 0 0 (Release GuardianAngel)
+  ]
+
+slingshotBasic :: Assertion
+slingshotBasic = do
+  let states = run slingScene slingScript 4
+      final = last states
+  assertBool' "GA started" (any (isJust . (.ga)) states)
+  assertEqual "deaths" 0 final.deaths
+  assertEqual "reached the checkpoint" 1 final.checkpoint
+
+{- | The difficulty of the tech: the share of jump timings, around the
+nominal one, that still reach the checkpoint.
+-}
+slingshotWindow :: Assertion
+slingshotWindow = do
+  let offsets = [-200, -175 .. 300 :: Double]
+      ok o =
+        let script = [if e.evKind == Press Jump || e.evTime == 440 then e{evTime = e.evTime + o} else e | e <- slingScript]
+         in (last (run slingScene script 4)).checkpoint == 1
+      passed = filter ok offsets
+  printf "    jump timing that still lands: %s ms (%d of %d)\n" (show passed) (length passed) (length offsets)
+  assertBool' "a window wider than 50 ms" (length passed >= 3)
+
+-- | GA up, then release and jump two frames apart in both orders.
+cancelOrder :: Assertion
+cancelOrder = do
+  let level = scene [floorAt Stone 0] [v3 0 12 (-10)] [0]
+      t = 500
+      releaseFirst = [lookAt 0 0 45 (Press GuardianAngel), lookAt t 0 20 (Release GuardianAngel), lookAt (t + ticksMs 2) 0 20 (Press Jump)]
+      jumpFirst = [lookAt 0 0 45 (Press GuardianAngel), lookAt t 0 20 (Press Jump), lookAt (t + ticksMs 2) 0 20 (Release GuardianAngel)]
+      reach events = let s = run level events 3 in maximum [hdist p.pos 0 | p <- s, p.pos.v3y > 0.01 || p.vel.v3y /= 0]
+      a = reach releaseFirst
+      b = reach jumpFirst
+  printf "    release then jump: %.1f m, jump then release: %.1f m\n" a b
+  assertBool' "clearly different distances" (abs (a - b) > 0.3 * max a b)
+
+-- | Start in the air, so the crouch impulse isn't removed by the ground.
+crouchGaScene :: Level
+crouchGaScene = scene [floorAt Stone 0] [v3 0 6 (-20)] [v3 0 0 0]
+
+-- | Ticks until GA arrives, and the lowest centre height on the way.
+flight :: [PlayerState] -> (Int, Double)
+flight states =
+  ( length [() | p <- states, Just g <- [p.ga], isNothing g.gaLingerLeft]
+  , minimum [(centre p).v3y | p <- states, isJust p.ga]
+  )
+
+crouchGaFarther :: Assertion
+crouchGaFarther = do
+  let start = (newPlayer crouchGaScene PreferBeam){pos = v3 0 2 0}
+      plain = runFrom crouchGaScene start [lookAt 0 0 10 (Press GuardianAngel)] 3
+      crouchGa = runFrom crouchGaScene start [lookAt 0 0 10 (Press Crouch), lookAt 1 0 10 (Press GuardianAngel)] 3
+      (tPlain, lowPlain) = flight plain
+      (tCrouch, lowCrouch) = flight crouchGa
+  printf "    plain: %d ticks, lowest %.2f m; crouch GA: %d ticks, lowest %.2f m\n" tPlain lowPlain tCrouch lowCrouch
+  assertBool' "longer flight" (tCrouch > tPlain)
+  assertBool' "flies lower" (lowCrouch < lowPlain - 0.2)
+
+{- | On the ground, crouch then GA after a delay of 0-6 ticks: extra
+distance only when GA starts while the crouch velocity still exists.
+-}
+crouchWindow :: Assertion
+crouchWindow = do
+  let level = scene [floorAt Stone 0] [v3 0 6 (-20)] [0]
+      -- Crouched, but long after the crouch velocity is gone.
+      plainT = withDelay 60
+      withDelay d =
+        fst (flight (run level [lookAt 100 0 10 (Press Crouch), lookAt (100 + ticksMs d) 0 10 (Press GuardianAngel)] 3))
+      results = [(d, withDelay d) | d <- [0 .. 6]]
+      extra = [d | (d, t) <- results, t > plainT]
+  printf "    crouched long before %d ticks; crouch delay -> ticks: %s\n" plainT (show results)
+  assertBool' "extra distance with no delay" (0 `elem` extra)
+  assertBool' "only in a short window" (all (<= 2) extra)
+
+uncrouchGaUp :: Assertion
+uncrouchGaUp = do
+  let level = scene [floorAt Stone 0] [v3 0 6 (-20)] [0]
+      firstGaVy events = head [p.vel.v3y | p <- run level events 1, isJust p.ga]
+      plain = firstGaVy [lookAt 200 0 10 (Press GuardianAngel)]
+      uncrouch = firstGaVy [lookAt 0 0 10 (Press Crouch), lookAt 200 0 10 (Release Crouch), lookAt 201 0 10 (Press GuardianAngel)]
+  printf "    first GA tick vertical velocity: plain %.2f, uncrouch %.2f\n" plain uncrouch
+  assertBool' "higher" (uncrouch > plain + 1)
+
+-- | Looking away early in the flight changes nothing; inside the end window it changes the end.
+cameraEndWindow :: Assertion
+cameraEndWindow = do
+  let level = scene [floorAt Stone 0] [v3 0 8 (-25)] [0]
+      base = [lookAt 0 0 15 (Press GuardianAngel)]
+      arrivalPos events = (.pos) . head $ [p | p <- run level events 3, maybe False (isJust . (.gaLingerLeft)) p.ga]
+      plain = arrivalPos base
+      early = arrivalPos (base ++ [lookAt 100 70 40 Look, lookAt 200 0 15 Look])
+      -- About 5 m before the bot, at 20 m/s.
+      late = arrivalPos (base ++ [lookAt 950 70 40 Look])
+  printf "    end point moved by: early look %.3f m, late look %.3f m\n" (vmag (early - plain)) (vmag (late - plain))
+  assertBool' "early look has no effect" (vmag (early - plain) < 1e-6)
+  assertBool' "late look changes the end path" (vmag (late - plain) > 0.2)
+
+-- | Jumping later in the flight launches faster.
+lateSlingGain :: Assertion
+lateSlingGain = do
+  let level = scene [floorAt Stone 0] [v3 0 8 (-25)] [0]
+      launchSpeed t = vmag (head [p.vel | p <- run level [lookAt 0 0 15 (Press GuardianAngel), lookAt t 0 15 (Press Jump)] 3, p.boost > 0])
+      speeds = [(t, launchSpeed t) | t <- [300, 500, 700, 900, 1100]]
+  printf "    jump time (ms) -> launch speed: %s\n" (show [(t, fromIntegral (round (s * 10) :: Int) / 10 :: Double) | (t, s) <- speeds])
+  assertBool' "later launches are stronger" (and (zipWith (\(_, a) (_, b) -> b >= a) speeds (drop 1 speeds)))
+
+-- | Walk off a ledge, press and hold jump in the air through the landing.
+bunnyhopSpeed :: Assertion
+bunnyhopSpeed = do
+  let level = scene [floorAt Stone 0, (Stone, Box (v3 0 1 0) (v3 2 1 2) 0)] [] [v3 0 2 0]
+      events = [at 0 (Press Forward), at 700 (Press Jump)]
+      states = run level events 3
+      landing = head [i | (i, (a, b)) <- zip [0 :: Int ..] (zip states (drop 1 states)), a.vel.v3y < 0, b.vel.v3y > 0]
+      before = vmag (horizontal (states !! landing).vel)
+      after' = vmag (horizontal (states !! (landing + 3)).vel)
+      noHop = run level [at 0 (Press Forward)] 2
+  printf "    horizontal speed before landing %.2f, after %.2f\n" before after'
+  assertBool' "speed kept" (after' >= 0.9 * before)
+  assertBool' "without jump held, no hop" (all (\p -> p.vel.v3y <= 0) noHop)
+
+-- | Beam a bot, step behind a wall, GA into the wall, crouch on contact.
+propjumpHeight :: Assertion
+propjumpHeight = do
+  let level =
+        scene
+          [floorAt Stone 0, (Stone, Box (v3 4 4 (-5)) (v3 2.5 4 0.3) 0)]
+          [v3 3 3 (-12)]
+          [0]
+      events =
+        [ lookAt 0 (-14) 6 (Press Beam)
+        , lookAt 10 (-23) 0 (Press StrafeRight)
+        , lookAt 500 (-23) 0 (Release StrafeRight)
+        , lookAt 520 0 0 (Press GuardianAngel)
+        , lookAt 1200 0 0 (Press Crouch)
+        ]
+      states = run level events 3
+      onContact = states !! (round (1.19 * simRate) - 1)
+      peak = maximum [p.pos.v3y | p <- states]
+  assertBool' "beam attached" (isJust (head states).beam)
+  assertBool' "pushing into the wall in GA" (isJust onContact.ga && hdist onContact.pos (v3 3 0 (-4.2)) < 1)
+  printf "    charge on contact %.2f, peak height %.1f m\n" (maybe 0 (.gaCharge) onContact.ga) peak
+  assertBool' "charge > 0 on contact" (maybe 0 (.gaCharge) onContact.ga > 0)
+  assertBool' "large vertical gain" (peak > 4)
+
+-- | Hit a wall at 30 degrees at slingshot speed.
+wallBounceSpeed :: Assertion
+wallBounceSpeed = do
+  let level = scene [(Stone, Box (v3 0 5 (-5)) (v3 50 50 0.5) 0)] [] [v3 0 0 10]
+      speed = 20
+      v = v3 (speed * cos (pi / 6)) 0 (-(speed * sin (pi / 6)))
+      start = (newPlayer level PreferBeam){pos = v3 0 0 (-3), vel = v}
+      states = runFrom level start [at 0 (Press Jump)] 0.25
+      final = last states
+  printf "    speed after the wall %.1f of %.1f\n" (vmag (horizontal final.vel)) speed
+  assertBool' "hit the wall" (any (\p -> p.vel.v3z > 0) states || final.pos.v3z > -4)
+  assertBool' "speed kept" (vmag (horizontal final.vel) >= 0.7 * speed)
+
+{- | The renderer draws 'polyFaces' of the same polyhedron the physics uses.
+Points on the drawn faces are exactly on the collision surface, and a probe
+just outside or inside sees the right distance.
+-}
+colliderMatchesModel :: Assertion
+colliderMatchesModel =
+  sequence_
+    [ do
+        assertBool' "face point on the surface" (abs d0 < 1e-9)
+        assertBool' "probe outside" (abs (dOut - 0.01) < 1e-9)
+        assertBool' "probe inside" (dIn < 0)
+    | s <- course.solids
+    , face@(a : b : d : _) <- polyFaces s.poly
+    , let c = sum face |/ fromIntegral (length face)
+          n = vnormalise (vcross (b - a) (d - a))
+          (d0, _) = signedDistance s.poly c
+          (dOut, _) = signedDistance s.poly (c + 0.01 *| n)
+          (dIn, _) = signedDistance s.poly (c - 0.01 *| n)
+    ]
+
+{- | Capsules anywhere in the course touch a solid exactly when some point of
+the capsule's segment is within the radius of it.
+-}
+noInvisibleWalls :: Assertion
+noInvisibleWalls = do
+  let points = [v3 x y z | x <- [-10, -7.5 .. 10], y <- [0.5, 2 .. 24], z <- [-250, -246 .. 10]]
+      check feet =
+        let a = feet + v3 0 playerRadius 0
+            b = feet + v3 0 (standHeight - playerRadius) 0
+            touching s = minimum [fst (signedDistance s.poly (a + t *| (b - a))) | t <- [0, 0.02 .. 1]] < playerRadius - 1e-3
+            clear s = minimum [fst (signedDistance s.poly (a + t *| (b - a))) | t <- [0, 0.02 .. 1]] > playerRadius + 1e-3
+            contact s = isJust (capsuleContact (Capsule a b playerRadius) s.poly)
+         in [feet | s <- course.solids, (clear s && contact s) || (touching s && not (contact s))]
+      bad = concatMap check points
+  printf "    %d capsule positions checked\n" (length points)
+  assertEqual "capsule contacts disagree with the exact distance" [] (take 5 bad)
+
+lavaRespawns :: Assertion
+lavaRespawns = do
+  let level = scene [floorAt Lava 0, padAt (v3 0 5 0)] [] [v3 0 5 0]
+      states = run level [at 0 (Press Forward)] 3
+  assertBool' "died" ((last states).deaths >= 1)
+  assertBool' "back at the checkpoint" (any (\p -> hdist p.pos 0 < 0.01 && p.deaths >= 1) states)
+
+replayDeterministic :: Assertion
+replayDeterministic = do
+  let level = course
+      events = slingScript
+  assertEqual "same log, same run" (run level events 3) (run level events 3)
+  let s = run level events 3
+      fastest = minimumBy (comparing (.pos.v3z)) s
+      highest = maximumBy (comparing (.pos.v3y)) s
+  printf "    on the course: furthest z %.1f, highest y %.1f\n" fastest.pos.v3z highest.pos.v3y
+
+-- | A recorded run from a checkpoint reaches the next one without dying.
+sectionClears :: Int -> [Event] -> Assertion
+sectionClears i events = do
+  let start = (newPlayer course PreferBeam){checkpoint = i, pos = (course.checkpoints !! i).cpSpawn}
+      states = runFrom course start events 8
+  assertBool' "reached the next checkpoint" (any (\p -> p.checkpoint == i + 1 && p.deaths == 0) states)
