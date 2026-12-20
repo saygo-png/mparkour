@@ -46,7 +46,7 @@ data Scene3D = Scene3D
   , checkpointMeshes :: [Mesh]
   , targetMarker :: Mesh
   , wand :: JSVal
-  -- ^ The wand in the player's hand: @{group, tip}@, a child of the camera.
+  -- ^ The wand in the player's hand: @{group, tip, wiggle}@, a child of the camera.
   , beam :: JSVal
   -- ^ The beam from the wand's tip to the beamed bot: a stretched cylinder.
   , bots :: [V3]
@@ -299,17 +299,18 @@ draw s f = do
   let wiggle = case f.sinceGa of
         Just t | t < 0.45 -> sin (t * 45) * 0.3 * (1 - t / 0.45)
         _ -> 0
-  wandGroup <- s.wand ! ("group" :: MisoString)
-  wandRot <- wandGroup ! ("rotation" :: MisoString)
-  setField wandRot "z" (0.25 + wiggle)
+  wandWiggle <- s.wand ! ("wiggle" :: MisoString)
+  wandRot <- wandWiggle ! ("rotation" :: MisoString)
+  setField wandRot "z" wiggle
   case f.beamed of
     Just i -> stretchBeam s.camera s.wand s.beam (s.bots !! i)
     Nothing -> setVisible s.beam False
 
   WebGLRenderer.render (s.scene, s.camera) s.renderer
 
-{- | A branchy stick with a glowing tip, held at the lower right of the view.
-Returns @{group, tip}@.
+{- | A branchy stick with a glowing tip, coming in from the bottom-right
+corner of the view. Returns @{group, tip, wiggle}@; @wiggle@ is the part that
+shakes when a GA starts.
 -}
 makeWand :: IO JSVal
 makeWand =
@@ -321,9 +322,11 @@ makeWand =
       g.translate(0, len / 2, 0);
       return new THREE.Mesh(g, wood);
     };
-    const main = stick(0.016, 0.009, 0.42);
-    group.add(main);
-    [[0.17, 0.7, 0.11], [0.27, -0.8, 0.09], [0.33, 0.5, 0.06]].forEach(([y, a, len]) => {
+    const wiggle = new THREE.Group();
+    group.add(wiggle);
+    const main = stick(0.02, 0.009, 0.62);
+    wiggle.add(main);
+    [[0.3, 0.7, 0.12], [0.42, -0.8, 0.1], [0.5, 0.5, 0.07]].forEach(([y, a, len]) => {
       const t = stick(0.007, 0.003, len);
       t.position.y = y;
       t.rotation.z = a;
@@ -333,11 +336,14 @@ makeWand =
     const tip = new THREE.Mesh(
       new THREE.IcosahedronGeometry(0.022, 0),
       new THREE.MeshBasicMaterial({ color: 0xfabd2f }));
-    tip.position.y = 0.43;
+    tip.position.y = 0.63;
     main.add(tip);
-    group.position.set(0.3, -0.3, -0.5);
-    group.rotation.set(-0.95, 0.15, 0.25);
-    return { group, tip };
+    /* From just past the bottom-right corner of the view, reaching in toward the middle. */
+    const base = new THREE.Vector3(0.82, -0.52, -0.55);
+    const toward = new THREE.Vector3(0.3, -0.17, -0.85);
+    group.position.copy(base);
+    group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toward.sub(base).normalize());
+    return { group, tip, wiggle };
   |]
 
 -- | Points the beam from the wand's tip to the bot.
