@@ -21,7 +21,9 @@ beam a bot, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
 restart the run, `Esc` to pause. Holding `Shift` with nothing targeted starts
 GA as soon as a bot comes under the crosshair. Most sections allow one GA;
 refresh orbs give it back. On levels with unlimited GA, an ∞ shows next to
-the GA meter.
+the GA meter. Reaching the last checkpoint stops the timer and starts free
+mode: the ground no longer sends you back, deaths stop counting and GA is
+unlimited, until you restart the run.
 
 **Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
 the sliders change the flight live. When it feels right, copy the values shown
