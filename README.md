@@ -4,8 +4,7 @@ A first-person parkour game in the browser, built around a winged-healer
 movement kit: fly to targets with Guardian Angel (GA), launch out of it with
 slingshots and superjumps, glide, and bunnyhop across flat ground where only
 the checkpoint circles are safe to stand on. It is a Haskell [miso](https://github.com/haskell-miso/miso) app
-compiled to WebAssembly, drawn with three.js through
-[three.hs](https://github.com/three-hs/three.hs). `AGENTS.md` is the design spec.
+compiled to WebAssembly and drawn with three.js. `AGENTS.md` is the design spec.
 
 ```sh
 nix run              # build and serve on http://localhost:8000
@@ -38,10 +37,12 @@ priority and the mouse sensitivity.
 | `src/Mparkour/Config.hs` | Every tunable constant (sim rate, speeds, GA, launches, windows). |
 | `src/Mparkour/Geometry.hs` | Convex polyhedra from level records, exact signed distance, capsule contacts, line of sight. |
 | `src/Mparkour/Level.hs`, `Course.hs` | Level records (solids, bots, checkpoints, orbs) and the course. |
+| `src/Mparkour/Rotation.hs` | Quaternions for the view: the camera, and the wand and beam that turn toward a bot. |
 | `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, GA start, glide, checkpoint, death, orb pickup). |
 | `app/Render.hs` | The three.js scene (gruvbox dark), built from the same polygons the physics uses. |
+| `app/Web.hs` | Small helpers over miso's JS DSL: objects, method calls, promises, canvas textures. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
 | `web/index.html` | Loads three.js and the wasm module, then calls `start` (the game's `main`). |
 
@@ -70,10 +71,13 @@ last two states. The view interpolates between them and draws the scene on the
 `<canvas>` (`Render.draw`, through miso's `Canvas.canvas_`) and the HUD as miso
 HTML. The camera uses the latest mouse look, so turning never waits for a tick.
 
-**JS calls** go through three.hs (the three.js objects) and miso's DSL (`#`
-calls a method, `!` reads a property, `setField` writes one), with miso's
-`[js| ... |]` quasiquote for the few lines that are easier as JS
-(`Input.requestLock`, the synth in `Sound`).
+**JS calls** are all Haskell: miso's DSL (`#` calls a method, `!` reads a
+property, `setField` writes one) with a few helpers in `Web` (`three "Mesh"
+(geo, mat)` makes a three.js object, `object ["opacity" := 0.8]` a JS object,
+`await` waits for a promise in its own thread). Textures are drawn with miso's
+canvas DSL. The maths of where things go (camera, wand, beam) is done in
+Haskell with `Mparkour.Rotation`, and three.js only gets the results. The only
+JavaScript is the loader in `web/index.html`.
 
 **Tuning.** Constants marked `[measured]` in `Mparkour/Config.hs` come from an
 Overwatch Workshop log of Mercy's movement (GA speed and ease-out, the release
@@ -102,8 +106,7 @@ The shell also has `wasm32-wasi-cabal`, for building the wasm by hand
   Dependency versions come from nixpkgs, and each dependency is its own cached
   derivation. The GHC version is `ghcVersion` in `flake.nix`, the one place to
   change it; it picks both the wasm GHC and nixpkgs' native package set.
-- `flake.nix` adds miso (with its `template-haskell` flag, for `[js| |]`),
-  three.hs and `mparkour` to that set with `callCabal2nix`, building the game without
+- `flake.nix` adds miso and `mparkour` to that set with `callCabal2nix`, building the game without
   optimization for `nix run`. `nix run .#optimized` uses a second set where
   every package gets the flags of `cabal.project.release`. It also adds them to
   the native set, for the dev shell.
@@ -115,10 +118,10 @@ The shell also has `wasm32-wasi-cabal`, for building the wasm by hand
   site with caching turned off. Everything in the Nix store is dated 1970, so a browser
   that caches the files never notices a new build.
 - Every external piece is a flake input: nixpkgs (and with it the Haskell
-  dependencies), ghc-wasm-meta, miso, three.hs, three.js and browser_wasi_shim
+  dependencies), ghc-wasm-meta, miso, three.js and browser_wasi_shim
   (which gives the wasm module stdout/stderr in the console). `nix flake update`
-  updates them; miso and the JS libraries are tarballs pinned by version, and
-  three.hs a commit, in `flake.nix` (and the same commit in `cabal.project`).
+  updates them; miso and the JS libraries are tarballs pinned by version in
+  `flake.nix`.
 
 ## Deploying
 

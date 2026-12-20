@@ -11,6 +11,7 @@ import Mparkour.Config
 import Mparkour.Course (course)
 import Mparkour.Geometry
 import Mparkour.Level
+import Mparkour.Rotation
 import Mparkour.Sim
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -53,6 +54,12 @@ main =
       , testCase "no_steering_in_ga" noSteeringInGa
       , testCase "air_control_after_launch" airControlAfterLaunch
       , testCase "replay_is_deterministic" replayDeterministic
+      , testGroup
+          "view rotations"
+          [ testCase "camera_looks_where_the_sim_looks" cameraMatchesSim
+          , testCase "from_unit_vectors" fromUnitVectorsTurns
+          , testCase "slerp_ends" slerpEnds
+          ]
       , testGroup "course sections clear" [testCase ("section " <> show i) (sectionClears i events) | (i, events) <- sectionRuns]
       ]
 
@@ -549,6 +556,42 @@ replayDeterministic = do
       fastest = minimumBy (comparing (.pos.v3z)) s
       highest = maximumBy (comparing (.pos.v3y)) s
   printf "    on the course: furthest z %.1f, highest y %.1f\n" fastest.pos.v3z highest.pos.v3y
+
+-- * View rotations ("Mparkour.Rotation", used by the renderer)
+
+near :: V3 -> V3 -> Bool
+near a b = vmag (a - b) < 1e-9
+
+-- | The camera's forward axis (-z) is the sim's look direction, for any yaw and pitch.
+cameraMatchesSim :: Assertion
+cameraMatchesSim =
+  sequence_
+    [ assertBool' (printf "yaw %.1f pitch %.1f" yaw pitch) (near (rotate (look yaw pitch) (v3 0 0 (-1))) (lookDir p))
+    | yaw <- [-3, -1.2, 0, 0.4, 2.5]
+    , pitch <- [-1.5, -0.3, 0, 0.8, 1.5]
+    , let p = (newPlayer course PreferBeam){yaw, pitch}
+    ]
+
+fromUnitVectorsTurns :: Assertion
+fromUnitVectorsTurns =
+  sequence_
+    [ assertBool' (show (a, b)) (near (rotate (fromUnitVectors a b) a) b && near (rotate (conjugate (fromUnitVectors a b)) b) a)
+    | a <- dirs
+    , b <- dirs
+    ]
+  where
+    dirs = map vnormalise [v3 0 1 0, v3 0 (-1) 0, v3 1 0 0, v3 0.3 (-0.2) (-0.9), v3 (-0.3) 0.2 0.9]
+
+slerpEnds :: Assertion
+slerpEnds = do
+  let a = fromUnitVectors up (vnormalise (v3 1 1 0))
+      b = look 1 0.3
+      v = v3 0.2 0.5 (-0.7)
+  assertBool' "t = 0" (near (rotate (slerp a b 0) v) (rotate a v))
+  assertBool' "t = 1" (near (rotate (slerp a b 1) v) (rotate b v))
+  -- Halfway turns by half the angle.
+  let angle q r = 2 * acos (min 1 (abs (qx q * qx r + qy q * qy r + qz q * qz r + qw q * qw r)))
+  assertBool' "halfway" (abs (angle a (slerp a b 0.5) - angle a b / 2) < 1e-9)
 
 -- | A recorded run from a checkpoint reaches the next one without dying.
 sectionClears :: Int -> [Event] -> Assertion

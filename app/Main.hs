@@ -111,16 +111,16 @@ restart m =
 maxTicksPerFrame :: Int
 maxTicksPerFrame = 24
 
-updateModel :: Input -> Msg -> Effect () () Model Msg
-updateModel input = \case
+updateModel :: Input -> Sound.Audio -> Msg -> Effect () () Model Msg
+updateModel input audio = \case
   Frame t -> sync (Stepped t <$> Input.drain input <*> Input.currentLook input)
   Stepped t raws (y, p) -> do
     modify (\m -> stepFrame t raws m{camYaw = y, camPitch = p, sounds = []})
     m <- get
     sync_ $ do
-      mapM_ Sound.play m.sounds
-      Sound.setGlide (m.playing && gliding m.cur)
-  Play -> sync_ (Sound.resume >> Input.requestLock input)
+      mapM_ (Sound.play audio) m.sounds
+      Sound.setGlide audio (m.playing && gliding m.cur)
+  Play -> sync_ (Sound.resume audio >> Input.requestLock input)
   SetPriority pr -> modify (\m -> restart m{prio = pr})
   SetSensitivity s -> do
     let v = fromMisoString s
@@ -357,10 +357,11 @@ tuning m =
 main :: IO ()
 main = do
   input <- Input.install
+  audio <- Sound.new
   sceneRef <- newIORef Nothing
   startApp
     (Map.insert "input" BUBBLE defaultEvents)
-    (component initialModel (updateModel input) (viewModel sceneRef)){Miso.subs = [rAFSub Frame]}
+    (component initialModel (updateModel input audio) (viewModel sceneRef)){Miso.subs = [rAFSub Frame]}
 
 #ifdef wasm32_HOST_ARCH
 -- | web/index.html calls this once the module is loaded.
