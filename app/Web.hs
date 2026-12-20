@@ -8,7 +8,6 @@ module Web (
   Field (..),
   object,
   new,
-  three,
   call,
   call_,
   get,
@@ -32,6 +31,8 @@ import Miso.Canvas (Canvas, Gradient)
 import Miso.DSL hiding (call, new, (!!))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
+import THREE.CanvasTexture (CanvasTexture (..))
+import THREE.Internal qualified as THREE
 
 -- | One field of a JS object literal: @\"opacity\" := 0.8@.
 data Field = forall a. (ToJSVal a) => MisoString := a
@@ -49,12 +50,6 @@ object fields = do
 new :: (ToArgs args) => MisoString -> args -> IO JSVal
 new name args = do
   constr <- jsg name
-  DSL.new constr args
-
--- | @new THREE[name](...args)@.
-three :: (ToArgs args) => MisoString -> args -> IO JSVal
-three name args = do
-  constr <- jsg "THREE" ! name
   DSL.new constr args
 
 -- | A method call.
@@ -89,14 +84,14 @@ forget :: JSVal -> IO ()
 forget p = background (void (await p))
 
 -- | A three.js texture drawn once on a 2D canvas of the given size, with miso's canvas DSL.
-canvasTexture :: Int -> Int -> Canvas () -> IO JSVal
+canvasTexture :: Int -> Int -> Canvas () -> IO CanvasTexture
 canvasTexture w h draw = do
   canvas <- call (jsg "document") "createElement" ("canvas" :: MisoString)
   setField canvas "width" w
   setField canvas "height" h
   ctx <- call canvas "getContext" ("2d" :: MisoString)
   runReaderT draw ctx
-  three "CanvasTexture" [canvas]
+  THREE.new CanvasTexture "CanvasTexture" [canvas]
 
 {- | Fills with a gradient from now on. (miso 1.14's @fillStyle@ sets the style
 to a one-element array, which the browser reads as a string: that works for
