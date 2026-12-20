@@ -35,6 +35,9 @@ main =
       , testCase "collider_matches_model" colliderMatchesModel
       , testCase "no_invisible_walls" noInvisibleWalls
       , testCase "ground_respawns" groundRespawns
+      , testCase "no_crouch_in_the_air" noCrouchInAir
+      , testCase "superjump_beats_upward_sling" superjumpBeatsSling
+      , testCase "ga_limit" gaLimit
       , testCase "respawn_key" respawnKey
       , testCase "ga_buffer" gaBuffer
       , testCase "ga_stops_short_with_a_dip" gaStopsShort
@@ -55,7 +58,7 @@ scene solids botList cps =
       { specName = "test"
       , specSolids = solids
       , specBots = botList
-      , specCheckpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpHint = ""} | c <- cps]
+      , specCheckpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpGa = Unlimited, cpHint = ""} | c <- cps]
       , specOrbs = []
       , specKillZones = []
       }
@@ -138,7 +141,7 @@ cancelOrder = do
   printf "    release then jump: %.1f m, jump then release: %.1f m\n" a b
   assertBool' "clearly different distances" (abs (a - b) > 0.3 * max a b)
 
--- | Start in the air, so the crouch impulse isn't removed by the ground.
+-- | Crouch on the ground and GA in the same tick, before the ground removes the crouch velocity.
 crouchGaScene :: Level
 crouchGaScene = scene [floorAt Stone 0] [v3 0 6 (-20)] [v3 0 0 0]
 
@@ -151,9 +154,8 @@ flight states =
 
 crouchGaFarther :: Assertion
 crouchGaFarther = do
-  let start = (newPlayer crouchGaScene PreferBeam){pos = v3 0 2 0}
-      plain = runFrom crouchGaScene start [lookAt 0 0 10 (Press GuardianAngel)] 3
-      crouchGa = runFrom crouchGaScene start [lookAt 0 0 10 (Press Crouch), lookAt 1 0 10 (Press GuardianAngel)] 3
+  let plain = run crouchGaScene [lookAt 100 0 10 (Press GuardianAngel)] 3
+      crouchGa = run crouchGaScene [lookAt 100 0 10 (Press Crouch), lookAt 101 0 10 (Press GuardianAngel)] 3
       (tPlain, lowPlain) = flight plain
       (tCrouch, lowCrouch) = flight crouchGa
   printf "    plain: %d ticks, lowest %.2f m; crouch GA: %d ticks, lowest %.2f m\n" tPlain lowPlain tCrouch lowCrouch
@@ -181,7 +183,7 @@ uncrouchGaUp = do
   let level = scene [floorAt Stone 0] [v3 0 6 (-20)] [0]
       firstGaVy events = head [p.vel.v3y | p <- run level events 1, isJust p.ga]
       plain = firstGaVy [lookAt 200 0 10 (Press GuardianAngel)]
-      uncrouch = firstGaVy [lookAt 0 0 10 (Press Crouch), lookAt 200 0 10 (Release Crouch), lookAt 201 0 10 (Press GuardianAngel)]
+      uncrouch = firstGaVy [lookAt 50 0 10 (Press Crouch), lookAt 200 0 10 (Release Crouch), lookAt 201 0 10 (Press GuardianAngel)]
   printf "    first GA tick vertical velocity: plain %.2f, uncrouch %.2f\n" plain uncrouch
   assertBool' "higher" (uncrouch > plain + 1)
 
@@ -295,6 +297,52 @@ noInvisibleWalls = do
       bad = concatMap check points
   printf "    %d capsule positions checked\n" (length points)
   assertEqual "capsule contacts disagree with the exact distance" [] (take 5 bad)
+
+-- | Crouch does nothing in the air (in GA it superjumps instead).
+noCrouchInAir :: Assertion
+noCrouchInAir = do
+  let level = scene [floorAt Stone 0] [] [0]
+      states = run level [at 100 (Press Jump), at 200 (Press Crouch)] 0.4
+      atCrouch = states !! 25
+  assertBool' "in the air" (not atCrouch.grounded)
+  assertBool' "not crouched" (not (any (.crouched) states))
+
+-- | At the same charge, a superjump climbs higher than a slingshot looking straight up.
+superjumpBeatsSling :: Assertion
+superjumpBeatsSling = do
+  let level = scene [floorAt Stone 0] [v3 0 6 (-25)] [0]
+      peak t k = maximum [p.pos.v3y | p <- run level [lookAt 0 0 12 (Press GuardianAngel), lookAt t 0 89 k] 4]
+      pairs = [(t, peak t (Press Crouch), peak t (Press Jump)) | t <- [200, 600, 1000]]
+  printf "    launch time -> superjump / upward sling peak: %s\n" (show [(t, round1 a, round1 b) | (t, a, b) <- pairs])
+  assertBool' "higher at every charge" (and [a > b + 0.5 | (_, a, b) <- pairs])
+  assertBool' "grows with charge" (and (zipWith (\(_, a, _) (_, b, _) -> b > a) pairs (drop 1 pairs)))
+  where
+    round1 x = fromIntegral (round (x * 10) :: Int) / 10 :: Double
+
+-- | A one-GA section allows one GA; a refresh orb gives it back.
+gaLimit :: Assertion
+gaLimit = do
+  let mk orbs =
+        mkLevel
+          LevelSpec
+            { specName = "limit"
+            , specSolids = [floorAt Stone 0]
+            , specBots = [v3 0 4 (-12), v3 0 4 (-40)]
+            , specCheckpoints = [Checkpoint{cpCentre = 0, cpRadius = 3.5, cpGa = Uses 1, cpHint = ""}, Checkpoint{cpCentre = v3 0 0 (-500), cpRadius = 3.5, cpGa = Uses 1, cpHint = ""}]
+            , specOrbs = orbs
+            , specKillZones = []
+            }
+      -- GA to the first bot, cancel, wait out the cooldown, then try the second.
+      script =
+        [ lookAt 100 0 8 (Press GuardianAngel)
+        , lookAt 600 0 0 (Release GuardianAngel)
+        , lookAt 2300 0 3 Look
+        , lookAt 2310 0 3 (Press GuardianAngel)
+        ]
+      gas level = length [() | (a, b) <- let s = run level script 3 in zip s (drop 1 s), isNothing a.ga, isJust b.ga]
+      refresh = Orb{orbCentre = v3 0 4 (-9), orbRadius = 1.5, orbKind = Refresh}
+  assertEqual "one GA without a refresh" 1 (gas (mk []))
+  assertEqual "a second GA after a refresh" 2 (gas (mk [refresh]))
 
 -- | Walking out of the checkpoint circle onto the ground is a death.
 groundRespawns :: Assertion

@@ -61,6 +61,8 @@ data Model = Model
   , best :: Maybe Double
   , sounds :: [Sound]
   -- ^ The sounds of the ticks run this frame, oldest first.
+  , curve :: GaCurve
+  -- ^ The GA curve, from the tuning panel.
   }
   deriving stock (Eq)
 
@@ -70,6 +72,8 @@ data Msg
   | Play
   | SetPriority TargetPriority
   | SetSensitivity MisoString
+  | SetCurve Int MisoString
+  | ResetCurve
   | Restart
 
 initialModel :: Model
@@ -92,6 +96,7 @@ initialModel =
     , sensitivity = 2.2
     , best = Nothing
     , sounds = []
+    , curve = defaultGaCurve
     }
   where
     p0 = newPlayer course PreferBeam
@@ -121,6 +126,8 @@ updateModel input = \case
     let v = fromMisoString s
     modify (\m -> m{sensitivity = v})
     sync_ (Input.setSensitivity input (v / 1000))
+  SetCurve i s -> modify (\m -> m{curve = (snd (curveKnobs !! i)).knobSet (fromMisoString s) m.curve})
+  ResetCurve -> modify (\m -> m{curve = defaultGaCurve})
   Restart -> modify restart
 
 stepFrame :: Double -> [Raw] -> Model -> Model
@@ -156,7 +163,7 @@ runTicks m0 = finish (go m0 (0 :: Int))
       | otherwise =
           let end = fromIntegral (m.simTick + 1) * tickMs
               (now, later) = partition ((< end) . (.evTime)) m.pending
-              next = tickPlayer course now m.cur
+              next = tickPlayer (levelOf m) now m.cur
            in go
                 m
                   { prev = m.cur
@@ -177,6 +184,24 @@ runTicks m0 = finish (go m0 (0 :: Int))
             _ -> m.best
         }
 
+-- | The course, with the GA curve from the tuning panel.
+levelOf :: Model -> Level
+levelOf m = course{gaCurve = m.curve}
+
+data Knob = Knob {knobLabel :: MisoString, lo :: Double, hi :: Double, stepBy :: Double, knobGet :: GaCurve -> Double, knobSet :: Double -> GaCurve -> GaCurve}
+
+-- | The tuning panel's sliders, by the name of their default in "Mparkour.Config".
+curveKnobs :: [(String, Knob)]
+curveKnobs =
+  [ ("gaSpeed", Knob "Flight speed (m/s)" 8 40 0.5 (.gcSpeed) (\v c -> c{gcSpeed = v}))
+  , ("gaAccel", Knob "Turn acceleration (m/s²)" 20 400 5 (.gcAccel) (\v c -> c{gcAccel = v}))
+  , ("endWindowDistance", Knob "End window starts at (m)" 2 15 0.1 (.gcEndWindow) (\v c -> c{gcEndWindow = v}))
+  , ("endWindowMaxBlend", Knob "End blend toward camera" 0 1 0.01 (.gcEndBlend) (\v c -> c{gcEndBlend = v}))
+  , ("gaDip", Knob "Dip below the bot (m)" 0 5 0.05 (.gcDip) (\v c -> c{gcDip = v}))
+  , ("gaArriveDistance", Knob "Arrive at distance (m)" 1 6 0.05 (.gcArrive) (\v c -> c{gcArrive = v}))
+  , ("gaStopAccel", Knob "Braking (m/s²)" 20 600 5 (.gcStopAccel) (\v c -> c{gcStopAccel = v}))
+  ]
+
 -- | What a tick sounds like.
 soundsOf :: PlayerState -> PlayerState -> [Sound]
 soundsOf before after
@@ -184,6 +209,7 @@ soundsOf before after
   | otherwise =
       [Land (negate before.vel.v3y) | not before.grounded, after.grounded, before.vel.v3y < -1]
         ++ [GaStart | isNothing before.ga, isJust after.ga]
+        ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
         ++ [CheckpointReached | after.checkpoint > before.checkpoint]
 
 -- | Angelic Descent: jump held in the air with the fall clamped.
@@ -214,17 +240,18 @@ frame m =
       eye = if vmag (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
     , yaw = if m.playing then m.camYaw else m.cur.yaw
     , pitch = if m.playing then m.camPitch else m.cur.pitch
-    , target = if isJust m.cur.ga then (.gaBot) <$> m.cur.ga else gaTarget course m.cur
+    , target = if isJust m.cur.ga then (.gaBot) <$> m.cur.ga else gaTarget (levelOf m) m.cur
     , beamed = fst <$> m.cur.beam
     , checkpoint = m.cur.checkpoint
     , collected = m.cur.collected
+    , sinceGa = (.gaTime) <$> m.cur.ga
     }
   where
     lerpV a b t = a + t *| (b - a)
 
 hud :: Model -> [View () () Model Msg]
 hud m =
-  [ div_ [class_ ("crosshair" <> if isJust (gaTarget course p) && p.cooldown <= 0 then " ready" else "")] []
+  [ div_ [class_ ("crosshair" <> if canGa (levelOf m) p then " ready" else "")] []
   , div_ [class_ "timer"] [text (ms (clock (runSeconds p)))]
   , div_
       [class_ "status"]
@@ -237,6 +264,10 @@ hud m =
     div_
       [class_ ("gameter " <> if isJust p.ga then "charge" else if p.cooldown > 0 then "cooldown" else "ready")]
       [div_ [class_ "fill", CSS.style_ [CSS.height (ms (round (100 * max 0 (min 1 gaFill)) :: Int) <> "%")]] []]
+  , -- GA uses left in this section.
+    div_
+      [class_ "gauses"]
+      [text (maybe "∞" (\n -> if n <= 0 then "0" else ms (replicate n '◆')) p.gaLeft)]
   , div_ [class_ "hint"] [text (ms hintText)]
   ]
     ++ [div_ [class_ "finished"] [text ("Finished in " <> ms (clock (runSeconds p)) <> " — Shift + F + E to run again")] | isJust p.finishedAt]
@@ -294,6 +325,35 @@ menu m =
             ]
         ]
     , p_ [] [text (maybe "" (\b -> "Best: " <> ms (clock b)) m.best)]
+    , tuning m
+    ]
+
+{- | The GA curve tuning panel: sliders that change the curve live, and the
+values as Haskell, ready to paste into "Mparkour.Config".
+-}
+tuning :: Model -> View () () Model Msg
+tuning m =
+  details_
+    [class_ "tuning"]
+    [ summary_ [] [text "GA curve tuning"]
+    , div_
+        [class_ "settings"]
+        ( concat
+            [ [ Html.label_ [] [text (k.knobLabel <> ": " <> ms (show (k.knobGet m.curve)))]
+              , input_
+                  [ type_ "range"
+                  , min_ (ms (show k.lo))
+                  , max_ (ms (show k.hi))
+                  , step_ (ms (show k.stepBy))
+                  , value_ (ms (show (k.knobGet m.curve)))
+                  , onInput (SetCurve i)
+                  ]
+              ]
+            | (i, (_, k)) <- zip [0 ..] curveKnobs
+            ]
+        )
+    , button_ [onClick ResetCurve] [text "Reset"]
+    , pre_ [] [text (ms (unlines [name <> " = " <> show (k.knobGet m.curve) | (name, k) <- curveKnobs]))]
     ]
 
 main :: IO ()

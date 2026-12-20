@@ -7,6 +7,9 @@ module Mparkour.Level (
   solid,
   Bot (..),
   Checkpoint (..),
+  GaLimit (..),
+  GaCurve (..),
+  defaultGaCurve,
   OrbKind (..),
   Orb (..),
   Level (..),
@@ -15,6 +18,7 @@ module Mparkour.Level (
   botShape,
 ) where
 
+import Mparkour.Config
 import Mparkour.Geometry
 
 data Material
@@ -52,9 +56,50 @@ data Checkpoint = Checkpoint
   { cpCentre :: V3
   -- ^ The centre of the circle, on the ground. Also where you respawn.
   , cpRadius :: Double
+  , cpGa :: GaLimit
+  -- ^ How many GAs the section from this checkpoint to the next allows.
   , cpHint :: String
   -- ^ The intended techs, shown as a hint.
   }
+
+{- | GA uses per section. Most sections allow one; refresh orbs give a use back
+(and reset the cooldown).
+-}
+data GaLimit = Uses Int | Unlimited
+  deriving stock (Show, Eq)
+
+{- | The shape of the GA flight (6.1). Part of the level, not 'Mparkour.Config',
+so the game's tuning panel can change it live; a replay needs the same values.
+-}
+data GaCurve = GaCurve
+  { gcSpeed :: Double
+  -- ^ Flight speed (m/s).
+  , gcAccel :: Double
+  -- ^ How fast the velocity turns toward the flight direction (m/s²).
+  , gcEndWindow :: Double
+  -- ^ Distance from the bot where the end window starts (m).
+  , gcEndBlend :: Double
+  -- ^ How far the direction blends toward the camera at the end (0-1).
+  , gcDip :: Double
+  -- ^ How far below the bot the aim sinks by the end (m).
+  , gcArrive :: Double
+  -- ^ Distance from the bot's centre where GA arrives and starts braking (m).
+  , gcStopAccel :: Double
+  -- ^ Braking after arrival (m/s²).
+  }
+  deriving stock (Show, Read, Eq)
+
+defaultGaCurve :: GaCurve
+defaultGaCurve =
+  GaCurve
+    { gcSpeed = gaSpeed
+    , gcAccel = gaAccel
+    , gcEndWindow = endWindowDistance
+    , gcEndBlend = endWindowMaxBlend
+    , gcDip = gaDip
+    , gcArrive = gaArriveDistance
+    , gcStopAccel = gaStopAccel
+    }
 
 data OrbKind
   = -- | Resets the GA cooldown.
@@ -87,6 +132,7 @@ data Level = Level
   , checkpoints :: [Checkpoint]
   , orbs :: [Orb]
   , killZones :: [Solid]
+  , gaCurve :: GaCurve
   }
 
 mkLevel :: LevelSpec -> Level
@@ -98,4 +144,5 @@ mkLevel s =
     , checkpoints = s.specCheckpoints
     , orbs = s.specOrbs
     , killZones = map (solid Stone) s.specKillZones
+    , gaCurve = defaultGaCurve
     }

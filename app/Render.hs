@@ -45,7 +45,10 @@ data Scene3D = Scene3D
   , orbMeshes :: [Mesh]
   , checkpointMeshes :: [Mesh]
   , targetMarker :: Mesh
-  , beamLine :: JSVal
+  , wand :: JSVal
+  -- ^ The wand in the player's hand: @{group, tip}@, a child of the camera.
+  , beam :: JSVal
+  -- ^ The beam from the wand's tip to the beamed bot: a stretched cylinder.
   , bots :: [V3]
   , size :: IORef (Double, Double)
   }
@@ -61,6 +64,8 @@ data Frame = Frame
   , checkpoint :: Int
   -- ^ The last checkpoint reached.
   , collected :: Set Int
+  , sinceGa :: Maybe Double
+  -- ^ Seconds since the current GA started: the wand wiggles.
   }
 
 -- | Sets up the renderer on the canvas and builds the level's meshes.
@@ -128,16 +133,23 @@ setup level canvas = do
   targetMarker <- THREE.new Mesh "Mesh" (markerGeo, markerMat)
   add scene targetMarker
 
-  lineGeo <- THREE.new id "BufferGeometry" ()
-  linePositions <- float32Attribute 3 (replicate 6 0)
-  void $ lineGeo # ("setAttribute" :: MisoString) $ ("position" :: MisoString, linePositions)
-  lineMat <- THREE.new id "LineBasicMaterial" =<< createWith [("color" :: MisoString, yellow)]
-  beamLine <- THREE.new id "Line" (lineGeo, lineMat)
-  setField beamLine "frustumCulled" False
-  add scene beamLine
+  -- The wand is a child of the camera, so the camera joins the scene.
+  add scene camera
+  wand <- makeWand
+  void $ camera # ("add" :: MisoString) $ [wand ! ("group" :: MisoString)]
+  beam <-
+    [js|
+      const m = new THREE.Mesh(
+        new THREE.CylinderGeometry(1, 1, 1, 10, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0xfabd2f, transparent: true, opacity: 0.8, depthWrite: false }));
+      m.frustumCulled = false;
+      m.visible = false;
+      return m;
+    |]
+  add scene beam
 
   size <- newIORef (0, 0)
-  pure Scene3D{renderer, scene, camera, orbMeshes, checkpointMeshes, targetMarker, beamLine, bots = map (.botPos) level.bots, size}
+  pure Scene3D{renderer, scene, camera, orbMeshes, checkpointMeshes, targetMarker, wand, beam, bots = map (.botPos) level.bots, size}
   where
     add :: (ToObject parent, ToJSVal child) => parent -> child -> IO ()
     add parent child = do
@@ -283,15 +295,62 @@ draw s f = do
   case f.target of
     Just i -> setVisible s.targetMarker True >> setPosition s.targetMarker (s.bots !! i)
     Nothing -> setVisible s.targetMarker False
+  -- The wand wiggles for a moment when a GA starts.
+  let wiggle = case f.sinceGa of
+        Just t | t < 0.45 -> sin (t * 45) * 0.3 * (1 - t / 0.45)
+        _ -> 0
+  wandGroup <- s.wand ! ("group" :: MisoString)
+  wandRot <- wandGroup ! ("rotation" :: MisoString)
+  setField wandRot "z" (0.25 + wiggle)
   case f.beamed of
-    Just i -> do
-      setVisible s.beamLine True
-      attr <- s.beamLine ! "geometry" >>= (! "attributes") >>= (! "position")
-      let Vector3 x0 y0 z0 = f.eye - v3 0 0.35 0 + 0.3 *| v3 (cos f.yaw) 0 (-(sin f.yaw))
-          Vector3 x1 y1 z1 = s.bots !! i
-      void $ attr # ("setXYZ" :: MisoString) $ (0 :: Int, x0, y0, z0)
-      void $ attr # ("setXYZ" :: MisoString) $ (1 :: Int, x1, y1, z1)
-      setField attr "needsUpdate" True
-    Nothing -> setVisible s.beamLine False
+    Just i -> stretchBeam s.camera s.wand s.beam (s.bots !! i)
+    Nothing -> setVisible s.beam False
 
   WebGLRenderer.render (s.scene, s.camera) s.renderer
+
+{- | A branchy stick with a glowing tip, held at the lower right of the view.
+Returns @{group, tip}@.
+-}
+makeWand :: IO JSVal
+makeWand =
+  [js|
+    const wood = new THREE.MeshLambertMaterial({ color: 0x8f6a46, flatShading: true });
+    const group = new THREE.Group();
+    const stick = (r0, r1, len) => {
+      const g = new THREE.CylinderGeometry(r1, r0, len, 6);
+      g.translate(0, len / 2, 0);
+      return new THREE.Mesh(g, wood);
+    };
+    const main = stick(0.016, 0.009, 0.42);
+    group.add(main);
+    [[0.17, 0.7, 0.11], [0.27, -0.8, 0.09], [0.33, 0.5, 0.06]].forEach(([y, a, len]) => {
+      const t = stick(0.007, 0.003, len);
+      t.position.y = y;
+      t.rotation.z = a;
+      t.rotation.y = y * 9;
+      main.add(t);
+    });
+    const tip = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.022, 0),
+      new THREE.MeshBasicMaterial({ color: 0xfabd2f }));
+    tip.position.y = 0.43;
+    main.add(tip);
+    group.position.set(0.3, -0.3, -0.5);
+    group.rotation.set(-0.95, 0.15, 0.25);
+    return { group, tip };
+  |]
+
+-- | Points the beam from the wand's tip to the bot.
+stretchBeam :: PerspectiveCamera -> JSVal -> JSVal -> V3 -> IO ()
+stretchBeam camera wand beam (Vector3 x y z) =
+  [js|
+    ${camera}.updateMatrixWorld(true);
+    const from = ${wand}.tip.getWorldPosition(new THREE.Vector3());
+    const to = new THREE.Vector3(${x}, ${y}, ${z});
+    const d = to.clone().sub(from);
+    const len = d.length();
+    ${beam}.position.copy(from).addScaledVector(d, 0.5);
+    ${beam}.scale.set(0.035, len, 0.035);
+    ${beam}.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(len));
+    ${beam}.visible = true;
+  |]

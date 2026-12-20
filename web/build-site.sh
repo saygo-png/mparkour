@@ -12,6 +12,8 @@ out=$2
 
 mkdir -p "$out/vendor/three" "$out/vendor/browser_wasi_shim"
 cp "$(dirname "$0")/index.html" "$out/index.html"
+# Sound files (credited in README.md).
+if [ -d "$(dirname "$0")/sounds" ]; then cp -r "$(dirname "$0")/sounds" "$out/sounds"; fi
 cp "$wasm" "$out/mparkour.wasm"
 # Generates the JS half of the `foreign import javascript`s (miso's and the game's).
 "$(wasm32-wasi-ghc --print-libdir)/post-link.mjs" -i "$out/mparkour.wasm" -o "$out/ghc_wasm_jsffi.js"
