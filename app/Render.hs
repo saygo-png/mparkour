@@ -370,7 +370,7 @@ stretchBeam camera wand beam (Vector3 x y z) =
   |]
 
 {- | The wall of an open cylinder standing on a checkpoint's circle: the
-circle's colour at the bottom, fading out upward. Short, so it just marks the
+circle's colour at the bottom, fading upward to 10%. Short, so it just marks the
 circle when the ground is seen at a low angle.
 -}
 fadingWall :: Double -> IO JSVal
@@ -380,13 +380,13 @@ fadingWall radius =
     c.width = 4; c.height = 64;
     const g = c.getContext("2d");
     const grad = g.createLinearGradient(0, 0, 0, 64);
-    grad.addColorStop(0, "#000");
+    grad.addColorStop(0, "#1a1a1a");
     grad.addColorStop(1, "#fff");
     g.fillStyle = grad;
     g.fillRect(0, 0, 4, 64);
     const fade = new THREE.CanvasTexture(c);
-    const geo = new THREE.CylinderGeometry(${radius}, ${radius}, 0.7, 64, 1, true);
-    geo.translate(0, 0.35, 0);
+    const geo = new THREE.CylinderGeometry(${radius}, ${radius}, 0.49, 64, 1, true);
+    geo.translate(0, 0.245, 0);
     const mat = new THREE.MeshBasicMaterial({
       color: 0xb8bb26, alphaMap: fade, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     return new THREE.Mesh(geo, mat);

@@ -13,7 +13,7 @@ import Mparkour.Level
 
 -- | A checkpoint circle on the ground whose section allows one GA (the usual case).
 checkpointAt :: Double -> Double -> String -> Checkpoint
-checkpointAt x z hint = Checkpoint{cpCentre = v3 x 0 z, cpRadius = 3.5, cpGa = Uses 1, cpHint = hint}
+checkpointAt x z hint = Checkpoint{cpCentre = v3 x 0 z, cpRadius = 2.8, cpGa = Uses 1, cpHint = hint}
 
 course :: Level
 course =
