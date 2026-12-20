@@ -160,10 +160,15 @@ second event simply sees the state the first one left behind.
 
 ### 5.2 Landing jump (bunnyhop)
 
-- A jump press made in the air arms a landing jump. A press made on the ground does not. [HYP, from the
-  site's "walk off a ledge without jumping"]
-- On the landing tick, if armed and jump is still held, jump immediately and skip friction. Horizontal
-  speed carries over. [SITE]
+- One stored bhop. Standing on any safe surface stores it. A jump from the ground uses it up, so a
+  ground jump never gives a bhop. Walking off a ledge, a GA from the ground, a sling or a cancel all keep
+  it. [USER, Dec 2026]
+- On the landing tick, if a bhop is stored and jump is held, jump immediately, skip friction and use it.
+  Horizontal speed carries over, and the landing does not kill. [SITE]
+- Only one per stored bhop: the next landing with jump still held is a normal landing (a death on kill
+  ground). A landing during GA flight never bhops; a landing while GA coasts does.
+- Bhop Reset comes out of this with no extra rule: touch a safe surface (a prop, a slab) between two
+  landings and the bhop is stored again. [USER, Dec 2026]
 
 ---
 
@@ -226,7 +231,7 @@ Y = falls out of the rules, L = likely but needs tuning, D = needs a designed ru
 | Late Slingshot / Superjump | end window and charge peak (6.1) | L |
 | Cancel GA Slingshot / Superjump | event order + cancel residual | L |
 | Bunnyhop, GA Cancel Bhop | landing jump (5.2) | Y |
-| Pseudo Bunnyhop, Bhop Reset | sling velocity into a landing jump; cancel GA superjump + propjump while gliding | L |
+| Pseudo Bunnyhop, Bhop Reset | sling velocity into a landing jump; touching a safe surface stores the bhop again (5.2) | Y |
 | Crouch GA (bhop / sling / sj), Walking Slant Jump, Reverse Crouch GA | crouch velocity inherited by GA | Y |
 | Propjump, Beamless Propjump | beam/latch + blocked flight + charge over time | L |
 | Instant Superjump | very short GA + cancel residual, target above | L / D |
