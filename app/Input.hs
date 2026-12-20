@@ -152,20 +152,47 @@ currentLook input = readIORef input.look
 setSensitivity :: Input -> Double -> IO ()
 setSensitivity input = writeIORef input.sensitivity
 
-{- | Pointer lock with raw (unadjusted) mouse movement where the browser has
-it; the Keyboard Lock API too where there is one (it only works in
-fullscreen), so keys like Ctrl+W can't close the tab mid-run.
+{- | Fullscreen and pointer lock with raw (unadjusted) mouse movement where
+the browser has it; the Keyboard Lock API too where there is one (it only
+works in fullscreen), so keys like Ctrl+W can't close the tab mid-run. It
+leaves Escape out, so one press still leaves fullscreen and pauses.
+
+Fullscreen matters for Firefox: its pointer lock keeps a hidden cursor and
+only recenters it near the window's edge, so in a small window fast mouse
+movement can stop at the edge for a moment. Entering fullscreen uses up the
+click as a user gesture, and Firefox then refuses a lock requested in the
+same click; it allows one once the page is fullscreen, so the lock is asked
+for again when fullscreen starts. Chrome takes the first request.
+
+Linux browsers have no raw mouse movement and turn @unadjustedMovement@ down
+(Firefox since 152), and asking again after that is too late for the click,
+so on Linux the lock is asked for without it.
 -}
 requestLock :: Input -> IO ()
 requestLock _ =
   [js|
+    const root = document.documentElement;
     const body = document.body;
-    const plain = () => body.requestPointerLock();
-    try {
-      const p = body.requestPointerLock({ unadjustedMovement: true });
-      if (p && p.catch) p.catch(plain);
-    } catch (e) { plain(); }
-    if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(() => {});
+    const linux = /Linux/.test(navigator.platform) && !/Android/.test(navigator.userAgent);
+    const lock = () => {
+      if (document.pointerLockElement) return;
+      const plain = () => { try { const q = body.requestPointerLock(); if (q && q.catch) q.catch(() => {}); } catch (e) {} };
+      if (linux) { plain(); return; }
+      try {
+        const p = body.requestPointerLock({ unadjustedMovement: true });
+        if (p && p.catch) p.catch(plain);
+      } catch (e) { plain(); }
+    };
+    lock();
+    if (!document.fullscreenElement && root.requestFullscreen) {
+      document.addEventListener("fullscreenchange", () => { if (document.fullscreenElement) lock(); }, { once: true });
+      try {
+        const f = root.requestFullscreen({ navigationUI: "hide" });
+        if (f && f.catch) f.catch(() => {});
+      } catch (e) {}
+    }
+    const keys = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyC", "KeyR", "KeyF", "KeyE", "KeyQ", "KeyT", "KeyN", "Space", "Tab"];
+    if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(keys).catch(() => {});
   |]
 
 exitLock :: IO ()
