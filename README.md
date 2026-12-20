@@ -2,8 +2,8 @@
 
 A first-person parkour game in the browser, built around a winged-healer
 movement kit: fly to targets with Guardian Angel (GA), launch out of it with
-slingshots and superjumps, glide, and bunnyhop across a course where the floor
-is lava. It is a Haskell [miso](https://github.com/haskell-miso/miso) app
+slingshots and superjumps, glide, and bunnyhop across flat ground where only
+the checkpoint circles are safe to stand on. It is a Haskell [miso](https://github.com/haskell-miso/miso) app
 compiled to WebAssembly, drawn with three.js through
 [three.hs](https://github.com/three-hs/three.hs). `AGENTS.md` is the design spec.
 
@@ -17,7 +17,9 @@ nix flake check      # the acceptance tests
 Controls: mouse to look, `WASD` to move, hold `Shift` for GA (to the bot under
 the crosshair, or the beamed one), `Space` to jump (in GA: slingshot where you
 look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
-beam a bot, `R` to restart, `Esc` to pause. The menu sets the GA target
+beam a bot, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
+restart the run, `Esc` to pause. Holding `Shift` with nothing targeted starts
+GA as soon as a bot comes under the crosshair. The menu sets the GA target
 priority and the mouse sensitivity.
 
 ## How it works
@@ -30,7 +32,8 @@ priority and the mouse sensitivity.
 | `src/Mparkour/Level.hs`, `Course.hs` | Level records (solids, bots, checkpoints, orbs) and the course. |
 | `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
-| `app/Render.hs` | The three.js scene, built from the same polygons the physics uses. |
+| `app/Sound.hs` | Low-fi sound effects synthesised with WebAudio (landing, GA start, glide, checkpoint, death). |
+| `app/Render.hs` | The three.js scene (gruvbox dark), built from the same polygons the physics uses. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
 | `web/index.html` | Loads three.js and the wasm module, then calls `start` (the game's `main`). |
 
@@ -47,9 +50,10 @@ cancel GA slingshot, bunnyhop, propjump, ...) are not coded anywhere; they come
 out of those rules, and the tests check that they do.
 
 **Exact colliders.** Every solid is a convex polyhedron built from one record
-(box, ramp, prism, or a bot's diamond). The physics uses its exact signed
-distance; the renderer draws `polyFaces` of the same polyhedron. Checkpoints
-and orbs are spheres, drawn finely tessellated.
+(box, ramp or prism). The physics uses its exact signed distance; the renderer
+draws `polyFaces` of the same polyhedron. Bots are not solid: GA stops short
+of them, and they never block a line of sight. Checkpoints are flat circles on
+the ground, drawn as the circle your feet must land in; orbs are spheres.
 
 **The frame loop** (`app/Main.hs`). On each animation frame the app takes the
 input events that arrived (`Input.drain`), maps their browser timestamps onto
@@ -61,7 +65,7 @@ HTML. The camera uses the latest mouse look, so turning never waits for a tick.
 **JS calls** go through three.hs (the three.js objects) and miso's DSL (`#`
 calls a method, `!` reads a property, `setField` writes one), with miso's
 `[js| ... |]` quasiquote for the few lines that are easier as JS
-(`Input.requestLock`).
+(`Input.requestLock`, the synth in `Sound`).
 
 **Tuning.** All constants are starting values (the spec marks most as to be
 measured). Change them in `Mparkour/Config.hs` and run the tests; the

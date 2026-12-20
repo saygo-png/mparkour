@@ -36,9 +36,9 @@ crouchSpeed = 3
 groundAccel = 60
 
 -- | Quake-style air control: acceleration along the wished direction, only up to 'airMaxSpeed'.
-airAccel = 12
+airAccel = 40
 
-airMaxSpeed = 5.5
+airMaxSpeed = 6.5
 
 gravity, jumpVelocity, descentFallSpeed :: Double
 gravity = 17.6
@@ -88,8 +88,19 @@ gaCooldown = 1.5
 
 gaLinger = 0.3
 
--- | GA stops when the player's centre is this close to the bot's centre.
-gaArriveDistance = 1.6
+{- | GA stops when the player's centre is this close to the bot's centre, and
+then brakes at 'gaStopAccel': it gets close to the bot, never into it.
+-}
+gaArriveDistance = 3.2
+
+gaStopAccel :: Double
+gaStopAccel = 200
+
+{- | The dip at the end of a GA: in the end window the aim point sinks up to
+this far below the bot, so the flight curves under it.
+-}
+gaDip :: Double
+gaDip = 1.6
 
 -- | The cone around the crosshair in which a bot counts as faced (cosine of the half angle).
 facingCosine :: Double
@@ -99,12 +110,8 @@ facingCosine = cos (20 * pi / 180)
 flight direction blends toward the camera forward, up to 'endWindowMaxBlend'.
 -}
 endWindowDistance, endWindowMaxBlend :: Double
-endWindowDistance = 5
+endWindowDistance = 7
 endWindowMaxBlend = 0.4
-
--- | Sideways speed the movement keys add to the GA flight (the nudge).
-gaNudgeSpeed :: Double
-gaNudgeSpeed = 3
 
 -- | Charge per second while GA is active (full after 1 / rate seconds).
 chargeRate :: Double
@@ -144,7 +151,3 @@ beamRange = 15
 
 -- | A beam or latched GA target stays valid this long without line of sight (or, for the beam, range).
 sightGrace = 1.5
-
--- | A GA press that can't start yet is retried for this long.
-inputBuffer :: Double
-inputBuffer = 0.035

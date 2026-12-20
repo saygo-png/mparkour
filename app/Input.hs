@@ -20,6 +20,8 @@ module Input (
 
 import Control.Monad (void, when)
 import Data.IORef
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Miso.DSL hiding ((!!))
 import Miso.FFI.QQ (js)
 import Miso.String (MisoString)
@@ -27,7 +29,7 @@ import Mparkour.Sim (Action (..), EventKind (..))
 
 data RawKind
   = RawEvent EventKind
-  | -- | R: start the run again.
+  | -- | Shift + F + E: start the run again from the first checkpoint.
     RestartKey
   | LockChanged Bool
   deriving stock (Eq, Show)
@@ -50,6 +52,8 @@ data Input = Input
   , sensitivity :: IORef Double
   -- ^ Radians per pixel of mouse movement.
   , locked :: IORef Bool
+  , down :: IORef (Set MisoString)
+  -- ^ The key codes held now, for the restart chord.
   }
 
 {- | The default bindings (rebindable later): GA is Shift, jump Space, crouch C,
@@ -70,7 +74,7 @@ keyAction = \case
 -- | Starts listening.
 install :: IO Input
 install = do
-  input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0.0022 <*> newIORef False
+  input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0.0022 <*> newIORef False <*> newIORef Set.empty
   win <- jsg "window"
   doc <- jsg "document"
   let listen target name handler = do
@@ -80,12 +84,21 @@ install = do
         isLocked <- readIORef input.locked
         code <- fromJSValUnchecked =<< e ! "code"
         isRepeat <- fromJSValUnchecked =<< e ! "repeat"
+        held <- atomicModifyIORef' input.down $ \ks ->
+          let ks' = (if pressed then Set.insert else Set.delete) code ks in (ks', ks')
+        let chord =
+              pressed
+                && not isRepeat
+                && code `elem` ["KeyF", "KeyE", "ShiftLeft", "ShiftRight"]
+                && all (`Set.member` held) ["KeyF", "KeyE"]
+                && any (`Set.member` held) ["ShiftLeft", "ShiftRight"]
         case keyAction code of
           Just a | isLocked -> do
             void $ e # ("preventDefault" :: MisoString) $ ()
             when (not isRepeat) $ push input e (RawEvent (if pressed then Press a else Release a))
-          _ | code == "KeyR" && pressed && isLocked && not isRepeat -> push input e RestartKey
+          _ | code == "KeyR" && pressed && isLocked && not isRepeat -> push input e (RawEvent Respawn)
           _ -> pure ()
+        when (chord && isLocked) $ push input e RestartKey
       button pressed e = do
         isLocked <- readIORef input.locked
         b <- fromJSValUnchecked =<< e ! "button"
@@ -111,6 +124,8 @@ install = do
   listen doc "pointerlockchange" $ \e -> do
     isLocked <- [js| return document.pointerLockElement !== null; |]
     writeIORef input.locked isLocked
+    -- Key-ups can go missing while unfocused.
+    writeIORef input.down Set.empty
     push input e (LockChanged isLocked)
   pure input
   where

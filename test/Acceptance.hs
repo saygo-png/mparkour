@@ -34,14 +34,20 @@ main =
       , testCase "wall_bounce_speed" wallBounceSpeed
       , testCase "collider_matches_model" colliderMatchesModel
       , testCase "no_invisible_walls" noInvisibleWalls
-      , testCase "lava_respawns" lavaRespawns
+      , testCase "ground_respawns" groundRespawns
+      , testCase "respawn_key" respawnKey
+      , testCase "ga_buffer" gaBuffer
+      , testCase "ga_stops_short_with_a_dip" gaStopsShort
+      , testCase "bots_have_no_collision" botsNoCollision
+      , testCase "no_steering_in_ga" noSteeringInGa
+      , testCase "air_control_after_launch" airControlAfterLaunch
       , testCase "replay_is_deterministic" replayDeterministic
       , testGroup "course sections clear" [testCase ("section " <> show i) (sectionClears i events) | (i, events) <- sectionRuns]
       ]
 
 -- * Scenes and scripts
 
--- | A scene: solids, bots, and checkpoints given as (pad top centre) points.
+-- | A scene: solids, bots, and checkpoint circles given by their centres.
 scene :: [(Material, Shape)] -> [V3] -> [V3] -> Level
 scene solids botList cps =
   mkLevel
@@ -49,16 +55,13 @@ scene solids botList cps =
       { specName = "test"
       , specSolids = solids
       , specBots = botList
-      , specCheckpoints = [Checkpoint{cpCentre = c + v3 0 1.5 0, cpRadius = 2.5, cpSpawn = c, cpHint = ""} | c <- cps]
+      , specCheckpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpHint = ""} | c <- cps]
       , specOrbs = []
       , specKillZones = []
       }
 
 floorAt :: Material -> Double -> (Material, Shape)
 floorAt m top = (m, Box (v3 0 (top - 1) (-50)) (v3 100 1 100) 0)
-
-padAt :: V3 -> (Material, Shape)
-padAt (Vector3 x top z) = (Pad, Box (v3 x (top - 0.5) z) (v3 3 0.5 3) 0)
 
 -- | An event at a time in ms, looking along -z with the given pitch (degrees).
 at :: Double -> EventKind -> Event
@@ -87,18 +90,18 @@ assertBool' = assertBool
 -- * Tests
 
 slingScene :: Level
-slingScene = scene [floorAt Lava 0, padAt (v3 0 5 0), padAt (v3 0 5 (-34))] [v3 3 8 (-16)] [v3 0 5 0, v3 0 5 (-34)]
+slingScene = scene [floorAt Ground 0] [v3 3 4 (-16)] [0, v3 0 0 (-34)]
 
-{- | GA to a raised bot across a gap, jump at t=0.45 s holding GA, glide with
-jump held: lands on the next checkpoint.
+{- | GA to a bot across the ground, jump at t=0.5 s holding GA, glide with
+jump held: lands in the next checkpoint circle.
 -}
 slingScript :: [Event]
 slingScript =
   [ lookAt 0 (-10) 5 Look
   , lookAt 10 (-10) 5 (Press GuardianAngel)
-  , lookAt 440 0 30 Look
-  , lookAt 450 0 30 (Press Jump)
-  , lookAt 900 0 0 (Release GuardianAngel)
+  , lookAt 490 0 15 Look
+  , lookAt 500 0 15 (Press Jump)
+  , lookAt 950 0 15 (Release GuardianAngel)
   ]
 
 slingshotBasic :: Assertion
@@ -116,7 +119,7 @@ slingshotWindow :: Assertion
 slingshotWindow = do
   let offsets = [-200, -175 .. 300 :: Double]
       ok o =
-        let script = [if e.evKind == Press Jump || e.evTime == 440 then e{evTime = e.evTime + o} else e | e <- slingScript]
+        let script = [if e.evKind == Press Jump || e.evTime == 490 then e{evTime = e.evTime + o} else e | e <- slingScript]
          in (last (run slingScene script 4)).checkpoint == 1
       passed = filter ok offsets
   printf "    jump timing that still lands: %s ms (%d of %d)\n" (show passed) (length passed) (length offsets)
@@ -293,12 +296,79 @@ noInvisibleWalls = do
   printf "    %d capsule positions checked\n" (length points)
   assertEqual "capsule contacts disagree with the exact distance" [] (take 5 bad)
 
-lavaRespawns :: Assertion
-lavaRespawns = do
-  let level = scene [floorAt Lava 0, padAt (v3 0 5 0)] [] [v3 0 5 0]
+-- | Walking out of the checkpoint circle onto the ground is a death.
+groundRespawns :: Assertion
+groundRespawns = do
+  let level = scene [floorAt Ground 0] [] [0]
       states = run level [at 0 (Press Forward)] 3
+  assertBool' "safe inside the circle" (all (\p -> p.deaths == 0) (take 60 states))
   assertBool' "died" ((last states).deaths >= 1)
-  assertBool' "back at the checkpoint" (any (\p -> hdist p.pos 0 < 0.01 && p.deaths >= 1) states)
+  assertBool' "never stood outside the circle" (all (\p -> not p.grounded || hdist p.pos 0 <= 3.5) states)
+
+-- | Respawn (R) goes back to the last checkpoint reached, not the start.
+respawnKey :: Assertion
+respawnKey = do
+  let level = scene [floorAt Ground 0] [] [0, v3 0 0 (-6), v3 0 0 (-40)]
+      states = run level [at 0 (Press Forward), at 1000 Respawn] 1.01
+      final = last states
+  assertEqual "reached the second checkpoint" 1 final.checkpoint
+  assertEqual "not a death" 0 final.deaths
+  assertBool' "back at it" (hdist final.pos (v3 0 0 (-6)) < 0.2)
+
+-- | GA held with nothing targeted starts the moment the crosshair finds a bot.
+gaBuffer :: Assertion
+gaBuffer = do
+  let level = scene [floorAt Stone 0] [v3 0 5 (-15)] [0]
+      states = run level [lookAt 0 90 0 (Press GuardianAngel), lookAt 300 0 15 Look] 1
+      started = length (takeWhile (isNothing . (.ga)) states)
+  printf "    GA started on tick %d (look at the bot on tick %d)\n" started (round (0.3 * simRate) :: Int)
+  assertBool' "nothing before the look" (started >= 36)
+  assertBool' "starts on the look" (started <= 37)
+  let released = run level [lookAt 0 90 0 (Press GuardianAngel), lookAt 100 90 0 (Release GuardianAngel), lookAt 300 0 15 Look] 1
+  assertBool' "not after letting go" (all (isNothing . (.ga)) released)
+
+-- | GA ends near the bot, not in it, and the path curves under it at the end.
+gaStopsShort :: Assertion
+gaStopsShort = do
+  let bot = v3 0 6 (-25)
+      level = scene [floorAt Stone 0] [bot] [0]
+      states = take 240 (run level [lookAt 0 0 12 (Press GuardianAngel)] 2)
+      closest = minimum [vmag (centre p - bot) | p <- states]
+      inGa = [p | p <- states, isJust p.ga]
+      lowAtEnd = (centre (last inGa)).v3y
+  printf "    closest %.2f m from the bot; centre height at the end %.2f (bot %.1f)\n" closest lowAtEnd bot.v3y
+  assertBool' "never touches the bot" (closest > 1.5)
+  assertBool' "close to it" (closest < 3)
+  assertBool' "ends below the bot (the dip)" (lowAtEnd < bot.v3y - 0.5)
+
+-- | Bots don't block movement or sight: a fast run goes straight through one.
+botsNoCollision :: Assertion
+botsNoCollision = do
+  let level = scene [] [v3 0 1 (-6)] [0]
+      start = (newPlayer level PreferBeam){pos = 0, vel = v3 0 5 (-15)}
+      states = runFrom level start [] 0.8
+  assertBool' "the level has no bot solids" (null level.solids)
+  assertBool' "flew through the bot" (all (\p -> p.vel.v3z == -15) states && any (\p -> p.pos.v3z < -8) states)
+
+-- | Strafing during GA does nothing.
+noSteeringInGa :: Assertion
+noSteeringInGa = do
+  let level = scene [floorAt Stone 0] [v3 0 6 (-25)] [0]
+      path events = [p.pos | p <- run level events 1.2, isJust p.ga]
+      plain = path [lookAt 0 0 12 (Press GuardianAngel)]
+      strafed = path [lookAt 0 0 12 (Press GuardianAngel), lookAt 200 0 12 (Press StrafeRight)]
+  assertEqual "same path" plain strafed
+
+-- | After a slingshot, the movement keys steer again.
+airControlAfterLaunch :: Assertion
+airControlAfterLaunch = do
+  let level = scene [floorAt Stone 0] [v3 0 6 (-25)] [0]
+      base = [lookAt 0 0 12 (Press GuardianAngel), lookAt 600 0 20 (Press Jump), lookAt 700 0 20 (Release GuardianAngel)]
+      sideways events = (last (run level events 1.6)).pos.v3x
+      plain = sideways base
+      strafed = sideways (base ++ [lookAt 710 0 20 (Press StrafeRight)])
+  printf "    sideways drift in 0.9 s of air: %.2f m\n" (strafed - plain)
+  assertBool' "steers" (strafed - plain > 2)
 
 replayDeterministic :: Assertion
 replayDeterministic = do
@@ -313,6 +383,6 @@ replayDeterministic = do
 -- | A recorded run from a checkpoint reaches the next one without dying.
 sectionClears :: Int -> [Event] -> Assertion
 sectionClears i events = do
-  let start = (newPlayer course PreferBeam){checkpoint = i, pos = (course.checkpoints !! i).cpSpawn}
+  let start = (newPlayer course PreferBeam){checkpoint = i, pos = (course.checkpoints !! i).cpCentre}
       states = runFrom course start events 8
   assertBool' "reached the next checkpoint" (any (\p -> p.checkpoint == i + 1 && p.deaths == 0) states)
