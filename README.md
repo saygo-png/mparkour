@@ -20,7 +20,8 @@ look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
 beam a bot, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
 restart the run, `Esc` to pause. Holding `Shift` with nothing targeted starts
 GA as soon as a bot comes under the crosshair. Most sections allow one GA;
-refresh orbs give it back (the diamonds under the GA meter show what's left).
+refresh orbs give it back. On levels with unlimited GA, an ∞ shows next to
+the GA meter.
 
 **Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
 the sliders change the flight live. When it feels right, copy the values shown
