@@ -68,6 +68,8 @@ data Frame = Frame
   , collected :: Set Int
   , sinceGa :: Maybe Double
   -- ^ Seconds since the current GA started: the wand wiggles.
+  , gaReady :: Bool
+  -- ^ GA is off cooldown and has a use left: the wand's tip glows.
   }
 
 -- | Sets up the renderer on the canvas and builds the level's meshes.
@@ -313,6 +315,7 @@ draw s f = do
   wandWiggle <- s.wand ! ("wiggle" :: MisoString)
   wandRot <- wandWiggle ! ("rotation" :: MisoString)
   setField wandRot "z" wiggle
+  glowTip s.wand f.gaReady
   -- A faint glow appears around the target, and the wand turns to point at it.
   forM_ (zip [0 ..] s.botMeshes) $ \(i, (m, glow)) -> do
     let targeted = f.target == Just i
@@ -351,10 +354,23 @@ makeWand =
       t.rotation.y = y * 9;
       main.add(t);
     });
-    const tip = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.022, 0),
-      new THREE.MeshBasicMaterial({ color: 0xfabd2f }));
-    tip.position.y = 0.63;
+    /* The tip: a soft yellow glow, shown while GA is ready. The beam starts here. */
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d");
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, "rgba(255, 236, 170, 1)");
+    grad.addColorStop(0.2, "rgba(250, 189, 47, 0.8)");
+    grad.addColorStop(0.5, "rgba(250, 189, 47, 0.25)");
+    grad.addColorStop(1, "rgba(250, 189, 47, 0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const tip = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+    tip.scale.set(0.11, 0.11, 1);
+    tip.position.y = 0.62;
     main.add(tip);
     /* From just past the bottom-right corner of the view, reaching in toward the middle. */
     const base = new THREE.Vector3(0.82, -0.52, -0.55);
@@ -362,6 +378,15 @@ makeWand =
     group.position.copy(base);
     group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toward.sub(base).normalize());
     return { group, tip, wiggle, base, rest: group.quaternion.clone() };
+  |]
+
+-- | Fades the wand's tip glow in while GA is ready, and out while it isn't.
+glowTip :: JSVal -> Bool -> IO ()
+glowTip wand ready =
+  [js|
+    const m = ${wand}.tip.material;
+    m.opacity += ((${ready} ? 1 : 0) - m.opacity) * 0.25;
+    ${wand}.tip.visible = m.opacity > 0.01;
   |]
 
 -- | Points the beam from the wand's tip to the bot.
