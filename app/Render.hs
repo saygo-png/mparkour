@@ -440,6 +440,6 @@ glowSprite =
     tex.colorSpace = THREE.SRGBColorSpace;
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
       map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-    sprite.scale.set(1.5, 2.5, 1);
+    sprite.scale.set(1.9, 2.5, 1);
     return sprite;
   |]
