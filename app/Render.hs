@@ -110,13 +110,13 @@ setup level canvas = do
     add scene =<< polygonMesh (polyFaces k.poly) mat
   -- The bots: not solid, drawn from the same diamond the targeting aims at.
   -- One mesh per bot (built around its centre, so it can wiggle in place),
-  -- and a crystal-shaped glow around it for when it is the target.
+  -- and a soft glow around it for when it is the target.
   let crystal = polyFaces (shapePoly (botShape (Bot 0)))
   botMeshes <- forM level.bots $ \b -> do
     mat <- basic yellow 1
     m <- polygonMesh crystal mat
     setPosition m b.botPos
-    glow <- glowShells m
+    glow <- glowSprite
     setVisible glow False
     void $ m # ("add" :: MisoString) $ [glow]
     add scene m
@@ -420,25 +420,26 @@ aimWand camera wand target = do
     w.group.quaternion.slerp(goal, 0.25);
   |]
 
-{- | A glow in the crystal's own shape: faint, slightly larger copies of its
-geometry, drawn from the back and added on top. They depth-test against the
-crystal, so they only show around its outline, and stack into a gradient that
-is strongest at the edge and fades outward.
+{- | A faint yellow halo: a camera-facing sprite with a radial gradient,
+stretched vertically to match the diamond. It
+depth-tests against the crystal, so it only shows around it.
 -}
-glowShells :: Mesh -> IO JSVal
-glowShells crystal =
+glowSprite :: IO JSVal
+glowSprite =
   [js|
-    const group = new THREE.Group();
-    const geo = ${crystal}.geometry;
-    const n = 7;
-    for (let i = 1; i <= n; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xfabd2f, transparent: true, opacity: 0.09,
-        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide });
-      const shell = new THREE.Mesh(geo, mat);
-      const k = 1 + 0.45 * i / n;
-      shell.scale.set(k, k, k);
-      group.add(shell);
-    }
-    return group;
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const g = c.getContext("2d");
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, "rgba(250, 189, 47, 0.4)");
+    grad.addColorStop(0.3, "rgba(250, 189, 47, 0.22)");
+    grad.addColorStop(1, "rgba(250, 189, 47, 0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    sprite.scale.set(1.5, 2.5, 1);
+    return sprite;
   |]
