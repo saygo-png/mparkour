@@ -18,14 +18,12 @@ module Mparkour.Level (
 import Mparkour.Geometry
 
 data Material
-  = -- | Safe to touch and stand on.
+  = -- | Obstacles: walls, pillars, roofs. Safe to touch and stand on.
     Stone
-  | -- | Checkpoint platforms; safe, drawn differently.
-    Pad
-  | -- | Touching it sends you back to the last checkpoint.
-    Lava
-  | -- | Bots (GA targets); safe to touch.
-    BotSkin
+  | {- | The floor. Standing on it anywhere outside a checkpoint circle sends
+    you back to the last checkpoint.
+    -}
+    Ground
   deriving stock (Show, Eq, Enum, Bounded)
 
 -- | One solid: the record, and the polyhedron built from it once.
@@ -38,18 +36,22 @@ data Solid = Solid
 solid :: Material -> Shape -> Solid
 solid m s = Solid{shape = s, material = m, poly = shapePoly s}
 
--- | A GA target, standing at its position.
+{- | A GA target, floating at its position. Bots have no collision: GA stops
+short of them, and they never block a line of sight.
+-}
 newtype Bot = Bot {botPos :: V3}
 
--- | The bot's body: a diamond centred on its position.
+-- | The bot's body as drawn: a diamond centred on its position.
 botShape :: Bot -> Shape
 botShape b = Diamond b.botPos 0.45 0.75
 
+{- | A flat circle on the ground. Standing in it is safe; standing in the next
+one (with its required orbs) reaches it.
+-}
 data Checkpoint = Checkpoint
   { cpCentre :: V3
+  -- ^ The centre of the circle, on the ground. Also where you respawn.
   , cpRadius :: Double
-  , cpSpawn :: V3
-  -- ^ Where the player's feet go on respawn.
   , cpHint :: String
   -- ^ The intended techs, shown as a hint.
   }
@@ -77,14 +79,11 @@ data LevelSpec = LevelSpec
   , specKillZones :: [Shape]
   }
 
-{- | A level ready to play: its solids include the bots' bodies, which come
-after the authored solids, so bot @i@ is solid @botSolid0 + i@.
--}
+-- | A level ready to play.
 data Level = Level
   { levelName :: String
   , solids :: [Solid]
   , bots :: [Bot]
-  , botSolid0 :: Int
   , checkpoints :: [Checkpoint]
   , orbs :: [Orb]
   , killZones :: [Solid]
@@ -94,12 +93,9 @@ mkLevel :: LevelSpec -> Level
 mkLevel s =
   Level
     { levelName = s.specName
-    , solids = map (uncurry solid) s.specSolids ++ map (solid BotSkin . botShape) botList
-    , bots = botList
-    , botSolid0 = length s.specSolids
+    , solids = map (uncurry solid) s.specSolids
+    , bots = map Bot s.specBots
     , checkpoints = s.specCheckpoints
     , orbs = s.specOrbs
-    , killZones = map (solid Lava) s.specKillZones
+    , killZones = map (solid Stone) s.specKillZones
     }
-  where
-    botList = map Bot s.specBots

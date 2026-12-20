@@ -1,11 +1,15 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE QuasiQuotes #-}
 
 {- | Draws the level with three.js (through the three.hs bindings and miso's JS
 DSL). Every solid is drawn from the same polygons the physics collides with
 ('polyFaces'), so what you see is what you hit.
 
-Draw calls stay low: one merged mesh per solid material (the bots included),
-and one small mesh per orb, checkpoint and marker.
+Draw calls stay low: one merged mesh per solid material, one for all the
+bots, two grids on the ground, and one small mesh per orb, checkpoint and
+marker.
+
+The palette is gruvbox dark.
 -}
 module Render (
   Scene3D,
@@ -19,6 +23,7 @@ import Data.IORef
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Miso.DSL hiding ((!!))
+import Miso.FFI.QQ (js)
 import Miso.String (MisoString)
 import Mparkour.Geometry
 import Mparkour.Level
@@ -74,11 +79,11 @@ setup level canvas = do
   void $ renderer # ("setPixelRatio" :: MisoString) $ [min 1.5 (dpr :: Double)]
 
   scene <- Scene.new
-  setField scene "background" =<< color 0x9cc9f0
-  fog <- THREE.new id "Fog" (0x9cc9f0 :: Int, 80 :: Double, 320 :: Double)
+  setField scene "background" =<< color bg
+  fog <- THREE.new id "Fog" (bg, 70 :: Double, 280 :: Double)
   setField scene "fog" fog
-  hemi <- THREE.new id "HemisphereLight" (0xdcebff :: Int, 0x6a4a3a :: Int, 2.2 :: Double)
-  sun <- THREE.new id "DirectionalLight" (0xffffff :: Int, 1.6 :: Double)
+  hemi <- THREE.new id "HemisphereLight" (0xfbf1c7 :: Int, bg, 2.0 :: Double)
+  sun <- THREE.new id "DirectionalLight" (0xfbf1c7 :: Int, 1.4 :: Double)
   sunPos <- sun ! "position"
   void $ sunPos # ("set" :: MisoString) $ (0.4 :: Double, 1 :: Double, 0.25 :: Double)
   mapM_ (add scene) [hemi, sun]
@@ -94,22 +99,30 @@ setup level canvas = do
       mat <- solidMaterial m
       add scene =<< polygonMesh faces mat
   forM_ level.killZones $ \k -> do
-    mat <- basic 0xff2020 0.35
+    mat <- basic red 0.35
     add scene =<< polygonMesh (polyFaces k.poly) mat
+  -- The bots: not solid, drawn from the same diamond the targeting aims at.
+  botMat <- basic yellow 1
+  add scene =<< polygonMesh (concat [polyFaces (shapePoly (botShape b)) | b <- level.bots]) botMat
 
   orbMeshes <- forM level.orbs $ \o -> do
-    mat <- basic (case o.orbKind of Refresh -> 0x3ef0ff; RequiredFor _ -> 0xffc23e) 0.9
+    mat <- basic (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) 0.9
     m <- sphere o.orbCentre o.orbRadius mat
     add scene m
     pure m
+  -- Checkpoints: flat circles on the ground, the same circle the feet must land in.
   checkpointMeshes <- forM level.checkpoints $ \c -> do
-    mat <- basic 0x40ff90 0.22
+    mat <- basic green 0.8
     setField mat "depthWrite" False
-    m <- sphere c.cpCentre c.cpRadius mat
+    geo <- THREE.new id "CircleGeometry" (c.cpRadius, 48 :: Int)
+    m <- THREE.new Mesh "Mesh" (geo, mat)
+    setPosition m (c.cpCentre + v3 0 0.03 0)
+    rot <- m ! "rotation"
+    setField rot "x" (-(pi / 2) :: Double)
     add scene m
     pure m
 
-  markerMat <- basic 0xffffff 0.9
+  markerMat <- basic orange 0.9
   setField markerMat "wireframe" True
   markerGeo <- THREE.new id "IcosahedronGeometry" (1.1 :: Double, 1 :: Int)
   targetMarker <- THREE.new Mesh "Mesh" (markerGeo, markerMat)
@@ -118,7 +131,7 @@ setup level canvas = do
   lineGeo <- THREE.new id "BufferGeometry" ()
   linePositions <- float32Attribute 3 (replicate 6 0)
   void $ lineGeo # ("setAttribute" :: MisoString) $ ("position" :: MisoString, linePositions)
-  lineMat <- THREE.new id "LineBasicMaterial" =<< createWith [("color" :: MisoString, 0xffe680 :: Int)]
+  lineMat <- THREE.new id "LineBasicMaterial" =<< createWith [("color" :: MisoString, yellow)]
   beamLine <- THREE.new id "Line" (lineGeo, lineMat)
   setField beamLine "frustumCulled" False
   add scene beamLine
@@ -130,6 +143,19 @@ setup level canvas = do
     add parent child = do
       c <- toJSVal child
       void $ parent # ("add" :: MisoString) $ [c]
+
+-- * Gruvbox dark
+
+bg, red, green, yellow, blue, purple, aqua, orange, gray :: Int
+bg = 0x282828
+red = 0xfb4934
+green = 0xb8bb26
+yellow = 0xfabd2f
+blue = 0x83a598
+purple = 0xd3869b
+aqua = 0x8ec07c
+orange = 0xfe8019
+gray = 0x928374
 
 color :: Int -> IO JSVal
 color hex = THREE.new id "Color" [hex]
@@ -143,16 +169,41 @@ basic hex opacity = do
 
 solidMaterial :: Material -> IO JSVal
 solidMaterial = \case
-  Stone -> lambert 0x9097a3
-  Pad -> lambert 0x39c6a0
-  -- Lava and bots are unlit, so they stand out from everything else.
-  Lava -> toJSVal =<< basic 0xff5a1f 1
-  BotSkin -> toJSVal =<< basic 0xffd23f 1
+  Stone -> lambert 0xa89984 (Nothing :: Maybe JSVal)
+  Ground -> lambert 0xffffff . Just =<< gridTexture
   where
-    lambert hex = do
+    lambert hex texture = do
       opts <- createWith [("color" :: MisoString, hex :: Int)]
       setField opts "flatShading" True
+      mapM_ (setField opts "map") texture
       toJSVal =<< THREE.new MeshLambertMaterial "MeshLambertMaterial" opts
+
+{- | The ground's pattern, to show distance: one tile is 10 m (the UVs are
+world x and z over 10), with a line every 2 m and a brighter one every 10 m.
+Mipmaps and anisotropy keep it from shimmering in the distance.
+-}
+gridTexture :: IO JSVal
+gridTexture = do
+  canvas :: JSVal <-
+    [js|
+      const c = document.createElement("canvas");
+      c.width = c.height = 320;
+      const g = c.getContext("2d");
+      g.fillStyle = "#3c3836";
+      g.fillRect(0, 0, 320, 320);
+      g.fillStyle = "#504945";
+      for (let i = 0; i < 5; i++) { g.fillRect(i * 64, 0, 2, 320); g.fillRect(0, i * 64, 320, 2); }
+      g.fillStyle = "#7c6f64";
+      g.fillRect(0, 0, 4, 320);
+      g.fillRect(0, 0, 320, 4);
+      return c;
+    |]
+  tex :: JSVal <- THREE.new id "CanvasTexture" [canvas]
+  setField tex "wrapS" (1000 :: Int) -- THREE.RepeatWrapping
+  setField tex "wrapT" (1000 :: Int)
+  setField tex "anisotropy" (8 :: Int)
+  setField tex "colorSpace" ("srgb" :: MisoString)
+  pure tex
 
 float32Attribute :: Int -> [Double] -> IO JSVal
 float32Attribute itemSize xs = do
@@ -167,11 +218,15 @@ polygonMesh faces mat = do
       coords (Vector3 x y z) = [x, y, z]
       positions = concat [concatMap coords vs | (_, vs) <- tris]
       normals = concat [concat (replicate 3 (coords n)) | (n, _) <- tris]
+      -- Texture coordinates from the world's x and z, one unit per 10 m.
+      uvs = concat [[x / 10, -(z / 10)] | (_, vs) <- tris, Vector3 x _ z <- vs]
   geo <- THREE.new id "BufferGeometry" ()
   posAttr <- float32Attribute 3 positions
   nrmAttr <- float32Attribute 3 normals
+  uvAttr <- float32Attribute 2 uvs
   void $ geo # ("setAttribute" :: MisoString) $ ("position" :: MisoString, posAttr)
   void $ geo # ("setAttribute" :: MisoString) $ ("normal" :: MisoString, nrmAttr)
+  void $ geo # ("setAttribute" :: MisoString) $ ("uv" :: MisoString, uvAttr)
   void $ geo # ("computeBoundingSphere" :: MisoString) $ ()
   matVal <- toJSVal mat
   THREE.new Mesh "Mesh" (geo, matVal)
@@ -213,8 +268,17 @@ draw s f = do
   void $ rot # ("set" :: MisoString) $ (f.pitch, f.yaw, 0 :: Double)
 
   forM_ (zip [0 ..] s.orbMeshes) $ \(i, m) -> setVisible m (not (Set.member i f.collected))
-  -- Only the next checkpoint is drawn.
-  forM_ (zip [0 ..] s.checkpointMeshes) $ \(i, m) -> setVisible m (i == f.checkpoint + 1)
+  -- The next checkpoint is bright, the current one softer, the rest gray.
+  forM_ (zip [0 ..] s.checkpointMeshes) $ \(i, m) -> do
+    mat <- m ! "material"
+    c <- mat ! "color"
+    let (hex, opacity) =
+          if
+            | i == f.checkpoint + 1 -> (green, 0.85 :: Double)
+            | i == f.checkpoint -> (aqua, 0.5)
+            | otherwise -> (gray, 0.35)
+    void $ c # ("setHex" :: MisoString) $ [hex]
+    setField mat "opacity" opacity
 
   case f.target of
     Just i -> setVisible s.targetMarker True >> setPosition s.targetMarker (s.bots !! i)

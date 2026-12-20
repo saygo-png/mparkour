@@ -13,11 +13,11 @@ module Main (main) where
 import Data.IORef
 import Data.List (partition)
 import Data.Map qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as Set
 import Input (Input, Raw (..), RawKind (..))
 import Input qualified
-import Miso (DOMRef, Effect, Phase (BUBBLE), View, component, defaultEvents, modify, rAFSub, startApp, sync, sync_, text)
+import Miso (DOMRef, Effect, Phase (BUBBLE), View, component, defaultEvents, get, modify, rAFSub, startApp, sync, sync_, text)
 import Miso qualified
 import Miso.CSS qualified as CSS
 import Miso.Canvas qualified as Canvas
@@ -26,12 +26,14 @@ import Miso.Html.Element qualified as Html
 import Miso.Html.Event
 import Miso.Html.Property
 import Miso.String (MisoString, fromMisoString, ms)
-import Mparkour.Config (gaCooldown, simRate, tickMs)
+import Mparkour.Config (descentFallSpeed, gaCooldown, simRate, tickMs)
 import Mparkour.Course (course)
 import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Sim
 import Render qualified
+import Sound (Sound (..))
+import Sound qualified
 import Text.Printf (printf)
 
 data Model = Model
@@ -57,6 +59,8 @@ data Model = Model
   , prio :: TargetPriority
   , sensitivity :: Double
   , best :: Maybe Double
+  , sounds :: [Sound]
+  -- ^ The sounds of the ticks run this frame, oldest first.
   }
   deriving stock (Eq)
 
@@ -87,6 +91,7 @@ initialModel =
     , prio = PreferBeam
     , sensitivity = 2.2
     , best = Nothing
+    , sounds = []
     }
   where
     p0 = newPlayer course PreferBeam
@@ -104,8 +109,13 @@ maxTicksPerFrame = 24
 updateModel :: Input -> Msg -> Effect () () Model Msg
 updateModel input = \case
   Frame t -> sync (Stepped t <$> Input.drain input <*> Input.currentLook input)
-  Stepped t raws (y, p) -> modify (\m -> stepFrame t raws m{camYaw = y, camPitch = p})
-  Play -> sync_ (Input.requestLock input)
+  Stepped t raws (y, p) -> do
+    modify (\m -> stepFrame t raws m{camYaw = y, camPitch = p, sounds = []})
+    m <- get
+    sync_ $ do
+      mapM_ Sound.play m.sounds
+      Sound.setGlide (m.playing && gliding m.cur)
+  Play -> sync_ (Sound.resume >> Input.requestLock input)
   SetPriority pr -> modify (\m -> restart m{prio = pr})
   SetSensitivity s -> do
     let v = fromMisoString s
@@ -146,13 +156,15 @@ runTicks m0 = finish (go m0 (0 :: Int))
       | otherwise =
           let end = fromIntegral (m.simTick + 1) * tickMs
               (now, later) = partition ((< end) . (.evTime)) m.pending
+              next = tickPlayer course now m.cur
            in go
                 m
                   { prev = m.cur
-                  , cur = tickPlayer course now m.cur
+                  , cur = next
                   , simTick = m.simTick + 1
                   , pending = later
                   , inputLog = reverse now ++ m.inputLog
+                  , sounds = m.sounds ++ soundsOf m.cur next
                   }
                 (n + 1)
     finish m =
@@ -164,6 +176,19 @@ runTicks m0 = finish (go m0 (0 :: Int))
                   let s = fromIntegral ticks / simRate in Just (maybe s (min s) m.best)
             _ -> m.best
         }
+
+-- | What a tick sounds like.
+soundsOf :: PlayerState -> PlayerState -> [Sound]
+soundsOf before after
+  | after.deaths > before.deaths = [Death]
+  | otherwise =
+      [Land (negate before.vel.v3y) | not before.grounded, after.grounded, before.vel.v3y < -1]
+        ++ [GaStart | isNothing before.ga, isJust after.ga]
+        ++ [CheckpointReached | after.checkpoint > before.checkpoint]
+
+-- | Angelic Descent: jump held in the air with the fall clamped.
+gliding :: PlayerState -> Bool
+gliding p = Set.member Jump p.held && not p.grounded && isNothing p.ga && p.vel.v3y <= 1e-6 - descentFallSpeed
 
 -- * View
 
@@ -185,7 +210,8 @@ viewModel sceneRef m =
 frame :: Model -> Render.Frame
 frame m =
   Render.Frame
-    { eye = if m.cur.deaths /= m.prev.deaths then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
+    { -- A respawn jumps; everything else is interpolated.
+      eye = if vmag (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
     , yaw = if m.playing then m.camYaw else m.cur.yaw
     , pitch = if m.playing then m.camPitch else m.cur.pitch
     , target = if isJust m.cur.ga then (.gaBot) <$> m.cur.ga else gaTarget course m.cur
@@ -206,27 +232,20 @@ hud m =
       , div_ [] [text ("Deaths " <> ms p.deaths)]
       , div_ [] [text (ms (round m.fps :: Int) <> " fps")]
       ]
-  , div_
-      [class_ "bars"]
-      [ bar "GA" gaFill (if isJust p.ga then "charge" else if p.cooldown > 0 then "cooldown" else "ready")
-      , bar "Beam" (maybe 0 (\(_, lost) -> 1 - lost / 1.5) p.beam) "beam"
-      ]
+  , -- The GA meter: vertical, right of the crosshair. Charge while flying,
+    -- the cooldown filling back up otherwise.
+    div_
+      [class_ ("gameter " <> if isJust p.ga then "charge" else if p.cooldown > 0 then "cooldown" else "ready")]
+      [div_ [class_ "fill", CSS.style_ [CSS.height (ms (round (100 * max 0 (min 1 gaFill)) :: Int) <> "%")]] []]
   , div_ [class_ "hint"] [text (ms hintText)]
   ]
-    ++ [div_ [class_ "finished"] [text ("Finished in " <> ms (clock (runSeconds p)) <> " — R to run again")] | isJust p.finishedAt]
+    ++ [div_ [class_ "finished"] [text ("Finished in " <> ms (clock (runSeconds p)) <> " — Shift + F + E to run again")] | isJust p.finishedAt]
   where
     p = m.cur
     gaFill = case p.ga of
       Just g -> g.gaCharge
       Nothing -> 1 - p.cooldown / gaCooldown
     hintText = (course.checkpoints !! p.checkpoint).cpHint
-    bar :: MisoString -> Double -> MisoString -> View () () Model Msg
-    bar label fill kind =
-      div_
-        [class_ ("bar " <> kind)]
-        [ div_ [class_ "fill", CSS.style_ [CSS.width (ms (round (100 * max 0 (min 1 fill)) :: Int) <> "%")]] []
-        , span_ [] [text label]
-        ]
 
 clock :: Double -> String
 clock s = printf "%d:%05.2f" (floor (s / 60) :: Int) (s - 60 * fromIntegral (floor (s / 60) :: Int))
@@ -236,7 +255,7 @@ menu m =
   div_
     [class_ "menu"]
     [ h1_ [] [text "mparkour"]
-    , p_ [] [text "Reach every checkpoint. The floor is lava."]
+    , p_ [] [text "Reach every checkpoint. Touch the ground outside a checkpoint circle and you go back."]
     , button_ [class_ "play", onClick Play] [text (if m.started then "Resume" else "Click to play")]
     , div_
         [class_ "controls"]
@@ -250,7 +269,8 @@ menu m =
                 , ("Space", "jump; in GA: slingshot where you look; hold in the air to glide")
                 , ("C", "crouch; in GA: superjump")
                 , ("Left click", "beam a bot: keeps it targeted without sight for 1.5 s")
-                , ("R", "restart the run")
+                , ("R", "back to the last checkpoint")
+                , ("Shift + F + E", "restart the whole run")
                 , ("Esc", "pause")
                 ]
             ]
