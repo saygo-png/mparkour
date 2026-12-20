@@ -1,5 +1,3 @@
-{-# OPTIONS_GHC -Wno-orphans #-}
-
 {- | Exact geometry for the sim: convex polyhedra built from level records, their
 signed distance, capsule contacts and segment (line of sight) tests.
 
@@ -8,22 +6,6 @@ polygons this module collides with ('polyFaces'), so the drawn shape is the
 collision shape (AGENTS.md section 4, "Exact colliders").
 -}
 module Mparkour.Geometry (
-  Vec,
-  V3 (..),
-  withY,
-  up,
-  dot,
-  norm,
-  normalize,
-  cross,
-  (*^),
-  (^*),
-  (^/),
-  normOr,
-  lerp,
-  clamp01,
-  horizontal,
-
   -- * Shapes
   Shape (..),
   Poly,
@@ -42,42 +24,7 @@ module Mparkour.Geometry (
 ) where
 
 import Data.List (zipWith4)
-import GHC.Records (HasField (..))
-import Linear (V3 (..), cross, dot, norm, normalize, (*^), (^*), (^/))
-
--- | A point or vector in metres; y is up.
-type Vec = V3 Double
-
--- The axes as fields (@v.x@, @v.y@, @v.z@), like any record.
-instance HasField "x" (V3 a) a where getField (V3 x _ _) = x
-
-instance HasField "y" (V3 a) a where getField (V3 _ y _) = y
-
-instance HasField "z" (V3 a) a where getField (V3 _ _ z) = z
-
--- | The vector with its height replaced.
-withY :: Double -> Vec -> Vec
-withY y (V3 x _ z) = V3 x y z
-
-up :: Vec
-up = V3 0 1 0
-
--- | Normalises, or gives the fallback for a (near) zero vector.
-normOr :: Vec -> Vec -> Vec
-normOr fallback v
-  | m < 1e-9 = fallback
-  | otherwise = v ^/ m
-  where
-    m = norm v
-
-lerp :: Double -> Double -> Double -> Double
-lerp a b t = a + (b - a) * t
-
-clamp01 :: Double -> Double
-clamp01 = max 0 . min 1
-
-horizontal :: Vec -> Vec
-horizontal (V3 x _ z) = V3 x 0 z
+import Mparkour.Math
 
 {- | The level's solid shapes. Each is turned into one convex polyhedron
 ('shapePoly'), which both the physics and the renderer use.

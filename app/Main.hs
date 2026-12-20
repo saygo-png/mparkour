@@ -29,8 +29,8 @@ import Miso.Html.Property
 import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Config (descentFallSpeed, gaCooldown, tickMs)
 import Mparkour.Course (course)
-import Mparkour.Geometry
 import Mparkour.Level
+import Mparkour.Math
 import Mparkour.Sim
 import Render qualified
 import Sound (Sound (..))

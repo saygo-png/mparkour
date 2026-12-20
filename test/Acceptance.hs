@@ -11,7 +11,7 @@ import Mparkour.Config
 import Mparkour.Course (course)
 import Mparkour.Geometry
 import Mparkour.Level
-import Mparkour.Rotation
+import Mparkour.Math
 import Mparkour.Sim
 import Test.Tasty
 import Test.Tasty.HUnit

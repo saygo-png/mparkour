@@ -38,7 +38,7 @@ priority and the mouse sensitivity.
 | `src/Mparkour/Config.hs` | Every tunable constant (sim rate, speeds, GA, launches, windows). |
 | `src/Mparkour/Geometry.hs` | Convex polyhedra from level records, exact signed distance, capsule contacts, line of sight. |
 | `src/Mparkour/Level.hs`, `Course.hs` | Level records (solids, bots, checkpoints, orbs) and the course. |
-| `src/Mparkour/Rotation.hs` | View rotations (linear's quaternions): the camera, and the wand and beam that turn toward a bot. |
+| `src/Mparkour/Math.hs` | The pure maths: 3D vectors, and quaternions for the camera and for the wand and beam that turn toward a bot. |
 | `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, GA start, glide, checkpoint, death, orb pickup). |
@@ -79,7 +79,7 @@ calls a method, `!` reads a property, `setField` writes one) and a few helpers
 in `Web` (`object ["opacity" := 0.8]` makes a JS object, `await` waits for a
 promise in its own thread). Textures are drawn with miso's
 canvas DSL. The maths of where things go (camera, wand, beam) is done in
-Haskell with `Mparkour.Rotation`, and three.js only gets the results. The only
+Haskell with `Mparkour.Math`, and three.js only gets the results. The only
 JavaScript is the loader in `web/index.html`.
 
 **Tuning.** Constants marked `[measured]` in `Mparkour/Config.hs` come from an

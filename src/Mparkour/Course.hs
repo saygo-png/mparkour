@@ -10,6 +10,7 @@ module Mparkour.Course (course) where
 
 import Mparkour.Geometry
 import Mparkour.Level
+import Mparkour.Math
 
 -- | A checkpoint circle on the ground whose section allows one GA (the usual case).
 checkpointAt :: Double -> Double -> String -> Checkpoint

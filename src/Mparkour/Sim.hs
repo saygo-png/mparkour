@@ -42,6 +42,7 @@ import Data.Set qualified as Set
 import Mparkour.Config
 import Mparkour.Geometry
 import Mparkour.Level
+import Mparkour.Math
 
 -- * Input
 
@@ -260,7 +261,7 @@ facingTarget level p range =
     | i <- [0 .. length level.bots - 1]
     , let d = botCentre level i - eye
           dist = norm d
-          c = dot look d / dist
+          c = dot (lookDir p) d / dist
     , dist <= range
     , dist > 1e-6
     , c >= facingCosine
@@ -268,7 +269,6 @@ facingTarget level p range =
     ]
   where
     eye = eyePos p
-    look = lookDir p
 
 -- | The bot GA would fly to now, by the target priority setting (6.4).
 gaTarget :: Level -> PlayerState -> Maybe Int

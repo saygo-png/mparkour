@@ -18,6 +18,7 @@ module Mparkour.Level (
 
 import Mparkour.Config
 import Mparkour.Geometry
+import Mparkour.Math
 
 data Material
   = -- | Obstacles: walls, pillars, roofs. Safe to touch and stand on.
