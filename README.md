@@ -73,9 +73,12 @@ calls a method, `!` reads a property, `setField` writes one), with miso's
 `[js| ... |]` quasiquote for the few lines that are easier as JS
 (`Input.requestLock`, the synth in `Sound`).
 
-**Tuning.** All constants are starting values (the spec marks most as to be
-measured). Change them in `Mparkour/Config.hs` and run the tests; the
-`course sections clear` tests fail if a change makes the course impossible.
+**Tuning.** Constants marked `[measured]` in `Mparkour/Config.hs` come from an
+Overwatch Workshop log of Mercy's movement (GA speed and ease-out, the release
+into the dip, air control and drain, Angelic Descent, slingshot and superjump
+speeds); the rest are still starting values. Change them there and run the
+tests; the `course sections clear` tests fail if a change makes the course
+impossible.
 
 ## Developing
 

@@ -80,12 +80,10 @@ data GaCurve = GaCurve
   -- ^ Distance from the bot where the end window starts (m).
   , gcEndBlend :: Double
   -- ^ How far the direction blends toward the camera at the end (0-1).
-  , gcDip :: Double
-  -- ^ How far below the bot the aim sinks by the end (m).
-  , gcArrive :: Double
-  -- ^ Distance from the bot's centre where GA arrives and starts braking (m).
-  , gcStopAccel :: Double
-  -- ^ Braking after arrival (m/s²).
+  , gcEase :: Double
+  -- ^ Ease-out: the speed is at most this times the distance left (1/s).
+  , gcRelease :: Double
+  -- ^ Below this eased speed GA stops pulling and the player falls (m/s).
   }
   deriving stock (Show, Read, Eq)
 
@@ -96,9 +94,8 @@ defaultGaCurve =
     , gcAccel = gaAccel
     , gcEndWindow = endWindowDistance
     , gcEndBlend = endWindowMaxBlend
-    , gcDip = gaDip
-    , gcArrive = gaArriveDistance
-    , gcStopAccel = gaStopAccel
+    , gcEase = gaEase
+    , gcRelease = gaRelease
     }
 
 data OrbKind

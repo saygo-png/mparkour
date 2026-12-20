@@ -79,8 +79,12 @@ data Ga = Ga
   , gaCharge :: Double
   , gaUnseen :: Double
   -- ^ How long the latched target has been out of sight.
-  , gaLingerLeft :: Maybe Double
-  -- ^ Set on arrival.
+  , gaPull :: Double
+  -- ^ The eased flight speed this tick.
+  , gaCoast :: Bool
+  {- ^ The eased speed fell below the release speed: GA no longer pulls, the
+  player falls with the velocity they had (the dip), and GA ends on landing.
+  -}
   , gaDir :: V3
   -- ^ The current flight direction.
   , gaVel :: V3
@@ -104,8 +108,8 @@ data PlayerState = PlayerState
   , crouched :: Bool
   , ga :: Maybe Ga
   , cooldown :: Double
-  , boost :: Double
-  -- ^ Time left in which releasing GA cancels the last launch.
+  , launchHeld :: Bool
+  -- ^ Launched with GA held and still holding it: no air drain until release or landing.
   , grace :: Double
   -- ^ Time left in which a jump or crouch still launches after Cancel GA.
   , graceCharge :: Double
@@ -148,7 +152,7 @@ newPlayer level prio =
       , crouched = False
       , ga = Nothing
       , cooldown = 0
-      , boost = 0
+      , launchHeld = False
       , grace = 0
       , graceCharge = 0
       , landingArmed = False
@@ -177,7 +181,7 @@ respawn level p =
     , grounded = False
     , ga = Nothing
     , cooldown = 0
-    , boost = 0
+    , launchHeld = False
     , grace = 0
     , landingArmed = False
     , beam = Nothing
@@ -211,7 +215,14 @@ eyePos :: PlayerState -> V3
 eyePos p = p.pos + v3 0 (playerHeight p - eyeBelowTop) 0
 
 lookDir :: PlayerState -> V3
-lookDir p = v3 (-(sin p.yaw) * cos p.pitch) (sin p.pitch) (-(cos p.yaw) * cos p.pitch)
+lookDir p = dirOf p.yaw p.pitch
+
+-- | The slingshot direction: the look direction lifted by 'slingLift', capped at straight up.
+slingDir :: PlayerState -> V3
+slingDir p = dirOf p.yaw (min (pi / 2) (p.pitch + slingLift))
+
+dirOf :: Double -> Double -> V3
+dirOf yaw pitch = v3 (-(sin yaw) * cos pitch) (sin pitch) (-(cos yaw) * cos pitch)
 
 -- | The horizontal direction the movement keys ask for (zero if none).
 wishDir :: PlayerState -> V3
@@ -343,20 +354,20 @@ launch v p =
     , ga = Nothing
     , cooldown = gaCooldown
     , grace = 0
-    , boost = if Set.member GuardianAngel p.held then boostTime else 0
+    , launchHeld = Set.member GuardianAngel p.held
     , grounded = False
     }
 
 press :: Level -> Action -> PlayerState -> PlayerState
 press level a p = case a of
   Jump
-    -- Slingshot (6.3): along the look direction at the press, vertical included.
-    | Just c <- launchCharge p -> launch (lerp slingMin slingMax c *| lookDir p) p
+    -- Slingshot (6.3): along the look direction at the press, lifted by 'slingLift'.
+    | Just c <- launchCharge p -> launch (lerp slingMin slingMax c *| slingDir p) p
     | p.grounded -> p{vel = (horizontal p.vel){v3y = jumpVelocity}, grounded = False}
     | otherwise -> p{landingArmed = True}
   Crouch
-    -- Superjump (6.3): straight up, plus a nudge from the movement keys.
-    | Just c <- launchCharge p -> (launch (lerp superjumpMin superjumpMax c *| up + superjumpNudge *| wishDir p) p){crouched = True}
+    -- Superjump (6.3): straight up; the horizontal velocity is dropped.
+    | Just c <- launchCharge p -> (launch (lerp superjumpMin superjumpMax c *| up) p){crouched = True}
     -- No crouching in the air.
     | not p.grounded -> p
     -- Crouch is velocity (5.1).
@@ -369,26 +380,23 @@ release :: Level -> Action -> PlayerState -> PlayerState
 release level a p = case a of
   GuardianAngel
     | Just g <- p.ga -> cancelGa g p{gaArmed = False}
-    | p.boost > 0 -> p{vel = boostCancelFactor *| p.vel, boost = 0, gaArmed = False}
+    -- Releasing after a launch cuts nothing: the air drain just starts.
+    | p.launchHeld -> p{launchHeld = False, gaArmed = False}
     | otherwise -> p{gaArmed = False}
   Crouch -> tryUncrouch level p
   _ -> p
 
--- | Cancel GA (6.3): keep part of the speed along the flight direction.
+{- | Cancel GA (6.3): the player keeps their velocity, and the air drain
+brings it back down. [measured: releasing cuts nothing]
+-}
 cancelGa :: Ga -> PlayerState -> PlayerState
 cancelGa g p =
   p
-    { vel = v
-    , ga = Nothing
+    { ga = Nothing
     , cooldown = gaCooldown
     , grace = launchGrace
     , graceCharge = g.gaCharge
     }
-  where
-    along = vdot p.vel g.gaDir
-    v = case g.gaLingerLeft of
-      Just _ -> cancelFactor *| p.vel
-      Nothing -> max cancelMinSpeed (cancelFactor * along) *| g.gaDir
 
 -- | Stands up if there is room: the uncrouch velocity (5.1) and the taller capsule.
 tryUncrouch :: Level -> PlayerState -> PlayerState
@@ -413,16 +421,16 @@ updateGa level p = case p.ga of
         updateGa
           level
           p
-            { ga = Just Ga{gaBot = i, gaTime = 0, gaCharge = 0, gaUnseen = 0, gaLingerLeft = Nothing, gaDir = normOr (lookDir p) (botCentre level i - centre p), gaVel = p.vel}
+            { ga = Just Ga{gaBot = i, gaTime = 0, gaCharge = 0, gaUnseen = 0, gaPull = 0, gaCoast = False, gaDir = normOr (lookDir p) (botCentre level i - centre p), gaVel = p.vel}
             , gaArmed = False
             , gaLeft = subtract 1 <$> p.gaLeft
-            , boost = 0
+            , launchHeld = False
             , grace = 0
             }
     | otherwise -> p
   Just g
     | unseen > sightGrace -> endGa
-    | Just l <- g.gaLingerLeft, l <= tickDt -> endGa
+    | g.gaCoast && p.grounded -> endGa
     | otherwise ->
         p
           { ga =
@@ -431,10 +439,8 @@ updateGa level p = case p.ga of
                   { gaTime = g.gaTime + tickDt
                   , gaCharge = min 1 (g.gaCharge + chargeRate * tickDt)
                   , gaUnseen = unseen
-                  , gaLingerLeft = case g.gaLingerLeft of
-                      Just l -> Just (l - tickDt)
-                      Nothing | dist <= c.gcArrive -> Just gaLinger
-                      Nothing -> Nothing
+                  , gaPull = pull
+                  , gaCoast = g.gaCoast || pull < c.gcRelease
                   , gaDir = dir
                   }
           }
@@ -444,12 +450,13 @@ updateGa level p = case p.ga of
       bot = botCentre level g.gaBot
       dist = vmag (bot - centre p)
       unseen = if lineOfSight level (eyePos p) g.gaBot then 0 else g.gaUnseen + tickDt
+      -- Full speed, easing out near the target (6.1).
+      pull = min c.gcSpeed (c.gcEase * dist)
       -- How far into the end window the flight is, 0 to 1.
-      e = clamp01 ((c.gcEndWindow - dist) / max 1e-6 (c.gcEndWindow - c.gcArrive))
+      e = clamp01 ((c.gcEndWindow - dist) / max 1e-6 c.gcEndWindow)
       -- Main phase: straight at the target, whatever the camera does. End
-      -- window: the aim drops below the bot (the dip), and the direction
-      -- blends toward the camera forward (6.1).
-      toward = normOr g.gaDir (bot - v3 0 (c.gcDip * e) 0 - centre p)
+      -- window: the direction blends toward the camera forward (6.1).
+      toward = normOr g.gaDir (bot - centre p)
       w = c.gcEndBlend * e
       dir = normOr toward ((1 - w) *| toward + w *| lookDir p)
 
@@ -464,26 +471,40 @@ approach v target maxDelta
 
 integrate :: Level -> PlayerState -> PlayerState
 integrate level p = case p.ga of
-  Just g ->
+  Just g
+    -- Released: GA no longer pulls; it falls like the air, with no steering.
+    | g.gaCoast -> p{vel = air 0, ga = Just g{gaVel = air 0}}
     -- No steering in GA: the movement keys do nothing until a launch or cancel.
-    let desired
-          | isJust g.gaLingerLeft = 0
-          | otherwise = level.gaCurve.gcSpeed *| g.gaDir
-        v = approach g.gaVel desired ((if isJust g.gaLingerLeft then level.gaCurve.gcStopAccel else level.gaCurve.gcAccel) * tickDt)
-     in p{vel = v, ga = Just g{gaVel = v}}
-  Nothing ->
-    let fall = p.vel.v3y - gravity * tickDt
-        vy
-          | Set.member Jump p.held && not p.grounded = max fall (-descentFallSpeed)
-          | otherwise = fall
-        wish = wishDir p
-        h = horizontal p.vel
-        h'
-          | p.grounded = approach h ((if p.crouched then crouchSpeed else runSpeed) *| wish) (groundAccel * tickDt)
-          | otherwise =
-              let add = airMaxSpeed - vdot h wish
-               in if add <= 0 then h else h + min add (airAccel * tickDt) *| wish
-     in p{vel = h'{v3y = vy}}
+    | otherwise ->
+        let v = approach g.gaVel (g.gaPull *| g.gaDir) (level.gaCurve.gcAccel * tickDt)
+         in p{vel = v, ga = Just g{gaVel = v}}
+  Nothing
+    | p.grounded ->
+        let h = horizontal p.vel
+            speed = (if p.crouched then crouchSpeed else runSpeed) * backpedal
+         in p{vel = (approach h (speed *| wishDir p) (groundAccel * tickDt)){v3y = p.vel.v3y - gravity * tickDt}}
+    | otherwise -> p{vel = air (wishDir p)}
+  where
+    -- Gravity, Angelic Descent, the drain above the air speed, and Quake-style air control.
+    air wish =
+      let vy = p.vel.v3y
+          fall = vy - gravity * tickDt
+          descent = -descentFallSpeed
+          vy'
+            | Set.member Jump p.held && vy > descent = max fall (vy - descentEase * (vy - descent) * tickDt)
+            | Set.member Jump p.held = vy + (descent - vy) * min 1 (descentEase * tickDt)
+            | otherwise = fall
+          h0 = horizontal p.vel
+          s0 = vmag h0
+          h
+            | p.launchHeld || s0 <= airMaxSpeed = h0
+            | otherwise = ((airMaxSpeed + (s0 - airMaxSpeed) * (1 - airDrain * tickDt)) / s0) *| h0
+          add = airMaxSpeed - vdot h wish
+          h' = if add <= 0 then h else h + min add (airAccel * tickDt) *| wish
+       in h'{v3y = vy'}
+    -- Walking backwards is slower; diagonals in between.
+    backpedal = 1 - backpedalSlowdown * max 0 (-(vdot (wishDir p) fwd))
+    fwd = v3 (-(sin p.yaw)) 0 (-(cos p.yaw))
 
 {- | Collide-and-slide in sub-steps short enough that nothing tunnels. Also
 checks the triggers at every sub-step, so fast movement can't skip them.
@@ -578,6 +599,6 @@ timers level p =
     p
       { ticks = if isJust p.finishedAt then p.ticks else p.ticks + 1
       , cooldown = if isJust p.ga then p.cooldown else max 0 (p.cooldown - tickDt)
-      , boost = max 0 (p.boost - tickDt)
+      , launchHeld = p.launchHeld && not p.grounded
       , grace = max 0 (p.grace - tickDt)
       }
