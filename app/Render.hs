@@ -43,7 +43,8 @@ data Scene3D = Scene3D
   , scene :: Scene
   , camera :: PerspectiveCamera
   , orbMeshes :: [Mesh]
-  , checkpointMeshes :: [Mesh]
+  , checkpointMeshes :: [(Mesh, JSVal)]
+  -- ^ Each checkpoint's circle, and the short fading wall standing on its edge.
   , targetMarker :: Mesh
   , wand :: JSVal
   -- ^ The wand in the player's hand: @{group, tip, wiggle}@, a child of the camera.
@@ -125,7 +126,10 @@ setup level canvas = do
     rot <- m ! "rotation"
     setField rot "x" (-(pi / 2) :: Double)
     add scene m
-    pure m
+    wall <- fadingWall c.cpRadius
+    setPosition wall c.cpCentre
+    add scene wall
+    pure (m, wall)
 
   markerMat <- basic orange 0.9
   setField markerMat "wireframe" True
@@ -281,16 +285,20 @@ draw s f = do
 
   forM_ (zip [0 ..] s.orbMeshes) $ \(i, m) -> setVisible m (not (Set.member i f.collected))
   -- The next checkpoint is bright, the current one softer, the rest gray.
-  forM_ (zip [0 ..] s.checkpointMeshes) $ \(i, m) -> do
-    mat <- m ! "material"
-    c <- mat ! "color"
-    let (hex, opacity) =
+  -- Old ones are ground now: gray, with no wall.
+  forM_ (zip [0 ..] s.checkpointMeshes) $ \(i, (m, wall)) -> do
+    let (hex, opacity, wallOpacity) =
           if
-            | i == f.checkpoint + 1 -> (green, 0.85 :: Double)
-            | i == f.checkpoint -> (aqua, 0.5)
-            | otherwise -> (gray, 0.35)
-    void $ c # ("setHex" :: MisoString) $ [hex]
-    setField mat "opacity" opacity
+            | i == f.checkpoint + 1 -> (green, 0.85 :: Double, 0.9 :: Double)
+            | i == f.checkpoint -> (aqua, 0.5, 0.55)
+            | i > f.checkpoint -> (green, 0.35, 0.4)
+            | otherwise -> (gray, 0.25, 0)
+    forM_ [(toJSVal m, opacity), (toJSVal wall, wallOpacity)] $ \(obj, o) -> do
+      mat <- obj >>= (! ("material" :: MisoString))
+      c <- mat ! ("color" :: MisoString)
+      void $ c # ("setHex" :: MisoString) $ [hex]
+      setField mat "opacity" o
+    setVisible wall (wallOpacity > 0)
 
   case f.target of
     Just i -> setVisible s.targetMarker True >> setPosition s.targetMarker (s.bots !! i)
@@ -324,47 +332,20 @@ makeWand =
     };
     const wiggle = new THREE.Group();
     group.add(wiggle);
-    /* The stick: a few slightly bent segments, each starting at the end of the last,
-       with knots hiding the joints, a few twigs, and the glowing tip at the end. */
-    const segments = [
-      [0.21, 0.021, 0.018, 0.0, 0.0],
-      [0.17, 0.018, 0.015, 0.16, -0.1],
-      [0.15, 0.015, 0.012, -0.22, 0.12],
-      [0.11, 0.012, 0.008, 0.14, 0.18],
-    ];
-    let parent = wiggle;
-    const segs = [];
-    segments.forEach(([len, r0, r1, bendZ, bendX], i) => {
-      const seg = stick(r0, r1, len);
-      if (i > 0) seg.position.y = segments[i - 1][0];
-      seg.rotation.z = bendZ;
-      seg.rotation.x = bendX;
-      parent.add(seg);
-      segs.push(seg);
-      if (i > 0) {
-        const knot = new THREE.Mesh(new THREE.DodecahedronGeometry(r0 * 1.15, 0), wood);
-        seg.add(knot);
-      }
-      parent = seg;
-    });
-    const twig = (seg, y, angle, spin, len) => {
-      const t = stick(0.007, 0.002, len);
+    const main = stick(0.02, 0.009, 0.62);
+    wiggle.add(main);
+    [[0.3, 0.7, 0.12], [0.42, -0.8, 0.1], [0.5, 0.5, 0.07]].forEach(([y, a, len]) => {
+      const t = stick(0.007, 0.003, len);
       t.position.y = y;
-      t.rotation.set(0, spin, angle);
-      const bend = stick(0.003, 0.0015, len * 0.5);
-      bend.position.y = len;
-      bend.rotation.z = -angle * 0.6;
-      t.add(bend);
-      seg.add(t);
-    };
-    twig(segs[1], 0.09, 0.8, 0.5, 0.1);
-    twig(segs[2], 0.05, -0.9, 2.2, 0.09);
-    twig(segs[3], 0.06, 0.6, 4.0, 0.06);
+      t.rotation.z = a;
+      t.rotation.y = y * 9;
+      main.add(t);
+    });
     const tip = new THREE.Mesh(
       new THREE.IcosahedronGeometry(0.022, 0),
       new THREE.MeshBasicMaterial({ color: 0xfabd2f }));
-    tip.position.y = segments[3][0] + 0.012;
-    parent.add(tip);
+    tip.position.y = 0.63;
+    main.add(tip);
     /* From just past the bottom-right corner of the view, reaching in toward the middle. */
     const base = new THREE.Vector3(0.82, -0.52, -0.55);
     const toward = new THREE.Vector3(0.3, -0.17, -0.85);
@@ -386,4 +367,27 @@ stretchBeam camera wand beam (Vector3 x y z) =
     ${beam}.scale.set(0.035, len, 0.035);
     ${beam}.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(len));
     ${beam}.visible = true;
+  |]
+
+{- | The wall of an open cylinder standing on a checkpoint's circle: the
+circle's colour at the bottom, fading out upward. Short, so it just marks the
+circle when the ground is seen at a low angle.
+-}
+fadingWall :: Double -> IO JSVal
+fadingWall radius =
+  [js|
+    const c = document.createElement("canvas");
+    c.width = 4; c.height = 64;
+    const g = c.getContext("2d");
+    const grad = g.createLinearGradient(0, 0, 0, 64);
+    grad.addColorStop(0, "#000");
+    grad.addColorStop(1, "#fff");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 4, 64);
+    const fade = new THREE.CanvasTexture(c);
+    const geo = new THREE.CylinderGeometry(${radius}, ${radius}, 0.7, 64, 1, true);
+    geo.translate(0, 0.35, 0);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xb8bb26, alphaMap: fade, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    return new THREE.Mesh(geo, mat);
   |]

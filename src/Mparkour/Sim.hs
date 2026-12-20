@@ -517,15 +517,16 @@ moveAndCollide level p0 = go n p0{grounded = False}
                     (onGround || (ground && mat == Ground))
     fst3 (a, _, _) = a
 
-{- | Checkpoints, orbs and kill zones (9). Standing on the ground outside every
-checkpoint circle is a death; standing in the next one reaches it.
+{- | Checkpoints, orbs and kill zones (9). Standing on the ground outside the
+current checkpoint's circle and the ones ahead is a death (old checkpoints
+count as ground); standing in the next one reaches it.
 -}
 triggers :: Level -> Bool -> PlayerState -> (PlayerState, Bool)
 triggers level onGround p
   | any (isJust . capsuleContact cap . (.poly)) level.killZones = (p, True)
   | not onGround = (withOrbs, False)
   | reached <- reachCheckpoint withOrbs, reached.checkpoint /= p.checkpoint = (reached, False)
-  | any (inCircle p.pos) level.checkpoints = (withOrbs, False)
+  | any (inCircle p.pos) (drop p.checkpoint level.checkpoints) = (withOrbs, False)
   | otherwise = (withOrbs, True)
   where
     withOrbs = foldl' takeOrb p (zip [0 ..] level.orbs)

@@ -35,6 +35,7 @@ main =
       , testCase "collider_matches_model" colliderMatchesModel
       , testCase "no_invisible_walls" noInvisibleWalls
       , testCase "ground_respawns" groundRespawns
+      , testCase "old_checkpoints_are_ground" oldCheckpointsAreGround
       , testCase "no_crouch_in_the_air" noCrouchInAir
       , testCase "superjump_beats_upward_sling" superjumpBeatsSling
       , testCase "ga_limit" gaLimit
@@ -297,6 +298,16 @@ noInvisibleWalls = do
       bad = concatMap check points
   printf "    %d capsule positions checked\n" (length points)
   assertEqual "capsule contacts disagree with the exact distance" [] (take 5 bad)
+
+-- | Once you've moved on, standing in an old checkpoint's circle is a death.
+oldCheckpointsAreGround :: Assertion
+oldCheckpointsAreGround = do
+  let level = scene [floorAt Ground 0] [] [0, v3 0 0 (-6), v3 0 0 (-40)]
+      states = run level [at 0 (Press Forward), at 1100 (Release Forward), at 1200 (Press Back)] 2.5
+      before = [p | p <- states, p.deaths == 0]
+  assertBool' "reached the second checkpoint" (any (\p -> p.checkpoint == 1) before)
+  assertBool' "died walking back into the first" ((last states).deaths >= 1)
+  assertBool' "never died before reaching the old circle" (all (\p -> p.pos.v3z < -2.4) (dropWhile (\p -> p.checkpoint == 0) before))
 
 -- | Crouch does nothing in the air (in GA it superjumps instead).
 noCrouchInAir :: Assertion
