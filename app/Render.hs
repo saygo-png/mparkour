@@ -45,7 +45,8 @@ data Scene3D = Scene3D
   , orbMeshes :: [Mesh]
   , checkpointMeshes :: [(Mesh, JSVal)]
   -- ^ Each checkpoint's circle, and the short fading wall standing on its edge.
-  , targetMarker :: Mesh
+  , botMeshes :: [(Mesh, JSVal)]
+  -- ^ Each bot's crystal, and the soft glow shown around it when it is the target.
   , wand :: JSVal
   -- ^ The wand in the player's hand: @{group, tip, wiggle}@, a child of the camera.
   , beam :: JSVal
@@ -108,8 +109,18 @@ setup level canvas = do
     mat <- basic red 0.35
     add scene =<< polygonMesh (polyFaces k.poly) mat
   -- The bots: not solid, drawn from the same diamond the targeting aims at.
-  botMat <- basic yellow 1
-  add scene =<< polygonMesh (concat [polyFaces (shapePoly (botShape b)) | b <- level.bots]) botMat
+  -- One mesh per bot (built around its centre, so it can wiggle in place),
+  -- and a soft glow around it for when it is the target.
+  let crystal = polyFaces (shapePoly (botShape (Bot 0)))
+  botMeshes <- forM level.bots $ \b -> do
+    mat <- basic yellow 1
+    m <- polygonMesh crystal mat
+    setPosition m b.botPos
+    glow <- glowSprite
+    setVisible glow False
+    void $ m # ("add" :: MisoString) $ [glow]
+    add scene m
+    pure (m, glow)
 
   orbMeshes <- forM level.orbs $ \o -> do
     mat <- basic (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) 0.9
@@ -131,12 +142,6 @@ setup level canvas = do
     add scene wall
     pure (m, wall)
 
-  markerMat <- basic orange 0.9
-  setField markerMat "wireframe" True
-  markerGeo <- THREE.new id "IcosahedronGeometry" (1.1 :: Double, 1 :: Int)
-  targetMarker <- THREE.new Mesh "Mesh" (markerGeo, markerMat)
-  add scene targetMarker
-
   -- The wand is a child of the camera, so the camera joins the scene.
   add scene camera
   wand <- makeWand
@@ -153,7 +158,7 @@ setup level canvas = do
   add scene beam
 
   size <- newIORef (0, 0)
-  pure Scene3D{renderer, scene, camera, orbMeshes, checkpointMeshes, targetMarker, wand, beam, bots = map (.botPos) level.bots, size}
+  pure Scene3D{renderer, scene, camera, orbMeshes, checkpointMeshes, botMeshes, wand, beam, bots = map (.botPos) level.bots, size}
   where
     add :: (ToObject parent, ToJSVal child) => parent -> child -> IO ()
     add parent child = do
@@ -300,16 +305,24 @@ draw s f = do
       setField mat "opacity" o
     setVisible wall (wallOpacity > 0)
 
-  case f.target of
-    Just i -> setVisible s.targetMarker True >> setPosition s.targetMarker (s.bots !! i)
-    Nothing -> setVisible s.targetMarker False
-  -- The wand wiggles for a moment when a GA starts.
+  -- The wand wiggles for a moment when a GA starts, and the target's crystal
+  -- wiggles with it, in step, as if the wand moved it.
   let wiggle = case f.sinceGa of
         Just t | t < 0.45 -> sin (t * 45) * 0.3 * (1 - t / 0.45)
         _ -> 0
   wandWiggle <- s.wand ! ("wiggle" :: MisoString)
   wandRot <- wandWiggle ! ("rotation" :: MisoString)
   setField wandRot "z" wiggle
+  -- The target glows, brighter, and the wand turns to point at it.
+  forM_ (zip [0 ..] s.botMeshes) $ \(i, (m, glow)) -> do
+    let targeted = f.target == Just i
+    setVisible glow targeted
+    mat <- m ! ("material" :: MisoString)
+    c <- mat ! ("color" :: MisoString)
+    void $ c # ("setHex" :: MisoString) $ [if targeted then 0xfde68a else yellow :: Int]
+    rot <- m ! ("rotation" :: MisoString)
+    setField rot "z" (if targeted then wiggle * 1.6 else 0)
+  aimWand s.camera s.wand ((s.bots !!) <$> f.target)
   case f.beamed of
     Just i -> stretchBeam s.camera s.wand s.beam (s.bots !! i)
     Nothing -> setVisible s.beam False
@@ -317,7 +330,7 @@ draw s f = do
   WebGLRenderer.render (s.scene, s.camera) s.renderer
 
 {- | A branchy stick with a glowing tip, coming in from the bottom-right
-corner of the view. Returns @{group, tip, wiggle}@; @wiggle@ is the part that
+corner of the view. Returns @{group, tip, wiggle, base, rest}@: @wiggle@ is the part that
 shakes when a GA starts.
 -}
 makeWand :: IO JSVal
@@ -351,7 +364,7 @@ makeWand =
     const toward = new THREE.Vector3(0.3, -0.17, -0.85);
     group.position.copy(base);
     group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toward.sub(base).normalize());
-    return { group, tip, wiggle };
+    return { group, tip, wiggle, base, rest: group.quaternion.clone() };
   |]
 
 -- | Points the beam from the wand's tip to the bot.
@@ -390,4 +403,43 @@ fadingWall radius =
     const mat = new THREE.MeshBasicMaterial({
       color: 0xb8bb26, alphaMap: fade, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     return new THREE.Mesh(geo, mat);
+  |]
+
+{- | Turns the wand toward the target (smoothly, over a few frames), or back
+to its resting angle when there is none.
+-}
+aimWand :: PerspectiveCamera -> JSVal -> Maybe V3 -> IO ()
+aimWand camera wand target = do
+  let (has, Vector3 x y z) = maybe (False, 0) (True,) target
+  [js|
+    const w = ${wand};
+    let goal = w.rest;
+    if (${has}) {
+      ${camera}.updateMatrixWorld(true);
+      const local = ${camera}.worldToLocal(new THREE.Vector3(${x}, ${y}, ${z}));
+      const dir = local.sub(w.base).normalize();
+      goal = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    }
+    w.group.quaternion.slerp(goal, 0.25);
+  |]
+
+-- | A soft yellow glow: a camera-facing sprite with a radial gradient, added on top.
+glowSprite :: IO JSVal
+glowSprite =
+  [js|
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const g = c.getContext("2d");
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, "rgba(250, 189, 47, 0.9)");
+    grad.addColorStop(0.35, "rgba(250, 189, 47, 0.35)");
+    grad.addColorStop(1, "rgba(250, 189, 47, 0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    sprite.scale.set(3.2, 3.2, 1);
+    return sprite;
   |]

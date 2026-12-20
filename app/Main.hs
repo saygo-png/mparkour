@@ -264,12 +264,10 @@ hud m =
     div_
       [class_ ("gameter " <> if isJust p.ga then "charge" else if p.cooldown > 0 then "cooldown" else "ready")]
       [div_ [class_ "fill", CSS.style_ [CSS.height (ms (round (100 * max 0 (min 1 gaFill)) :: Int) <> "%")]] []]
-  , -- GA uses left in this section.
-    div_
-      [class_ "gauses"]
-      [text (maybe "∞" (\n -> if n <= 0 then "0" else ms (replicate n '◆')) p.gaLeft)]
-  , div_ [class_ "hint"] [text (ms hintText)]
   ]
+    ++ [div_ [class_ "gaunlimited"] [text "∞"] | isNothing p.gaLeft]
+    ++ [ div_ [class_ "hint"] [text (ms hintText)]
+       ]
     ++ [div_ [class_ "finished"] [text ("Finished in " <> ms (clock (runSeconds p)) <> " — Shift + F + E to run again")] | isJust p.finishedAt]
   where
     p = m.cur
