@@ -41,6 +41,9 @@ main =
       , testCase "ga_limit" gaLimit
       , testCase "respawn_key" respawnKey
       , testCase "free_mode_after_finish" freeMode
+      , testCase "bhop_after_ga" bhopAfterGa
+      , testCase "air_turn_keeps_speed" airTurnKeepsSpeed
+      , testCase "fast_air_turn" fastAirTurn
       , testCase "ga_buffer" gaBuffer
       , testCase "ga_stops_short_with_a_dip" gaStopsShort
       , testCase "bots_have_no_collision" botsNoCollision
@@ -387,6 +390,47 @@ freeMode = do
   assertBool' "walked far past the finish" (any (\p -> p.grounded && hdist p.pos (v3 0 0 (-6)) > 6) states)
   assertEqual "no deaths" 0 final.deaths
   assertEqual "unlimited GA, also after R" Nothing final.gaLeft
+
+{- | GA with jump held from before, no launch: GA lets go near the bot, the
+player falls, and landing on the ground with jump held bhops instead of dying.
+-}
+bhopAfterGa :: Assertion
+bhopAfterGa = do
+  let level = scene [floorAt Ground 0] [v3 0 3 (-16)] [0, v3 0 0 (-60)]
+      states = run level [lookAt 0 0 8 (Press Jump), lookAt 100 0 8 (Press GuardianAngel)] 2.5
+      landed = [i | (i, (a, b)) <- zip [0 :: Int ..] (zip states (drop 1 states)), a.pos.v3z < -8, a.vel.v3y < 0, b.vel.v3y > 0]
+  assertBool' "GA ran" (any (isJust . (.ga)) states)
+  assertBool' "bhopped on landing" (not (null landed))
+  assertEqual "no death on that landing" 0 ((states !! (head landed + 1)).deaths)
+
+{- | Turning in the air at air speed keeps the speed and turns the velocity
+(measured), instead of adding speed like Quake air strafing.
+-}
+airTurnKeepsSpeed :: Assertion
+airTurnKeepsSpeed = do
+  let start = (newPlayer level PreferBeam){pos = v3 0 50 0, vel = v3 0 0 (-airMaxSpeed)}
+      level = scene [] [] [0]
+      -- Hold forward while turning 90 degrees left over 0.5 s.
+      events = at 0 (Press Forward) : [lookAt t (t / 500 * 90) 0 Look | t <- [10, 20 .. 500]]
+      states = runFrom level start events 0.8
+      speeds = [vmag (horizontal p.vel) | p <- states]
+      final = horizontal (last states).vel
+  printf "    horizontal speed: max %.2f, final velocity (%.2f, %.2f)\n" (maximum speeds) final.v3x final.v3z
+  assertBool' "never faster than the air speed" (maximum speeds <= airMaxSpeed + 1e-9)
+  assertBool' "now moving left" (final.v3x < -0.9 * airMaxSpeed)
+
+{- | Above the air speed, strafing turns the velocity without changing its
+size: at 14.3 m/s (GA held, no drain) about 70 deg/s was measured.
+-}
+fastAirTurn :: Assertion
+fastAirTurn = do
+  let level = scene [] [] [0]
+      start = (newPlayer level PreferBeam){pos = v3 0 50 0, vel = v3 0 0 (-14.3), launchHeld = True}
+      final = horizontal (last (runFrom level start [at 0 (Press StrafeLeft)] 0.5)).vel
+      turnedDeg = atan2 (-final.v3x) (-final.v3z) * 180 / pi
+  printf "    turned %.1f deg in 0.5 s at %.2f m/s\n" turnedDeg (vmag final)
+  assertBool' "speed kept" (abs (vmag final - 14.3) < 1e-6)
+  assertBool' "about 70 deg/s" (turnedDeg > 25 && turnedDeg < 50)
 
 -- | Respawn (R) goes back to the last checkpoint reached, not the start.
 respawnKey :: Assertion

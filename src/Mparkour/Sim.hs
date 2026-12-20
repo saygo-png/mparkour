@@ -425,6 +425,8 @@ updateGa level p = case p.ga of
             , gaArmed = False
             , gaLeft = subtract 1 <$> p.gaLeft
             , launchHeld = False
+            , -- A GA is airtime: holding jump through its landing bhops.
+              landingArmed = True
             , grace = 0
             }
     | otherwise -> p
@@ -499,8 +501,17 @@ integrate level p = case p.ga of
           h
             | p.launchHeld || s0 <= airMaxSpeed = h0
             | otherwise = ((airMaxSpeed + (s0 - airMaxSpeed) * (1 - airDrain * tickDt)) / s0) *| h0
-          add = airMaxSpeed - vdot h wish
-          h' = if add <= 0 then h else h + min add (airAccel * tickDt) *| wish
+          -- The movement keys steer at 'airAccel': under the air speed they
+          -- push the velocity toward the wished one, never past
+          -- 'airMaxSpeed'; above it they only turn it, so faster flights
+          -- turn slower. [measured: 5.5 m/s held while turning; at 14 m/s
+          -- about 70 deg/s, at 8 m/s about 140 deg/s]
+          s = vmag h
+          turned = approach h (s *| wish) (airAccel * tickDt)
+          h'
+            | wish == 0 = h
+            | s > airMaxSpeed = if vmag turned < 1e-6 then turned else (s / vmag turned) *| turned
+            | otherwise = approach h (airMaxSpeed *| wish) (airAccel * tickDt)
        in h'{v3y = vy'}
     -- Walking backwards is slower; diagonals in between.
     backpedal = 1 - backpedalSlowdown * max 0 (-(vdot (wishDir p) fwd))
@@ -552,6 +563,8 @@ triggers level onGround p
   | not onGround = (withOrbs, False)
   | reached <- reachCheckpoint withOrbs, reached.checkpoint /= p.checkpoint = (reached, False)
   | any (inCircle p.pos) (drop p.checkpoint level.checkpoints) = (withOrbs, False)
+  -- A landing jump leaves the ground on the tick it lands, so it is safe.
+  | bhopReady p = (withOrbs, False)
   | otherwise = (withOrbs, True)
   where
     withOrbs = foldl' takeOrb p (zip [0 ..] level.orbs)
@@ -592,9 +605,22 @@ held jumps at once, keeping the horizontal speed.
 landingJump :: PlayerState -> PlayerState -> PlayerState
 landingJump before after
   | before.grounded || not after.grounded = after
-  | after.landingArmed && Set.member Jump after.held && isNothing after.ga =
-      after{vel = after.vel{v3y = jumpVelocity}, grounded = False, landingArmed = False}
+  | bhopReady after =
+      after
+        { vel = after.vel{v3y = jumpVelocity}
+        , grounded = False
+        , landingArmed = False
+        , -- Landing ends a GA that has stopped pulling.
+          ga = Nothing
+        , cooldown = if isJust after.ga then gaCooldown else after.cooldown
+        }
   | otherwise = after{landingArmed = False}
+
+{- | Landing now would be a landing jump: armed in the air, jump still held,
+and not in a GA that is still pulling.
+-}
+bhopReady :: PlayerState -> Bool
+bhopReady p = p.landingArmed && Set.member Jump p.held && maybe True (.gaCoast) p.ga
 
 timers :: Level -> PlayerState -> PlayerState
 timers level p =
