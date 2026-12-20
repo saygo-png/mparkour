@@ -62,6 +62,24 @@ jobs:
           key: cabal-${{ runner.os }}-${{ hashFiles('flake.lock', 'cabal.project', 'cabal.project.release', '*.cabal') }}
           restore-keys: cabal-${{ runner.os }}-
 
+      # Hackage's package list, so `cabal update` (~20 s) only runs when the
+      # cached one is from an earlier month or older than the index-state
+      # pinned in cabal.project.release. Restoring an older list makes that
+      # update incremental.
+      - name: Hackage package list cache key
+        id: hackage-key
+        run: |
+          pin=$(grep '^index-state:' cabal.project.release | sha256sum | cut -c1-16)
+          echo "key=hackage-${{ runner.os }}-$(date -u +%Y-%m)-$pin" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Hackage package list
+        id: hackage-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.CABAL_DIR }}/packages
+          key: ${{ steps.hackage-key.outputs.key }}
+          restore-keys: hackage-${{ runner.os }}-
+
       # Kept as a GC root, so the cache's garbage collection keeps the toolchain.
       - name: Get the wasm toolchain
         run: nix develop .#wasm --profile "$RUNNER_TEMP/wasm-shell" --command true
@@ -69,8 +87,17 @@ jobs:
       - name: Build dependencies
         shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
         run: |
-          wasm32-wasi-cabal update
+          if [ "${{ steps.hackage-cache.outputs.cache-hit }}" != true ]; then
+            wasm32-wasi-cabal update
+          fi
           wasm32-wasi-cabal build --project-file=cabal.project.release --only-dependencies exe:mparkour
+
+      - name: Save Hackage package list
+        if: steps.hackage-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.CABAL_DIR }}/packages
+          key: ${{ steps.hackage-key.outputs.key }}
 
       # Saved right after the dependencies are built, so a failing game build does not throw them away.
       - name: Save cabal store
