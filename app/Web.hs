@@ -54,7 +54,7 @@ new name args = do
 
 -- | A method call.
 call :: (ToObject o, ToArgs args) => o -> MisoString -> args -> IO JSVal
-call o name = (o # name)
+call o name = o # name
 
 -- | A method call for its effect.
 call_ :: (ToObject o, ToArgs args) => o -> MisoString -> args -> IO ()

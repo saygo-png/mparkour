@@ -34,7 +34,9 @@ module Mparkour.Sim (
 ) where
 
 import Control.Applicative ((<|>))
-import Data.Maybe (isJust, isNothing)
+import Data.List (sortOn)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
+import Data.Ord (Down (..))
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Mparkour.Config
@@ -229,12 +231,15 @@ slingDir p = dirOf p.yaw (min (pi / 2) (p.pitch + slingLift))
 dirOf :: Double -> Double -> V3
 dirOf yaw pitch = v3 (-(sin yaw) * cos pitch) (sin pitch) (-(cos yaw) * cos pitch)
 
+-- | Straight ahead along the ground.
+forwardDir :: PlayerState -> V3
+forwardDir p = v3 (-(sin p.yaw)) 0 (-(cos p.yaw))
+
 -- | The horizontal direction the movement keys ask for (zero if none).
 wishDir :: PlayerState -> V3
-wishDir p = normOr 0 (axis Forward Back *| fwd + axis StrafeRight StrafeLeft *| right)
+wishDir p = normOr 0 (axis Forward Back *| forwardDir p + axis StrafeRight StrafeLeft *| right)
   where
     axis a b = (if Set.member a p.held then 1 else 0) - (if Set.member b p.held then 1 else 0)
-    fwd = v3 (-(sin p.yaw)) 0 (-(cos p.yaw))
     right = v3 (cos p.yaw) 0 (-(sin p.yaw))
 
 botCentre :: Level -> Int -> V3
@@ -250,7 +255,7 @@ lineOfSight level from i =
 -- | The bot nearest the crosshair inside the facing cone, in range and in sight.
 facingTarget :: Level -> PlayerState -> Double -> Maybe Int
 facingTarget level p range =
-  fmap snd . foldl' best Nothing $
+  fmap snd . listToMaybe . sortOn (Down . fst) $
     [ (c, i)
     | i <- [0 .. length level.bots - 1]
     , let d = botCentre level i - eye
@@ -264,9 +269,6 @@ facingTarget level p range =
   where
     eye = eyePos p
     look = lookDir p
-    best acc x = case acc of
-      Just y | fst y >= fst x -> acc
-      _ -> Just x
 
 -- | The bot GA would fly to now, by the target priority setting (6.4).
 gaTarget :: Level -> PlayerState -> Maybe Int
@@ -289,7 +291,7 @@ hasUse :: PlayerState -> Bool
 hasUse p = maybe True (> 0) p.gaLeft
 
 runSeconds :: PlayerState -> Double
-runSeconds p = fromIntegral (maybe p.ticks id p.finishedAt) / simRate
+runSeconds p = fromIntegral (fromMaybe p.ticks p.finishedAt) / simRate
 
 -- * Stepping
 
@@ -425,15 +427,7 @@ updateGa level p = case p.ga of
   Nothing
     | p.gaArmed && p.cooldown <= 0 && hasUse p
     , Just i <- gaTarget level p ->
-        updateGa
-          level
-          p
-            { ga = Just Ga{gaBot = i, gaTime = 0, gaCharge = 0, gaUnseen = 0, gaPull = 0, gaCoast = False, gaDir = normOr (lookDir p) (botCentre level i - centre p), gaVel = p.vel}
-            , gaArmed = False
-            , gaLeft = subtract 1 <$> p.gaLeft
-            , launchHeld = False
-            , grace = 0
-            }
+        updateGa level (startGa level i p)
     | otherwise -> p
   Just g
     | unseen > sightGrace -> endGa
@@ -466,6 +460,30 @@ updateGa level p = case p.ga of
       toward = normOr g.gaDir (bot - centre p)
       w = c.gcEndBlend * e
       dir = normOr toward ((1 - w) *| toward + w *| lookDir p)
+
+{- | Latches GA onto a bot and uses up a GA. The flight starts from the
+player's velocity (6.1).
+-}
+startGa :: Level -> Int -> PlayerState -> PlayerState
+startGa level i p =
+  p
+    { ga =
+        Just
+          Ga
+            { gaBot = i
+            , gaTime = 0
+            , gaCharge = 0
+            , gaUnseen = 0
+            , gaPull = 0
+            , gaCoast = False
+            , gaDir = normOr (lookDir p) (botCentre level i - centre p)
+            , gaVel = p.vel
+            }
+    , gaArmed = False
+    , gaLeft = subtract 1 <$> p.gaLeft
+    , launchHeld = False
+    , grace = 0
+    }
 
 -- | Moves the velocity toward the target by at most maxDelta.
 approach :: V3 -> V3 -> Double -> V3
@@ -519,8 +537,7 @@ integrate level p = case p.ga of
             | otherwise = approach h (airMaxSpeed *| wish) (airAccel * tickDt)
        in h'{v3y = vy'}
     -- Walking backwards is slower; diagonals in between.
-    backpedal = 1 - backpedalSlowdown * max 0 (-(vdot (wishDir p) fwd))
-    fwd = v3 (-(sin p.yaw)) 0 (-(cos p.yaw))
+    backpedal = 1 - backpedalSlowdown * max 0 (-(vdot (wishDir p) (forwardDir p)))
 
 {- | Collide-and-slide in sub-steps short enough that nothing tunnels. Also
 checks the triggers at every sub-step, so fast movement can't skip them.
@@ -540,11 +557,11 @@ moveAndCollide level p0 = go n p0{grounded = False}
     resolve iters p onGround =
       let cap = capsule p
           contacts = [(d, nrm, s.material) | s <- level.solids, Just (d, nrm) <- [capsuleContact cap s.poly]]
-       in case contacts of
+       in case sortOn (\(d, _, _) -> Down d) contacts of
             [] -> (p, onGround)
-            _ ->
-              let (d, nrm, mat) = foldr1 (\a b -> if fst3 a >= fst3 b then a else b) contacts
-                  vn = vdot p.vel nrm
+            -- The deepest contact first.
+            (d, nrm, mat) : _ ->
+              let vn = vdot p.vel nrm
                   ground = nrm.v3y >= walkableNormalY
                   v
                     | vn >= 0 = p.vel
@@ -554,7 +571,6 @@ moveAndCollide level p0 = go n p0{grounded = False}
                     (iters - 1)
                     p{pos = p.pos + (d + 1e-5) *| nrm, vel = v, grounded = p.grounded || ground}
                     (onGround || (ground && mat == Ground))
-    fst3 (a, _, _) = a
 
 {- | Checkpoints, orbs and kill zones (9). Standing on the ground outside the
 current checkpoint's circle and the ones ahead is a death (old checkpoints
