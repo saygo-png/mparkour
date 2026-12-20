@@ -41,7 +41,10 @@ main =
       , testCase "ga_limit" gaLimit
       , testCase "respawn_key" respawnKey
       , testCase "free_mode_after_finish" freeMode
-      , testCase "bhop_after_ga" bhopAfterGa
+      , testCase "ga_cancel_bhop" gaCancelBhop
+      , testCase "one_bhop_only" oneBhopOnly
+      , testCase "jump_before_ga_no_bhop" jumpBeforeGaNoBhop
+      , testCase "bhop_reset" bhopReset
       , testCase "air_turn_keeps_speed" airTurnKeepsSpeed
       , testCase "fast_air_turn" fastAirTurn
       , testCase "ga_buffer" gaBuffer
@@ -391,17 +394,56 @@ freeMode = do
   assertEqual "no deaths" 0 final.deaths
   assertEqual "unlimited GA, also after R" Nothing final.gaLeft
 
-{- | GA with jump held from before, no launch: GA lets go near the bot, the
-player falls, and landing on the ground with jump held bhops instead of dying.
+-- | A flat ground route: start circle, a bot ahead, the next circle far away.
+bhopScene :: [(Material, Shape)] -> Level
+bhopScene extra = scene (floorAt Ground 0 : extra) [v3 0 3 (-16)] [0, v3 0 0 (-80)]
+
+{- | Stand on the start circle for a moment, GA, cancel it, and only press
+jump well after the cancel (so it is not a launch), then hold it.
 -}
-bhopAfterGa :: Assertion
-bhopAfterGa = do
-  let level = scene [floorAt Ground 0] [v3 0 3 (-16)] [0, v3 0 0 (-60)]
-      states = run level [lookAt 0 0 8 (Press Jump), lookAt 100 0 8 (Press GuardianAngel)] 2.5
-      landed = [i | (i, (a, b)) <- zip [0 :: Int ..] (zip states (drop 1 states)), a.pos.v3z < -8, a.vel.v3y < 0, b.vel.v3y > 0]
-  assertBool' "GA ran" (any (isJust . (.ga)) states)
-  assertBool' "bhopped on landing" (not (null landed))
-  assertEqual "no death on that landing" 0 ((states !! (head landed + 1)).deaths)
+cancelScript :: [Event]
+cancelScript = [lookAt 300 0 8 (Press GuardianAngel), lookAt 800 0 8 (Release GuardianAngel), lookAt 1000 0 8 (Press Jump)]
+
+-- | Ticks where a landing turned straight into a jump, after leaving the start circle.
+landingJumps :: [PlayerState] -> [Int]
+landingJumps states =
+  [i | (i, (a, b)) <- zip [0 :: Int ..] (zip states (drop 1 states)), a.pos.v3z < -4, a.vel.v3y < 0, b.vel.v3y > 0, isNothing b.ga]
+
+-- | GA Cancel Bhop: GA, cancel it, hold jump to glide, land: one bhop, no death.
+gaCancelBhop :: Assertion
+gaCancelBhop = do
+  let states = run (bhopScene []) cancelScript 3.5
+      hops = landingJumps states
+  assertBool' "bhopped on landing" (not (null hops))
+  assertEqual "no death on that landing" 0 ((states !! (head hops + 1)).deaths)
+
+-- | Only one: the next landing, jump still held, is a death.
+oneBhopOnly :: Assertion
+oneBhopOnly = do
+  let states = run (bhopScene []) cancelScript 6
+  assertEqual "one bhop" 1 (length (landingJumps states))
+  assertBool' "the landing after it is a death" ((last states).deaths >= 1)
+
+-- | Jumping off the ground before the GA uses the bhop up.
+jumpBeforeGaNoBhop :: Assertion
+jumpBeforeGaNoBhop = do
+  let states = run (bhopScene []) [lookAt 300 0 8 (Press Jump), lookAt 400 0 8 (Press GuardianAngel), lookAt 800 0 8 (Release GuardianAngel)] 3.5
+  assertEqual "no bhop" 0 (length (landingJumps states))
+  assertBool' "died on landing" ((last states).deaths >= 1)
+
+{- | Bhop Reset: after the bhop is used, standing on a safe surface (a low
+stone slab after the bhop) stores a new one, so walking off its edge with
+jump still held and landing on the ground bhops again.
+-}
+bhopReset :: Assertion
+bhopReset = do
+  let slab = (Stone, Box (v3 0 0.25 (-21.25)) (v3 3 0.25 1.75) 0)
+      events = cancelScript <> [lookAt 1000 0 8 (Press Forward)]
+      without = run (bhopScene []) events 6
+      with = run (bhopScene [slab]) events 6
+      firstDeath ss = length (takeWhile (\p -> p.deaths == 0) ss)
+  printf "    bhops without the slab %d (died at tick %d), with it %d (died at tick %d)\n" (length (landingJumps without)) (firstDeath without) (length (landingJumps with)) (firstDeath with)
+  assertEqual "the slab stores one more bhop" (length (landingJumps without) + 1) (length (landingJumps with))
 
 {- | Turning in the air at air speed keeps the speed and turns the velocity
 (measured), instead of adding speed like Quake air strafing.

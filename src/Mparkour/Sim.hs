@@ -113,7 +113,12 @@ data PlayerState = PlayerState
   , grace :: Double
   -- ^ Time left in which a jump or crouch still launches after Cancel GA.
   , graceCharge :: Double
-  , landingArmed :: Bool
+  , bhopStored :: Bool
+  {- ^ One stored landing jump (5.2). Standing on anything safe stores it, a
+  jump off the ground or a landing jump uses it up, so leaving the ground
+  without jumping (walking off, GA) gives exactly one bhop, and touching a
+  safe surface mid-route stores a new one (Bhop Reset).
+  -}
   , beam :: Maybe (Int, Double)
   -- ^ The beamed bot, and how long it has been out of sight or range.
   , gaArmed :: Bool
@@ -155,7 +160,7 @@ newPlayer level prio =
       , launchHeld = False
       , grace = 0
       , graceCharge = 0
-      , landingArmed = False
+      , bhopStored = False
       , beam = Nothing
       , gaArmed = False
       , gaLeft = Nothing
@@ -183,7 +188,7 @@ respawn level p =
     , cooldown = 0
     , launchHeld = False
     , grace = 0
-    , landingArmed = False
+    , bhopStored = False
     , beam = Nothing
     , gaArmed = False
     , gaLeft = if isJust p.finishedAt then Nothing else usesOf cp
@@ -363,8 +368,10 @@ press level a p = case a of
   Jump
     -- Slingshot (6.3): along the look direction at the press, lifted by 'slingLift'.
     | Just c <- launchCharge p -> launch (lerp slingMin slingMax c *| slingDir p) p
-    | p.grounded -> p{vel = (horizontal p.vel){v3y = jumpVelocity}, grounded = False}
-    | otherwise -> p{landingArmed = True}
+    -- A jump off the ground uses up the stored bhop.
+    | p.grounded -> p{vel = (horizontal p.vel){v3y = jumpVelocity}, grounded = False, bhopStored = False}
+    -- In the air, jump only starts Angelic Descent (while held).
+    | otherwise -> p
   Crouch
     -- Superjump (6.3): straight up; the horizontal velocity is dropped.
     | Just c <- launchCharge p -> (launch (lerp superjumpMin superjumpMax c *| up) p){crouched = True}
@@ -425,8 +432,6 @@ updateGa level p = case p.ga of
             , gaArmed = False
             , gaLeft = subtract 1 <$> p.gaLeft
             , launchHeld = False
-            , -- A GA is airtime: holding jump through its landing bhops.
-              landingArmed = True
             , grace = 0
             }
     | otherwise -> p
@@ -599,8 +604,8 @@ triggers level onGround p
 inCircle :: V3 -> Checkpoint -> Bool
 inCircle feet cp = vmag (horizontal (feet - cp.cpCentre)) <= cp.cpRadius
 
-{- | The landing jump (5.2): landing with a jump armed in the air and still
-held jumps at once, keeping the horizontal speed.
+{- | The landing jump (5.2): landing with a bhop stored and jump held jumps
+at once, keeping the horizontal speed, and uses the bhop up.
 -}
 landingJump :: PlayerState -> PlayerState -> PlayerState
 landingJump before after
@@ -609,18 +614,18 @@ landingJump before after
       after
         { vel = after.vel{v3y = jumpVelocity}
         , grounded = False
-        , landingArmed = False
+        , bhopStored = False
         , -- Landing ends a GA that has stopped pulling.
           ga = Nothing
         , cooldown = if isJust after.ga then gaCooldown else after.cooldown
         }
-  | otherwise = after{landingArmed = False}
+  | otherwise = after
 
-{- | Landing now would be a landing jump: armed in the air, jump still held,
-and not in a GA that is still pulling.
+{- | Landing now would be a landing jump: a bhop stored, jump held, and not
+in a GA that is still pulling.
 -}
 bhopReady :: PlayerState -> Bool
-bhopReady p = p.landingArmed && Set.member Jump p.held && maybe True (.gaCoast) p.ga
+bhopReady p = p.bhopStored && Set.member Jump p.held && maybe True (.gaCoast) p.ga
 
 timers :: Level -> PlayerState -> PlayerState
 timers level p =
@@ -630,5 +635,7 @@ timers level p =
       { ticks = if isJust p.finishedAt then p.ticks else p.ticks + 1
       , cooldown = if isJust p.ga then p.cooldown else max 0 (p.cooldown - tickDt)
       , launchHeld = p.launchHeld && not p.grounded
+      , -- Ending a tick on safe ground stores a bhop (a death respawns first).
+        bhopStored = p.bhopStored || p.grounded
       , grace = max 0 (p.grace - tickDt)
       }
