@@ -54,6 +54,7 @@ main =
       , testCase "no_steering_in_ga" noSteeringInGa
       , testCase "air_control_after_launch" airControlAfterLaunch
       , testCase "replay_is_deterministic" replayDeterministic
+      , testCase "timer_resets_on_first_section" timerResetsOnFirstSection
       , testGroup
           "view rotations"
           [ testCase "camera_looks_where_the_sim_looks" cameraMatchesSim
@@ -481,6 +482,16 @@ respawnKey = do
   assertEqual "reached the second checkpoint" 1 final.checkpoint
   assertEqual "not a death" 0 final.deaths
   assertBool "back at it" (hdist final.pos (V3 0 0 (-6)) < 0.2)
+
+-- | Failing before the first checkpoint restarts the timer; later it keeps running.
+timerResetsOnFirstSection :: Assertion
+timerResetsOnFirstSection = do
+  let level = scene [floorAt Ground 0] [] [0, V3 0 0 (-6), V3 0 0 (-40)]
+      early = last (run level [at 500 Respawn] 0.6)
+  assertBool "restarted at the start" (early.ticks <= round (0.2 * simRate))
+  let late = last (run level [at 0 (Press Forward), at 1000 Respawn] 1.01)
+  assertEqual "reached the second checkpoint" 1 late.checkpoint
+  assertBool "kept running after it" (late.ticks >= round simRate)
 
 -- | GA held with nothing targeted starts the moment the crosshair finds a bot.
 gaBuffer :: Assertion
