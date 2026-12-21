@@ -34,8 +34,8 @@ crouchSpeed = 3
 -- | How fast the ground velocity approaches the wished velocity (also the friction).
 groundAccel = 60
 
--- | Quake-style air control: acceleration along the wished direction, only up to 'airMaxSpeed'. [measured]
-airAccel = 19
+-- | Quake-style air control: acceleration along the wished direction, only up to 'airMaxSpeed'. The log shows 19-25 m/s2 of sideways change at every speed (90th percentile ~22-25), so 24 keeps low-speed turns snappy.
+airAccel = 24
 
 airMaxSpeed = 5.5
 
