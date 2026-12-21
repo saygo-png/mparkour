@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The native flake checks: the acceptance tests (test/Acceptance.hs), hlint
-  # and stan. Their dependencies come from cache.nixos.org, but for miso and
+  # The native flake checks: the acceptance tests (test/Acceptance.hs), hlint,
+  # stan and the formatting. Their dependencies come from cache.nixos.org, but for miso and
   # three.hs, which are cached here (~1 min). The end-to-end test runs in
   # deploy.yaml, on the site it builds.
   checks:
@@ -46,7 +46,8 @@ jobs:
           nix build --no-link --print-build-logs \
             .#checks.x86_64-linux.acceptance \
             .#checks.x86_64-linux.hlint \
-            .#checks.x86_64-linux.stan
+            .#checks.x86_64-linux.stan \
+            .#checks.x86_64-linux.formatting
 
       # Only main saves: pull requests' caches would crowd out main's.
       - name: Export miso and three.hs
