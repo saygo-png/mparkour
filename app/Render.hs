@@ -22,15 +22,16 @@ module Render (
 ) where
 
 import Control.Monad (forM, forM_, unless, when)
+import Data.Char (toLower)
 import Data.IORef
-import Data.List ((!?))
+import Data.List (isPrefixOf, (!?))
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Miso.CSS.Color (Color, hex, rgba)
 import Miso.Canvas qualified as Canvas
 import Miso.DSL (FromJSVal (..), JSVal, ToJSVal (..), isUndefined, jsg, setField, (!))
 import Miso.DSL qualified as DSL
-import Miso.String (MisoString)
+import Miso.String (MisoString, fromMisoString)
 import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Math
@@ -405,7 +406,7 @@ makeWand = do
   background $ do
     models <- modelList
     when ("wand.glb" `elem` models) $
-      useModel wand main
+      useModel wand wood main
         `orElse` call_ (jsg "console") "warn" [wandModel <> " didn't load, so the wand is the built-in stick." :: MisoString]
   pure wand
 
@@ -422,32 +423,36 @@ modelList =
 -- it takes the built-in stick's place.
 --
 -- The model is held at its origin and points up (+Z in Blender, +Y once
--- exported). The glow and the beam start at the object named @Tip@ (an
--- empty, say), or at the top of the model if it has none. The model is
--- scaled so that its tip is 'wandLength' from where it is held: its size in
--- Blender doesn't matter.
+-- exported). The glow and the beam start at the first object whose name
+-- starts with @Tip@ (any case, so Blender's @Tip.001@ counts; an empty, say),
+-- or at the top of the model if it has none. The model is scaled so that its
+-- tip is 'wandLength' from where it is held: its size in Blender doesn't
+-- matter. It is painted the built-in stick's brown, whatever its colours in
+-- Blender.
 wandModel :: MisoString
 wandModel = "models/wand.glb"
 
 -- | Loads 'wandModel' and swaps it in for the stick. Throws when it can't.
-useModel :: Wand -> Mesh -> IO ()
-useModel wand stick = do
+useModel :: Wand -> MeshLambertMaterial -> Mesh -> IO ()
+useModel wand wood stick = do
   loader <- Web.new "GLTFLoader" ()
   model <- (! "scene") =<< await =<< call loader "loadAsync" [wandModel]
   call_ model "updateMatrixWorld" [True]
-  marker <- call model "getObjectByName" ["Tip" :: MisoString]
-  hasMarker <- not <$> isUndefined marker
-  tipAt <-
-    if hasMarker
-      then do
-        p <- call (marker ! "position") "clone" ()
-        vec3 =<< call marker "getWorldPosition" [p]
-      else do
-        box <- newThree "Box3" ()
-        call_ box "setFromObject" [model]
-        V3 lx _ lz <- vec3 =<< box ! "min"
-        V3 hx hy hz <- vec3 =<< box ! "max"
-        pure (V3 ((lx + hx) / 2) hy ((lz + hz) / 2))
+  parts <- descendants model
+  forM_ parts $ \o -> do
+    mesh <- not <$> (isUndefined =<< o ! "isMesh")
+    when mesh $ setField o "material" wood
+  names <- mapM (`get` "name") parts
+  tipAt <- case [o | (o, name) <- zip parts names, "tip" `isPrefixOf` map toLower (fromMisoString name)] of
+    marker : _ -> do
+      p <- call (marker ! "position") "clone" ()
+      vec3 =<< call marker "getWorldPosition" [p]
+    [] -> do
+      box <- newThree "Box3" ()
+      call_ box "setFromObject" [model]
+      V3 lx _ lz <- vec3 =<< box ! "min"
+      V3 hx hy hz <- vec3 =<< box ! "max"
+      pure (V3 ((lx + hx) / 2) hy ((lz + hz) / 2))
   let len = norm tipAt
       scale = if len > 1e-6 then wandLength / len else 1
   scaleField <- model ! "scale"
@@ -458,6 +463,12 @@ useModel wand stick = do
   setPosition wand.tip (scale *^ tipAt)
   writeIORef wand.tipAt (scale *^ tipAt)
   call_ wand.wiggle "remove" . (: []) =<< toJSVal stick
+
+-- | A three.js object and everything under it.
+descendants :: JSVal -> IO [JSVal]
+descendants o = do
+  children :: [JSVal] <- fromJSValUnchecked =<< o ! "children"
+  (o :) . concat <$> mapM descendants children
 
 -- | A three.js object, for classes three.hs has no type for.
 newThree :: (DSL.ToArgs args) => MisoString -> args -> IO JSVal
