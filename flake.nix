@@ -55,7 +55,7 @@
       three = self.callCabal2nix "three" inputs.three-hs {};
       mparkour = self.callCabal2nix "mparkour" (lib.fileset.toSource {
         root = ./.;
-        # web/maps for the tests, which play the course.
+        # web/maps for the tests, which check that the game's maps load.
         fileset = lib.fileset.unions [./mparkour.cabal ./src ./app ./test ./web/maps];
       }) {};
     };
@@ -134,7 +134,7 @@
         site = site pkgs (optimizedWasmHaskellPackages pkgs);
         tests = lib.fileset.toSource {
           root = ./test;
-          fileset = lib.fileset.unions [./test/e2e ./test/CourseRuns.hs];
+          fileset = lib.fileset.unions [./test/e2e ./test/CourseRuns.hs ./test/maps];
         };
       };
 
