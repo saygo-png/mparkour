@@ -29,7 +29,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Miso.CSS.Color (Color, hex, rgba)
 import Miso.Canvas qualified as Canvas
-import Miso.DSL (JSVal, ToJSVal (..), jsg, setField, (!))
+import Miso.DSL (JSVal, ToJSVal (..), isUndefined, jsg, setField, (!))
 import Miso.String (MisoString)
 import Mparkour.Geometry
 import Mparkour.Level
@@ -76,15 +76,24 @@ data Scene3D = Scene3D
   { renderer :: WebGLRenderer
   , scene :: Scene
   , camera :: PerspectiveCamera
+  , wand :: Wand
+  , beam :: Mesh
+  -- ^ The beam from the wand's tip to the beamed bot: a stretched cylinder.
+  , size :: IORef (Int, Int)
+  , levelView :: IORef (Maybe LevelView)
+  -- ^ The level's meshes, built when a frame first shows it.
+  }
+
+-- | The meshes of one level, in one group, so a reloaded level can replace them.
+data LevelView = LevelView
+  { shown :: Int
+  -- ^ The number of the level they were built from ('Frame'.levelNumber).
+  , meshes :: Group
   , orbMeshes :: [Mesh]
   , checkpointViews :: [CheckpointView]
   , botMeshes :: [(Mesh, Sprite)]
   -- ^ Each bot's crystal, and the soft glow shown around it when it is the target.
-  , wand :: Wand
-  , beam :: Mesh
-  -- ^ The beam from the wand's tip to the beamed bot: a stretched cylinder.
   , bots :: [Vec]
-  , size :: IORef (Int, Int)
   }
 
 -- | A checkpoint's circle, and the short fading wall standing on its edge.
@@ -96,7 +105,10 @@ data CheckpointView = CheckpointView
 
 -- | What one frame shows.
 data Frame = Frame
-  { eye :: Vec
+  { level :: Level
+  , levelNumber :: Int
+  -- ^ Changes when a new level replaces the old one (a map reloaded in development).
+  , eye :: Vec
   , yaw :: Double
   , pitch :: Double
   , target :: Maybe Int
@@ -111,9 +123,9 @@ data Frame = Frame
   -- ^ GA is off cooldown and has a use left: the wand's tip glows.
   }
 
--- | Sets up the renderer on the canvas and builds the level's meshes.
-setup :: Level -> JSVal -> IO Scene3D
-setup level canvas = do
+-- | Sets up the renderer on the canvas. The level's meshes come with the first frame.
+setup :: JSVal -> IO Scene3D
+setup canvas = do
   -- The context is made here so it can ask for a fast GPU and a low-latency
   -- (desynchronized) canvas.
   ctx <-
@@ -134,11 +146,26 @@ setup level canvas = do
 
   camera <- PerspectiveCamera.new (80, 16 / 9, 0.05, 1000)
 
+  -- The wand is a child of the camera, so the camera joins the scene.
+  add scene camera
+  wand <- makeWand
+  add camera wand.group
+  beam <- makeBeam
+  add scene beam
+
+  size <- newIORef (0, 0)
+  levelView <- newIORef Nothing
+  pure Scene3D{renderer, scene, camera, wand, beam, size, levelView}
+
+-- | Builds the level's meshes into one group.
+buildLevel :: Int -> Level -> IO LevelView
+buildLevel shown level = do
+  group <- new Group "Group" ()
   -- The level: one merged mesh per material, built from the collision polygons.
   forM_ [minBound .. maxBound] $ \m -> do
     let faces = concat [polyFaces s.poly | s <- level.solids, s.material == m]
-    unless (null faces) $ add scene =<< polygonMesh faces =<< solidMaterial m
-  forM_ level.killZones $ \k -> add scene =<< polygonMesh (polyFaces k.poly) =<< basic red 0.35
+    unless (null faces) $ add group =<< polygonMesh faces =<< solidMaterial m
+  forM_ level.killZones $ \k -> add group =<< polygonMesh (polyFaces k.poly) =<< basic red 0.35
   -- The bots: not solid, drawn from the same diamond the targeting aims at.
   -- One mesh per bot (built around its centre, so it can wiggle in place),
   -- and a soft glow around it for when it is the target.
@@ -149,12 +176,12 @@ setup level canvas = do
     glow <- botGlow
     setVisible glow False
     add m glow
-    add scene m
+    add group m
     pure (m, glow)
 
   orbMeshes <- forM level.orbs $ \o -> do
     m <- sphere o.orbCentre o.orbRadius =<< basic (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) 0.9
-    add scene m
+    add group m
     pure m
   -- Checkpoints: flat circles on the ground, the same circle the feet must land in.
   checkpointViews <- forM level.checkpoints $ \c -> do
@@ -164,21 +191,37 @@ setup level canvas = do
     m <- Mesh.new (geo, circle)
     setPosition m (c.cpCentre + V3 0 0.03 0)
     setQuaternion m (axisAngle (V3 1 0 0) (-(pi / 2)))
-    add scene m
+    add group m
     (wall, wallMaterial) <- fadingWall c.cpRadius
     setPosition wall c.cpCentre
-    add scene wall
+    add group wall
     pure CheckpointView{circle, wall, wallMaterial}
+  pure LevelView{shown, meshes = group, orbMeshes, checkpointViews, botMeshes, bots = map (.botPos) level.bots}
 
-  -- The wand is a child of the camera, so the camera joins the scene.
-  add scene camera
-  wand <- makeWand
-  add camera wand.group
-  beam <- makeBeam
-  add scene beam
+-- | The view of the frame's level: the one already built, or a new one in place of the old.
+levelFor :: Scene3D -> Frame -> IO LevelView
+levelFor s f =
+  readIORef s.levelView >>= \case
+    Just v | v.shown == f.levelNumber -> pure v
+    old -> do
+      forM_ old $ \v -> do
+        call_ s.scene "remove" [v.meshes]
+        dispose =<< toJSVal v.meshes
+      v <- buildLevel f.levelNumber f.level
+      add s.scene v.meshes
+      writeIORef s.levelView (Just v)
+      pure v
 
-  size <- newIORef (0, 0)
-  pure Scene3D{renderer, scene, camera, orbMeshes, checkpointViews, botMeshes, wand, beam, bots = map (.botPos) level.bots, size}
+{- | Frees the GPU buffers of an object's geometries and materials, and its
+children's, which three.js doesn't do by itself.
+-}
+dispose :: JSVal -> IO ()
+dispose o = do
+  forM_ ["geometry", "material" :: MisoString] $ \k -> do
+    v <- o ! k
+    missing <- isUndefined v
+    unless missing (call_ v "dispose" ())
+  mapM_ dispose =<< (get o "children" :: IO [JSVal])
 
 -- * Gruvbox dark
 
@@ -421,14 +464,15 @@ draw s f = do
     setField s.camera "aspect" (fromIntegral w / fromIntegral h :: Double)
     call_ s.camera "updateProjectionMatrix" ()
 
+  lv <- levelFor s f
   let view = look f.yaw f.pitch
   setPosition s.camera f.eye
   setQuaternion s.camera view
 
-  forM_ (zip [0 ..] s.orbMeshes) $ \(i, m) -> setVisible m (not (Set.member i f.collected))
+  forM_ (zip [0 ..] lv.orbMeshes) $ \(i, m) -> setVisible m (not (Set.member i f.collected))
   -- The next checkpoint is bright, the current one softer, the rest gray.
   -- Old ones are ground now: gray, with no wall.
-  forM_ (zip [0 ..] s.checkpointViews) $ \(i, cp) -> do
+  forM_ (zip [0 ..] lv.checkpointViews) $ \(i, cp) -> do
     let (colour, opacity, wallOpacity) =
           if
             | i == f.checkpoint + 1 -> (green, 0.85 :: Double, 0.9 :: Double)
@@ -444,10 +488,10 @@ draw s f = do
   -- The wand wiggles for a moment when a GA starts, and the target's crystal
   -- wiggles with it, in step, as if the wand moved it.
   let wiggle = maybe 0 (\t -> if t < 0.45 then sin (t * 45) * 0.3 * (1 - t / 0.45) else 0) f.sinceGa
-      bot = (s.bots !?)
+      bot = (lv.bots !?)
   wiggleRot <- s.wand.wiggle ! "rotation"
   setField wiggleRot "z" wiggle
-  forM_ (zip [0 ..] s.botMeshes) $ \(i, (m, glow)) -> do
+  forM_ (zip [0 ..] lv.botMeshes) $ \(i, (m, glow)) -> do
     let targeted = f.target == Just i
     -- A faint glow appears around the target.
     setVisible glow targeted

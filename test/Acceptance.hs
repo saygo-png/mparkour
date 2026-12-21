@@ -4,13 +4,13 @@ input scripts (the same 'Event' log a replay uses) and an expected outcome.
 module Main (main) where
 
 import CourseRuns (sectionRuns)
-import Data.List (maximumBy, minimumBy)
+import Data.List (isInfixOf, maximumBy, minimumBy)
 import Data.Maybe (isJust, isNothing)
 import Data.Ord (comparing)
 import Mparkour.Config
-import Mparkour.Course (course)
 import Mparkour.Geometry
 import Mparkour.Level
+import Mparkour.MapFile (parseMap)
 import Mparkour.Math
 import Mparkour.Sim
 import Test.Tasty
@@ -18,7 +18,8 @@ import Test.Tasty.HUnit
 import Text.Printf (printf)
 
 main :: IO ()
-main =
+main = do
+  course <- either (fail . ("web/maps/ground-run.map: " <>)) pure . parseMap =<< readFile "web/maps/ground-run.map"
   defaultMain $
     testGroup
       "acceptance"
@@ -33,8 +34,8 @@ main =
       , testCase "bunnyhop_speed" bunnyhopSpeed
       , testCase "propjump_height" propjumpHeight
       , testCase "wall_bounce_speed" wallBounceSpeed
-      , testCase "collider_matches_model" colliderMatchesModel
-      , testCase "no_invisible_walls" noInvisibleWalls
+      , testCase "collider_matches_model" (colliderMatchesModel course)
+      , testCase "no_invisible_walls" (noInvisibleWalls course)
       , testCase "ground_respawns" groundRespawns
       , testCase "old_checkpoints_are_ground" oldCheckpointsAreGround
       , testCase "obstacles_are_ground" obstaclesAreGround
@@ -58,14 +59,21 @@ main =
       , testCase "bots_have_no_collision" botsNoCollision
       , testCase "no_steering_in_ga" noSteeringInGa
       , testCase "air_control_after_launch" airControlAfterLaunch
-      , testCase "replay_is_deterministic" replayDeterministic
+      , testCase "replay_is_deterministic" (replayDeterministic course)
       , testCase "timer_resets_on_first_section" timerResetsOnFirstSection
       , testGroup
           "view rotations"
-          [ testCase "camera_looks_where_the_sim_looks" cameraMatchesSim
+          [ testCase "camera_looks_where_the_sim_looks" (cameraMatchesSim course)
           , testCase "from_unit_vectors" fromUnitVectorsTurns
           ]
-      , testGroup "course sections clear" [testCase ("section " <> show i) (sectionClears i events) | (i, events) <- sectionRuns]
+      , testGroup
+          "map files"
+          [ testCase "brush_planes_make_the_box" mapBrushBox
+          , testCase "map_entities" mapEntities
+          , testCase "valve_220_faces" mapValve
+          , testCase "map_errors_say_where" mapErrors
+          ]
+      , testGroup "course sections clear" [testCase ("section " <> show i) (sectionClears course i events) | (i, events) <- sectionRuns]
       ]
 
 -- * Scenes and scripts
@@ -297,8 +305,8 @@ wallBounceSpeed = do
 Points on the drawn faces are exactly on the collision surface, and a probe
 just outside or inside sees the right distance.
 -}
-colliderMatchesModel :: Assertion
-colliderMatchesModel =
+colliderMatchesModel :: Level -> Assertion
+colliderMatchesModel course =
   sequence_
     [ do
         assertBool "face point on the surface" (abs d0 < 1e-9)
@@ -316,8 +324,8 @@ colliderMatchesModel =
 {- | Capsules anywhere in the course touch a solid exactly when some point of
 the capsule's segment is within the radius of it.
 -}
-noInvisibleWalls :: Assertion
-noInvisibleWalls = do
+noInvisibleWalls :: Level -> Assertion
+noInvisibleWalls course = do
   let points = [V3 x y z | x <- [-10, -7.5 .. 10], y <- [0.5, 2 .. 24], z <- [-250, -246 .. 10]]
       check feet =
         let a = feet + V3 0 playerRadius 0
@@ -626,8 +634,8 @@ airControlAfterLaunch = do
   printf "    sideways drift in 0.9 s of air: %.2f m\n" (strafed - plain)
   assertBool "steers" (strafed - plain > 2)
 
-replayDeterministic :: Assertion
-replayDeterministic = do
+replayDeterministic :: Level -> Assertion
+replayDeterministic course = do
   let level = course
       events = slingScript
   assertEqual "same log, same run" (run level events 3) (run level events 3)
@@ -642,8 +650,8 @@ near :: Vec -> Vec -> Bool
 near a b = norm (a - b) < 1e-9
 
 -- | The camera's forward axis (-z) is the sim's look direction, for any yaw and pitch.
-cameraMatchesSim :: Assertion
-cameraMatchesSim =
+cameraMatchesSim :: Level -> Assertion
+cameraMatchesSim course =
   sequence_
     [ assertBool (printf "yaw %.1f pitch %.1f" yaw pitch) (near (rotate (look yaw pitch) (V3 0 0 (-1))) (lookDir p))
     | yaw <- [-3, -1.2, 0, 0.4, 2.5]
@@ -662,8 +670,86 @@ fromUnitVectorsTurns =
     dirs = map normalize [V3 0 1 0, V3 0 (-1) 0, V3 1 0 0, V3 0.3 (-0.2) (-0.9), V3 (-0.3) 0.2 0.9]
 
 -- | A recorded run from a checkpoint reaches the next one without dying.
-sectionClears :: Int -> [Event] -> Assertion
-sectionClears i events = do
+sectionClears :: Level -> Int -> [Event] -> Assertion
+sectionClears course i events = do
   let start = (newPlayer course PreferBeam){checkpoint = i, pos = (course.checkpoints !! i).cpCentre}
       states = runFrom course start events 8
   assertBool "reached the next checkpoint" (any (\p -> p.checkpoint == i + 1 && p.deaths == 0) states)
+
+-- * Map files ("Mparkour.MapFile")
+
+-- | TrenchBroom's default brush: a 128 x 128 x 32 unit box around the origin.
+defaultBrush :: String -> String
+defaultBrush tex =
+  unlines
+    [ "{"
+    , "( -64 -64 -16 ) ( -64 -63 -16 ) ( -64 -64 -15 ) " <> tex <> " 0 0 0 1 1"
+    , "( -64 -64 -16 ) ( -64 -64 -15 ) ( -63 -64 -16 ) " <> tex <> " 0 0 0 1 1"
+    , "( -64 -64 -16 ) ( -63 -64 -16 ) ( -64 -63 -16 ) " <> tex <> " 0 0 0 1 1"
+    , "( 64 64 16 ) ( 64 65 16 ) ( 65 64 16 ) " <> tex <> " 0 0 0 1 1"
+    , "( 64 64 16 ) ( 65 64 16 ) ( 64 64 17 ) " <> tex <> " 0 0 0 1 1"
+    , "( 64 64 16 ) ( 64 64 17 ) ( 64 65 16 ) " <> tex <> " 0 0 0 1 1"
+    , "}"
+    ]
+
+-- | A map with the given brushes in worldspawn, one checkpoint, and more entities.
+testMap :: [String] -> [String] -> String
+testMap brushes more =
+  unlines (["// Game: mparkour", "{", "\"classname\" \"worldspawn\"", "\"name\" \"Test\""] ++ brushes ++ ["}", entity [("classname", "checkpoint"), ("number", "1"), ("origin", "0 0 0")]] ++ more)
+
+entity :: [(String, String)] -> String
+entity kvs = unlines (["{"] ++ ["\"" <> k <> "\" \"" <> v <> "\"" | (k, v) <- kvs] ++ ["}"])
+
+parsed :: String -> IO Level
+parsed = either assertFailure pure . parseMap
+
+-- | 32 units to a metre, z up becomes y up, +y becomes -z.
+mapBrushBox :: Assertion
+mapBrushBox = do
+  level <- parsed (testMap [defaultBrush "mparkour/ground"] [])
+  case level.solids of
+    [s] -> do
+      assertBool ("min " <> show s.poly.polyMin) (near s.poly.polyMin (V3 (-2) (-0.5) (-2)))
+      assertBool ("max " <> show s.poly.polyMax) (near s.poly.polyMax (V3 2 0.5 2))
+      assertEqual "faces" 6 (length (polyFaces s.poly))
+      assertEqual "material" Ground s.material
+      -- Outward normals: the top is solid ground to stand on.
+      assertBool "inside" (fst (signedDistance s.poly (V3 0 0 0)) < 0)
+      assertBool "above" (abs (fst (signedDistance s.poly (V3 0 1.5 0)) - 1) < 1e-9)
+    ss -> assertFailure (show (length ss) <> " solids")
+
+mapEntities :: Assertion
+mapEntities = do
+  level <-
+    parsed
+      ( testMap
+          [defaultBrush "mparkour/slippery"]
+          [ entity [("classname", "checkpoint"), ("number", "2"), ("origin", "0 -320 0"), ("radius", "4"), ("ga", "unlimited"), ("hint", "Go")]
+          , entity [("classname", "bot"), ("origin", "32 -160 128")]
+          , entity [("classname", "orb_required"), ("origin", "0 -160 256"), ("checkpoint", "2")]
+          , entity [("classname", "orb_refresh"), ("origin", "0 -160 256"), ("radius", "0.5")]
+          , "{\n\"classname\" \"trigger_kill\"\n" <> defaultBrush "mparkour/kill" <> "}"
+          ]
+      )
+  assertEqual "material" [Slippery] (map (.material) level.solids)
+  assertEqual "checkpoints" [(V3 0 0 0, 2.8, Uses 1), (V3 0 0 10, 4, Unlimited)] [(c.cpCentre, c.cpRadius, c.cpGa) | c <- level.checkpoints]
+  assertEqual "bots" [V3 1 4 5] (map (.botPos) level.bots)
+  assertEqual "orbs" [(RequiredFor 1, 1.5), (Refresh, 0.5)] [(o.orbKind, o.orbRadius) | o <- level.orbs]
+  assertEqual "kill zones" 1 (length level.killZones)
+  assertEqual "name" "Test" level.levelName
+
+mapValve :: Assertion
+mapValve = do
+  let valve = map (\l -> if take 1 l == "(" then unwords (take 16 (words l)) <> " [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1" else l) (lines (defaultBrush "mparkour/ground"))
+  level <- parsed (testMap [unlines valve] [])
+  assertEqual "one solid" 1 (length level.solids)
+
+mapErrors :: Assertion
+mapErrors = do
+  let fails what src want = case parseMap src of
+        Left err -> assertBool (what <> ": " <> err) (want `isInfixOf` err)
+        Right _ -> assertFailure (what <> " was accepted")
+  fails "a gap in the numbers" (testMap [] [entity [("classname", "checkpoint"), ("number", "3"), ("origin", "0 0 0")]]) "line 12: checkpoints"
+  fails "an unknown entity" (testMap [] [entity [("classname", "monster_ogre"), ("origin", "0 0 0")]]) "monster_ogre"
+  fails "an open brush" (testMap [unlines (take 4 (lines (defaultBrush "x"))) <> "}"] []) "line 5"
+  fails "a missing brace" "{\n\"classname\" \"worldspawn\"\n" "doesn't end"

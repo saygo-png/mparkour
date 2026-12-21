@@ -3,7 +3,7 @@
 // requests so they can be played by downloading and opening it.
 //
 // The page's module script and the JS it imports are bundled with esbuild and
-// inlined. The files the game fetches (its wasm, the sounds) are embedded as
+// inlined. The files the game fetches (its wasm, the sounds, the maps) are embedded as
 // base64, and a `fetch` wrapper answers for them.
 //
 // Usage: node web/single-file.mjs SITE_DIR OUT.html
@@ -39,7 +39,7 @@ try {
 }
 
 // Every file the page fetches at run time, by the path it fetches it at.
-const types = { ".wasm": "application/wasm", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg" };
+const types = { ".wasm": "application/wasm", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".map": "text/plain" };
 const files = {};
 const embed = (dir) => {
   for (const name of readdirSync(dir)) {

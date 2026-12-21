@@ -13,6 +13,8 @@ module Mparkour.Geometry (
   polyMin,
   polyMax,
   shapePoly,
+  Plane (..),
+  brushPoly,
 
   -- * Queries
   signedDistance,
@@ -23,10 +25,13 @@ module Mparkour.Geometry (
   pointSegmentDistance,
 ) where
 
+import Control.Monad (guard)
 import Data.Foldable (toList)
 import Data.Foldable1 (foldl1')
+import Data.List (nubBy, sortOn)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NE
+import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Semigroup (sconcat)
 import Mparkour.Math
 
@@ -42,6 +47,17 @@ data Shape
     Prism Vec Double Double Int
   | -- | A diamond (octahedron): centre, horizontal radius, half height. Used for bots.
     Diamond Vec Double Double
+  | {- | A convex brush, as a level editor makes them: the space inside all
+    its planes. Build it with 'brushPoly' first, which says whether the
+    planes close a solid.
+    -}
+    Brush [Plane]
+  deriving stock (Show, Eq)
+
+{- | A plane bounding a brush: its outward unit normal and offset. The brush
+is on the side where @n . p <= offset@.
+-}
+data Plane = Plane Vec Double
   deriving stock (Show, Eq)
 
 {- | One face: the outward unit normal, the plane offset (@n . p == offset@ on
@@ -137,12 +153,59 @@ shapePoly = \case
         top = ring hh
         sides = NE.zipWith (\(a, b) (d, c) -> polygon a b c [d]) (edges bottom) (edges top)
      in mkPoly (top :| NE.reverse bottom : toList sides)
+  Brush planes -> fromMaybe (error "shapePoly: the brush's planes don't close a solid") (brushPoly planes)
   Diamond centre r hh ->
     let t = centre + V3 0 hh 0
         b = centre - V3 0 hh 0
         ring = fmap (\i -> let a = pi / 2 * fromIntegral i in centre + V3 (r * cos a) 0 (r * sin a)) (0 :| [1 .. 3 :: Int])
         pairs = edges ring
      in mkPoly (fmap (\(p, q) -> polygon t p q []) pairs <> fmap (\(p, q) -> polygon b q p []) pairs)
+
+{- | The polyhedron inside the planes, if they close a solid with some volume.
+Planes that don't touch it (redundant ones) are left out.
+
+Its corners are where three planes meet inside all the others. Each face is
+the corners on its plane, put in order around their centre.
+-}
+brushPoly :: [Plane] -> Maybe Poly
+brushPoly planes = do
+  faces <- nonEmpty (mapMaybe face planes)
+  if length faces >= 4 then Just (mkPoly faces) else Nothing
+  where
+    -- Corners closer than this (in metres) are one corner, and a corner this
+    -- close to a plane is on it. Map files store rounded numbers, so corners
+    -- where more than three planes meet come out a little apart.
+    eps = 1e-4
+    indexed = zip [0 :: Int ..] planes
+    corners =
+      nubBy
+        (\a b -> norm (a - b) < eps)
+        [ v
+        | (i, a) <- indexed
+        , (j, b) <- indexed
+        , i < j
+        , (k, c) <- indexed
+        , j < k
+        , Just v <- [meet a b c]
+        , all (\(Plane n d) -> dot n v - d < eps) planes
+        ]
+    face (Plane n d) = do
+      vs@(v0 :| _) <- nonEmpty [v | v <- corners, abs (dot n v - d) < eps]
+      -- Fewer than three corners: the plane only touches an edge or a corner.
+      guard (length vs >= 3)
+      let c = sum vs ^/ fromIntegral (length vs)
+          u = normalize (v0 - c)
+          w = cross n u
+          angle v = atan2 (dot (v - c) w) (dot (v - c) u)
+      nonEmpty (sortOn angle (toList vs))
+
+-- | The point where three planes meet, if they meet in one point.
+meet :: Plane -> Plane -> Plane -> Maybe Vec
+meet (Plane n1 d1) (Plane n2 d2) (Plane n3 d3)
+  | abs det < 1e-9 = Nothing
+  | otherwise = Just ((d1 *^ cross n2 n3 + d2 *^ cross n3 n1 + d3 *^ cross n1 n2) ^/ det)
+  where
+    det = dot n1 (cross n2 n3)
 
 -- | A corner of a box turned about the vertical: each sign picks a side along x, y and z.
 boxCorner :: Vec -> Vec -> Double -> Double -> Double -> Double -> Vec

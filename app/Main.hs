@@ -3,6 +3,13 @@
 
 {- | The browser game: a miso app around the pure sim.
 
+The course is a TrenchBroom map (web/maps), loaded before the game starts:
+@maps/ground-run.map@, or @maps/NAME.map@ for @?map=NAME@ in the page's
+address. When the server marks the map as served for development (@nix run
+.#dev@ adds an X-Mparkour-Dev header), the game checks the map for changes a
+few times a second and swaps it in, so a course can be edited in TrenchBroom
+while it is played.
+
 Every animation frame the app reads the input events that arrived, runs the
 fixed 120 Hz sim up to the frame's time (an accumulator loop), and draws the
 state interpolated between the last two ticks. The HUD and menus are miso
@@ -10,6 +17,8 @@ views; the 3D scene is drawn on a canvas with three.js.
 -}
 module Main (main) where
 
+import Control.Concurrent (threadDelay)
+import Data.Char (isAlphaNum)
 import Data.Fixed (divMod')
 import Data.IORef
 import Data.List (partition, (!?))
@@ -18,24 +27,26 @@ import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as Set
 import Input (Input, Raw (..), RawKind (..))
 import Input qualified
-import Miso (DOMRef, Effect, Phase (BUBBLE), View, component, defaultEvents, get, modify, rAFSub, startApp, sync, sync_, text)
+import Miso (DOMRef, Effect, Phase (BUBBLE), Sub, View, component, defaultEvents, get, modify, rAFSub, startApp, sync, sync_, text)
 import Miso qualified
 import Miso.CSS qualified as CSS
 import Miso.Canvas qualified as Canvas
+import Miso.DSL (fromJSValUnchecked, jsg, setField, (!))
 import Miso.Html.Element hiding (label_)
 import Miso.Html.Element qualified as Html
 import Miso.Html.Event
 import Miso.Html.Property
 import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Config (descentFallSpeed, gaCooldown, tickMs)
-import Mparkour.Course (course)
 import Mparkour.Level
+import Mparkour.MapFile (parseMap)
 import Mparkour.Math
 import Mparkour.Sim
 import Render qualified
 import Sound (Sound (..))
 import Sound qualified
 import Text.Printf (printf)
+import Web qualified
 
 data Model = Model
   { playing :: Bool
@@ -64,8 +75,19 @@ data Model = Model
   -- ^ The sounds of the ticks run this frame, oldest first.
   , curve :: GaCurve
   -- ^ The GA curve, from the tuning panel.
+  , course :: Course
+  , mapError :: Maybe MisoString
+  -- ^ Why the map's latest version didn't load; the course before it stays.
   }
   deriving stock (Eq)
+
+{- | The course being played, numbered each time a map is loaded: levels
+can't be compared, their numbers can.
+-}
+data Course = Course {number :: Int, level :: Level}
+
+instance Eq Course where
+  a == b = a.number == b.number
 
 data Msg
   = Frame Double
@@ -76,9 +98,10 @@ data Msg
   | SetCurve Knob MisoString
   | ResetCurve
   | Restart
+  | MapChanged MisoString
 
-initialModel :: Model
-initialModel =
+initialModel :: Level -> Model
+initialModel level =
   Model
     { playing = False
     , started = False
@@ -98,15 +121,17 @@ initialModel =
     , best = Nothing
     , sounds = []
     , curve = defaultGaCurve
+    , course = Course 0 level
+    , mapError = Nothing
     }
   where
-    p0 = newPlayer course PreferBeam
+    p0 = newPlayer level PreferBeam
 
 restart :: Model -> Model
 restart m =
   m{prev = p, cur = p, simTick = 0, simClock = 0, pending = [], inputLog = []}
   where
-    p = newPlayer course m.prio
+    p = newPlayer m.course.level m.prio
 
 -- | The most ticks run in one frame; after a longer stall the run time skips ahead.
 maxTicksPerFrame :: Int
@@ -130,6 +155,12 @@ updateModel input audio = \case
   SetCurve k s -> modify (\m -> m{curve = k.knobSet (fromMisoString s) m.curve})
   ResetCurve -> modify (\m -> m{curve = defaultGaCurve})
   Restart -> modify restart
+  MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
+    Left err -> m{mapError = Just (ms err)}
+    Right level ->
+      let m' = m{course = Course (m.course.number + 1) level, mapError = Nothing}
+       in -- Carry on where you are, unless your checkpoint is gone.
+          if m.cur.checkpoint < length level.checkpoints then m' else restart m'
 
 stepFrame :: Double -> [Raw] -> Model -> Model
 stepFrame t raws m0 =
@@ -188,7 +219,7 @@ runTicks m0 = finish (go m0 (0 :: Int))
 
 -- | The course, with the GA curve from the tuning panel.
 levelOf :: Model -> Level
-levelOf m = course{gaCurve = m.curve}
+levelOf m = m.course.level{gaCurve = m.curve}
 
 data Knob = Knob {knobLabel :: MisoString, lo :: Double, hi :: Double, stepBy :: Double, knobGet :: GaCurve -> Double, knobSet :: Double -> GaCurve -> GaCurve}
 
@@ -229,7 +260,7 @@ viewModel sceneRef m =
     )
   where
     initScene :: DOMRef -> IO ()
-    initScene dom = writeIORef sceneRef . Just =<< Render.setup course dom
+    initScene dom = writeIORef sceneRef . Just =<< Render.setup dom
     drawScene :: () -> IO ()
     drawScene () = readIORef sceneRef >>= mapM_ (`Render.draw` frame m)
 
@@ -237,7 +268,9 @@ viewModel sceneRef m =
 frame :: Model -> Render.Frame
 frame m =
   Render.Frame
-    { -- A respawn jumps; everything else is interpolated.
+    { level = m.course.level
+    , levelNumber = m.course.number
+    , -- A respawn jumps; everything else is interpolated.
       eye = if norm (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
     , yaw = if m.playing then m.camYaw else m.cur.yaw
     , pitch = if m.playing then m.camPitch else m.cur.pitch
@@ -257,7 +290,7 @@ hud m =
   , div_ [class_ "timer"] [text (ms (clock (runSeconds p)))]
   , div_
       [class_ "status"]
-      [ div_ [] [text ("Checkpoint " <> ms (p.checkpoint + 1) <> " / " <> ms (length course.checkpoints))]
+      [ div_ [] [text ("Checkpoint " <> ms (p.checkpoint + 1) <> " / " <> ms (length m.course.level.checkpoints))]
       , div_ [] [text ("Deaths " <> ms p.deaths)]
       , div_ [] [text (ms (round m.fps :: Int) <> " fps")]
       ]
@@ -270,13 +303,14 @@ hud m =
     ++ [div_ [class_ "gaunlimited"] [text "∞"] | p.gaLeft == Unlimited]
     ++ [ div_ [class_ "hint"] [text (ms hintText)]
        ]
+    ++ [div_ [class_ "maperror"] [text ("The map didn't load: " <> e)] | Just e <- [m.mapError]]
     ++ [div_ [class_ "finished"] [text ("Finished in " <> ms (clock (runSeconds p)) <> ". Free mode: the ground is safe and GA is unlimited. Shift + F + E to run again")] | isJust p.finishedAt]
   where
     p = m.cur
     gaFill = case p.ga of
       Just g -> g.gaCharge
       Nothing -> 1 - p.cooldown / gaCooldown
-    hintText = maybe "" (.cpHint) (course.checkpoints !? p.checkpoint)
+    hintText = maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint)
 
 -- | Minutes and seconds, to the hundredth.
 clock :: Double -> String
@@ -361,12 +395,62 @@ tuning m =
 
 main :: IO ()
 main = do
-  input <- Input.install
-  audio <- Sound.new
-  sceneRef <- newIORef Nothing
-  startApp
-    (Map.insert "input" BUBBLE defaultEvents)
-    (component initialModel (updateModel input audio) (viewModel sceneRef)){Miso.subs = [rAFSub Frame]}
+  url <- mapUrl
+  loaded <- fetchMap url
+  case loaded of
+    Nothing -> failure ("Couldn't load " <> url <> ".")
+    Just (src, dev) -> case parseMap (fromMisoString src) of
+      Left err -> failure (url <> ": " <> ms err)
+      Right level -> do
+        input <- Input.install
+        audio <- Sound.new
+        sceneRef <- newIORef Nothing
+        startApp
+          (Map.insert "input" BUBBLE defaultEvents)
+          (component (initialModel level) (updateModel input audio) (viewModel sceneRef))
+            { Miso.subs = rAFSub Frame : [watchMap url src | dev]
+            }
+  where
+    failure msg = do
+      body <- jsg "document" ! ("body" :: MisoString)
+      setField body "textContent" msg
+
+-- | Where the course's map is: @maps/NAME.map@ for @?map=NAME@, else Ground Run.
+mapUrl :: IO MisoString
+mapUrl = do
+  search <- Web.get (jsg "location") "search" :: IO MisoString
+  params <- Web.new "URLSearchParams" [search]
+  name <- fromJSValUnchecked =<< Web.call params "get" ["map" :: MisoString]
+  pure ("maps/" <> maybe "ground-run" (ms . filter safe . fromMisoString) name <> ".map")
+  where
+    safe c = isAlphaNum c || c `elem` ("-_" :: String)
+
+{- | A file's text, unless it can't be fetched, and whether the server marked
+it as served for development.
+-}
+fetchMap :: MisoString -> IO (Maybe (MisoString, Bool))
+fetchMap url = (`Web.orElse` pure Nothing) $ do
+  options <- Web.object ["cache" Web.:= ("no-store" :: MisoString)]
+  response <- Web.await =<< Web.call (jsg "window") "fetch" (url, options)
+  ok <- Web.get response "ok"
+  headers <- response ! ("headers" :: MisoString)
+  dev <- fromJSValUnchecked =<< Web.call headers "has" ["X-Mparkour-Dev" :: MisoString]
+  text' <- fromJSValUnchecked =<< Web.await =<< Web.call response "text" ()
+  pure (if ok then Just (text', dev) else Nothing)
+
+{- | Checks the map a few times a second, in development, and sends its text
+when it has changed.
+-}
+watchMap :: MisoString -> MisoString -> Sub Model Msg
+watchMap url initial sink _ = go initial
+  where
+    go lastText = do
+      threadDelay 250000
+      new <- fetchMap url
+      case fst <$> new of
+        Just t | t /= lastText -> sink (MapChanged t) >> go t
+        Just _ -> go lastText
+        Nothing -> go lastText
 
 #ifdef wasm32_HOST_ARCH
 -- | web/index.html calls this once the module is loaded.

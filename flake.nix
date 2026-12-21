@@ -52,7 +52,8 @@
       three = self.callCabal2nix "three" inputs.three-hs {};
       mparkour = self.callCabal2nix "mparkour" (lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [./mparkour.cabal ./src ./app ./test];
+        # web/maps for the tests, which play the course.
+        fileset = lib.fileset.unions [./mparkour.cabal ./src ./app ./test ./web/maps];
       }) {};
     };
     wasmHaskellPackagesWith = pkgs: overrides:
@@ -89,16 +90,21 @@
   in {
     packages = eachSystem (pkgs: let
       # The site and its server (nix/package.nix).
-      game = haskellPackages:
+      game = haskellPackages: dev:
         pkgs.callPackage ./nix/package.nix {
           wasmHaskellPackages = haskellPackages;
           site = site pkgs haskellPackages;
+          inherit dev;
         };
     in {
       # `nix run` serves the game on http://localhost:8000 (`nix run . -- PORT` for another port).
-      default = game (wasmHaskellPackages pkgs);
+      default = game (wasmHaskellPackages pkgs) false;
+      # `nix run .#dev`, run in the repository: the same, but the maps come
+      # from web/maps, and the game reloads its map when it changes, for
+      # editing courses in TrenchBroom (editor/README.md).
+      dev = game (wasmHaskellPackages pkgs) true;
       # `nix run .#optimized`: optimized like the build CI deploys.
-      optimized = game (optimizedWasmHaskellPackages pkgs);
+      optimized = game (optimizedWasmHaskellPackages pkgs) false;
     });
 
     # `nix flake check` runs the acceptance tests (test/Acceptance.hs)

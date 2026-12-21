@@ -1,0 +1,145 @@
+// Game: mparkour
+// Format: Quake
+{
+"classname" "worldspawn"
+"name" "Ground Run"
+{
+( 4800 11200 -32 ) ( 4800 -3520 0 ) ( 4800 11200 0 ) mparkour/ground 0 0 0 1 1
+( -4800 11200 -32 ) ( -4800 -3520 0 ) ( -4800 -3520 -32 ) mparkour/ground 0 0 0 1 1
+( -4800 11200 0 ) ( 4800 -3520 0 ) ( -4800 -3520 0 ) mparkour/ground 0 0 0 1 1
+( -4800 11200 -32 ) ( 4800 -3520 -32 ) ( 4800 11200 -32 ) mparkour/ground 0 0 0 1 1
+( -4800 -3520 -32 ) ( 4800 -3520 0 ) ( 4800 -3520 -32 ) mparkour/ground 0 0 0 1 1
+( -4800 11200 -32 ) ( 4800 11200 0 ) ( -4800 11200 0 ) mparkour/ground 0 0 0 1 1
+}
+{
+( 160 1616 0 ) ( 160 1584 176 ) ( 160 1616 176 ) mparkour/ground 0 0 0 1 1
+( -160 1616 0 ) ( -160 1584 176 ) ( -160 1584 0 ) mparkour/ground 0 0 0 1 1
+( -160 1616 176 ) ( 160 1584 176 ) ( -160 1584 176 ) mparkour/ground 0 0 0 1 1
+( -160 1616 0 ) ( 160 1584 0 ) ( 160 1616 0 ) mparkour/ground 0 0 0 1 1
+( -160 1584 0 ) ( 160 1584 176 ) ( 160 1584 0 ) mparkour/ground 0 0 0 1 1
+( -160 1616 0 ) ( 160 1616 176 ) ( -160 1616 176 ) mparkour/ground 0 0 0 1 1
+}
+{
+( 233.569219 2904 320 ) ( 192 2928 320 ) ( 216 2921.569219 320 ) mparkour/ground 0 0 0 1 1
+( 240 2880 0 ) ( 216 2838.430781 0 ) ( 233.569219 2856 0 ) mparkour/ground 0 0 0 1 1
+( 240 2880 320 ) ( 233.569219 2856 0 ) ( 233.569219 2856 320 ) mparkour/ground 0 0 0 1 1
+( 233.569219 2856 320 ) ( 216 2838.430781 0 ) ( 216 2838.430781 320 ) mparkour/ground 0 0 0 1 1
+( 216 2838.430781 320 ) ( 192 2832 0 ) ( 192 2832 320 ) mparkour/ground 0 0 0 1 1
+( 192 2832 320 ) ( 168 2838.430781 0 ) ( 168 2838.430781 320 ) mparkour/ground 0 0 0 1 1
+( 168 2838.430781 320 ) ( 150.430781 2856 0 ) ( 150.430781 2856 320 ) mparkour/ground 0 0 0 1 1
+( 150.430781 2856 320 ) ( 144 2880 0 ) ( 144 2880 320 ) mparkour/ground 0 0 0 1 1
+( 144 2880 320 ) ( 150.430781 2904 0 ) ( 150.430781 2904 320 ) mparkour/ground 0 0 0 1 1
+( 150.430781 2904 320 ) ( 168 2921.569219 0 ) ( 168 2921.569219 320 ) mparkour/ground 0 0 0 1 1
+( 168 2921.569219 320 ) ( 192 2928 0 ) ( 192 2928 320 ) mparkour/ground 0 0 0 1 1
+( 192 2928 320 ) ( 216 2921.569219 0 ) ( 216 2921.569219 320 ) mparkour/ground 0 0 0 1 1
+( 216 2921.569219 320 ) ( 233.569219 2904 0 ) ( 233.569219 2904 320 ) mparkour/ground 0 0 0 1 1
+( 233.569219 2904 320 ) ( 240 2880 0 ) ( 240 2880 320 ) mparkour/ground 0 0 0 1 1
+}
+{
+( -150.430781 2904 320 ) ( -192 2928 320 ) ( -168 2921.569219 320 ) mparkour/ground 0 0 0 1 1
+( -144 2880 0 ) ( -168 2838.430781 0 ) ( -150.430781 2856 0 ) mparkour/ground 0 0 0 1 1
+( -144 2880 320 ) ( -150.430781 2856 0 ) ( -150.430781 2856 320 ) mparkour/ground 0 0 0 1 1
+( -150.430781 2856 320 ) ( -168 2838.430781 0 ) ( -168 2838.430781 320 ) mparkour/ground 0 0 0 1 1
+( -168 2838.430781 320 ) ( -192 2832 0 ) ( -192 2832 320 ) mparkour/ground 0 0 0 1 1
+( -192 2832 320 ) ( -216 2838.430781 0 ) ( -216 2838.430781 320 ) mparkour/ground 0 0 0 1 1
+( -216 2838.430781 320 ) ( -233.569219 2856 0 ) ( -233.569219 2856 320 ) mparkour/ground 0 0 0 1 1
+( -233.569219 2856 320 ) ( -240 2880 0 ) ( -240 2880 320 ) mparkour/ground 0 0 0 1 1
+( -240 2880 320 ) ( -233.569219 2904 0 ) ( -233.569219 2904 320 ) mparkour/ground 0 0 0 1 1
+( -233.569219 2904 320 ) ( -216 2921.569219 0 ) ( -216 2921.569219 320 ) mparkour/ground 0 0 0 1 1
+( -216 2921.569219 320 ) ( -192 2928 0 ) ( -192 2928 320 ) mparkour/ground 0 0 0 1 1
+( -192 2928 320 ) ( -168 2921.569219 0 ) ( -168 2921.569219 320 ) mparkour/ground 0 0 0 1 1
+( -168 2921.569219 320 ) ( -150.430781 2904 0 ) ( -150.430781 2904 320 ) mparkour/ground 0 0 0 1 1
+( -150.430781 2904 320 ) ( -144 2880 0 ) ( -144 2880 320 ) mparkour/ground 0 0 0 1 1
+}
+{
+( 160 5888 256 ) ( 160 5632 288 ) ( 160 5888 288 ) mparkour/ground 0 0 0 1 1
+( -160 5888 256 ) ( -160 5632 288 ) ( -160 5632 256 ) mparkour/ground 0 0 0 1 1
+( -160 5888 288 ) ( 160 5632 288 ) ( -160 5632 288 ) mparkour/ground 0 0 0 1 1
+( -160 5888 256 ) ( 160 5632 256 ) ( 160 5888 256 ) mparkour/ground 0 0 0 1 1
+( -160 5632 256 ) ( 160 5632 288 ) ( 160 5632 256 ) mparkour/ground 0 0 0 1 1
+( -160 5888 256 ) ( 160 5888 288 ) ( -160 5888 288 ) mparkour/ground 0 0 0 1 1
+}
+}
+{
+"classname" "checkpoint"
+"origin" "0 0 0"
+"number" "1"
+"radius" "2.8"
+"ga" "1"
+"hint" "The ground outside the circles sends you back. Look at the bot and hold Shift to fly to it (GA). Press Space while flying to slingshot where you look; keep Space held to glide. One GA per section."
+}
+{
+"classname" "checkpoint"
+"origin" "0 1088 0"
+"number" "2"
+"radius" "2.8"
+"ga" "1"
+"hint" "GA to the bot, then press C while flying to superjump over the wall."
+}
+{
+"classname" "checkpoint"
+"origin" "0 1856 0"
+"number" "3"
+"radius" "2.8"
+"ga" "1"
+"hint" "Slingshot through the blue orb: it gives your GA back, so you can GA to the next bot in the air."
+}
+{
+"classname" "checkpoint"
+"origin" "0 4000 0"
+"number" "4"
+"radius" "2.8"
+"ga" "1"
+"hint" "The purple orb above the right bot opens the next checkpoint: GA to the bot, superjump into it, then glide."
+}
+{
+"classname" "checkpoint"
+"origin" "0 5120 0"
+"number" "5"
+"radius" "2.8"
+"ga" "1"
+"hint" "The roof blocks a high slingshot: launch flat. R takes you back to the last checkpoint."
+}
+{
+"classname" "checkpoint"
+"origin" "0 6528 0"
+"number" "6"
+"radius" "2.8"
+"ga" "1"
+"hint" "Finished! Shift + F + E runs it again."
+}
+{
+"classname" "bot"
+"origin" "64 512 128"
+}
+{
+"classname" "bot"
+"origin" "0 1408 144"
+}
+{
+"classname" "bot"
+"origin" "0 2400 160"
+}
+{
+"classname" "bot"
+"origin" "0 3456 192"
+}
+{
+"classname" "bot"
+"origin" "192 4480 160"
+}
+{
+"classname" "bot"
+"origin" "0 5760 144"
+}
+{
+"classname" "orb_refresh"
+"origin" "0 2912 224"
+"radius" "1.2"
+}
+{
+"classname" "orb_required"
+"origin" "160 4416 416"
+"radius" "1.5"
+"checkpoint" "5"
+}

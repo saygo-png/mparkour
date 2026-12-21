@@ -53,7 +53,7 @@ async function courseRuns() {
 
 // * Serving the site
 
-const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".wav": "audio/wav" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".wav": "audio/wav", ".map": "text/plain" };
 
 function serve(dir) {
   const server = createServer(async (req, res) => {
