@@ -16,11 +16,6 @@
       url = "https://hackage.haskell.org/package/miso-1.14.0.0/miso-1.14.0.0.tar.gz";
       flake = false;
     };
-    # three.js bindings for miso (not on Hackage); cabal.project pins the same commit.
-    three-hs = {
-      url = "git+https://github.com/three-hs/three.hs?rev=e4d5d21e7e9294498f7228316e4e1e4d977a3dc6";
-      flake = false;
-    };
     # JS libraries the page loads.
     three = {
       url = "https://registry.npmjs.org/three/-/three-0.187.0.tgz";
@@ -52,7 +47,6 @@
     # build, a native one for HLS.
     localPackages = self: _: {
       miso = self.callCabal2nix "miso" inputs.miso {};
-      three = self.callCabal2nix "three" inputs.three-hs {};
       mparkour = self.callCabal2nix "mparkour" (lib.fileset.toSource {
         root = ./.;
         # web/maps for the tests, which check that the game's maps load.
@@ -124,7 +118,7 @@
       native =
         (wasmHaskellPackages pkgs).buildHaskellPackages.extend
         (lib.composeExtensions localPackages (_: super:
-            lib.genAttrs ["miso" "three" "mparkour"] (name: pkgs.haskell.lib.compose.dontHaddock super.${name})));
+            lib.genAttrs ["miso" "mparkour"] (name: pkgs.haskell.lib.compose.dontHaddock super.${name})));
     in {
       acceptance = pkgs.haskell.lib.compose.doCheck native.mparkour;
 
