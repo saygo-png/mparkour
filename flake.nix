@@ -79,16 +79,19 @@
             });
       });
     wasmCabal = pkgs: pkgs.callPackage "${inputs.ghc-wasm-meta}/pkgs/wasm32-wasi-cabal.nix" {flavour = ghcVersion;};
+    # The site (nix/site.nix) built with a wasm package set.
+    site = pkgs: haskellPackages:
+      pkgs.callPackage ./nix/site.nix {
+        wasmHaskellPackages = haskellPackages;
+        inherit (inputs) three browser-wasi-shim;
+      };
   in {
     packages = eachSystem (pkgs: let
-      # The site (nix/site.nix) built with a wasm package set, and its server (nix/package.nix).
+      # The site and its server (nix/package.nix).
       game = haskellPackages:
         pkgs.callPackage ./nix/package.nix {
           wasmHaskellPackages = haskellPackages;
-          site = pkgs.callPackage ./nix/site.nix {
-            wasmHaskellPackages = haskellPackages;
-            inherit (inputs) three browser-wasi-shim;
-          };
+          site = site pkgs haskellPackages;
         };
     in {
       # `nix run` serves the game on http://localhost:8000 (`nix run . -- PORT` for another port).
@@ -98,11 +101,21 @@
     });
 
     # `nix flake check` runs the acceptance tests (test/Acceptance.hs)
-    # natively, hlint and stan.
+    # natively, the end-to-end test in a browser, hlint and stan.
     checks = eachSystem (pkgs: let
       native = (wasmHaskellPackages pkgs).buildHaskellPackages.extend localPackages;
     in {
       acceptance = pkgs.haskell.lib.compose.doCheck native.mparkour;
+
+      # On the optimized build, like the one CI deploys: some bugs only show
+      # there.
+      e2e = pkgs.callPackage ./nix/e2e.nix {
+        site = site pkgs (optimizedWasmHaskellPackages pkgs);
+        tests = lib.fileset.toSource {
+          root = ./test;
+          fileset = lib.fileset.unions [./test/e2e ./test/CourseRuns.hs];
+        };
+      };
 
       hlint = pkgs.runCommand "mparkour-hlint" {nativeBuildInputs = [pkgs.hlint];} ''
         cd ${lib.fileset.toSource {
@@ -145,6 +158,15 @@
           (wasmHaskellPackages pkgs).ghc
           (wasmCabal pkgs)
         ];
+      };
+
+      # Node and Playwright with its Chromium, for the end-to-end test:
+      # `node test/e2e/play.mjs SITE_DIR`. CI runs it on the site it deploys.
+      e2e = pkgs.mkShellNoCC {
+        packages = [pkgs.nodejs_latest];
+        NODE_PATH = "${pkgs.playwright-test}/lib/node_modules";
+        PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers-chromium;
+        PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
       };
 
       # Only the wasm toolchain, for building the site with wasm32-wasi-cabal

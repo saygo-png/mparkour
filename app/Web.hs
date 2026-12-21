@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | A few helpers over miso's JS DSL ("Miso.DSL"), so the rest of the app can
@@ -5,12 +6,14 @@ talk to browser APIs in Haskell instead of embedded JavaScript.
 -}
 module Web (
   -- * Objects
+  jsg,
   Field (..),
   object,
   new,
   call,
   call_,
   get,
+  keepForever,
 
   -- * Promises and errors
   orElse,
@@ -27,12 +30,32 @@ import Control.Concurrent (forkIO)
 import Control.Exception (try)
 import Control.Monad (void)
 import Control.Monad.Reader (ask, liftIO, runReaderT)
+import Foreign.StablePtr (newStablePtr)
 import Miso.Canvas (Canvas, Gradient)
-import Miso.DSL hiding (call, new, (!!))
+import Miso.DSL hiding (call, jsg, new, (!!))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
 import THREE.CanvasTexture (CanvasTexture (..))
 import THREE.Internal qualified as THREE
+
+{- | A global, such as @window@ or @document@. Unlike miso's 'DSL.jsg', this
+doesn't go through miso's top-level handle for @globalThis@: in the -O2
+build the garbage collector frees that handle while the game still uses
+it, and every later lookup then reads garbage (the game froze right after
+Play).
+-}
+jsg :: MisoString -> IO JSVal
+jsg name = do
+  g <- globalThis
+  g ! name
+
+#ifdef wasm32_HOST_ARCH
+foreign import javascript unsafe "return globalThis" globalThis :: IO JSVal
+#else
+-- Native builds (for HLS and the linters) never run the app.
+globalThis :: IO JSVal
+globalThis = pure DSL.global
+#endif
 
 -- | One field of a JS object literal: @\"opacity\" := 0.8@.
 data Field = forall a. (ToJSVal a) => MisoString := a
@@ -63,6 +86,15 @@ call_ o name args = void (call o name args)
 -- | A field, converted.
 get :: (ToObject o, FromJSVal a) => o -> MisoString -> IO a
 get o k = fromJSValUnchecked =<< o ! k
+
+{- | Keeps a handle alive for as long as the page runs, for callbacks given
+to the browser for good, like event listeners. A Haskell callback is freed
+once its handle is garbage collected, even while the browser still holds
+it; when the browser calls it after that, it runs whatever has taken its
+place, and the game crashes.
+-}
+keepForever :: JSVal -> IO ()
+keepForever = void . newStablePtr
 
 {- | Runs the first action; if it throws a JS exception, runs the second. For
 browser APIs that throw where they aren't supported.

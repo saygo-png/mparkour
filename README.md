@@ -11,7 +11,7 @@ compiled to WebAssembly, drawn with three.js through
 nix run              # build and serve on http://localhost:8000
 nix run . -- 8080    # another port
 nix run .#optimized  # optimized like the deployed build (slower to build)
-nix flake check      # the acceptance tests, hlint and stan
+nix flake check      # the acceptance tests, the end-to-end test, hlint and stan
 ```
 
 Controls: mouse to look, `WASD` to move, hold `Shift` for GA (to the bot under
@@ -45,6 +45,7 @@ priority and the mouse sensitivity.
 | `app/Render.hs` | The three.js scene (gruvbox dark), built from the same polygons the physics uses. |
 | `app/Web.hs` | Small helpers over miso's JS DSL: objects, method calls, promises, canvas textures. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
+| `test/e2e/play.mjs` | The end-to-end test: the built site in headless Chromium, from Play through the course runs of `test/CourseRuns.hs`. |
 | `web/index.html` | Loads three.js and the wasm module, then calls `start` (the game's `main`). |
 
 **The sim** (`Mparkour.Sim`) is `tickPlayer :: Level -> [Event] -> PlayerState
@@ -99,6 +100,16 @@ first build only the game is rebuilt.
 
 The shell also has `wasm32-wasi-cabal`, for building the wasm by hand
 (`wasm32-wasi-cabal build`).
+
+**The end-to-end test** (`test/e2e/play.mjs`) opens the built site in
+headless Chromium, clicks Play, and plays the scripted course runs with
+synthetic input, failing on any page error or a section that doesn't reach
+its checkpoint. The page's clock is paused and moved one frame at a time, so
+slow software WebGL doesn't change the run. `nix flake check` runs it on the
+optimized build, and CI runs it on the site it is about to deploy. By hand:
+`nix develop .#e2e --command node test/e2e/play.mjs SITE_DIR`, where
+`SITE_DIR` is a built site (`publish/` from CI's build, or the `-site`
+derivation behind `nix build`).
 
 ## The build
 
