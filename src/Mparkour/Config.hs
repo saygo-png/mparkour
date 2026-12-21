@@ -132,11 +132,6 @@ superjumpMax = 22
 slingLift :: Double
 slingLift = 30 * pi / 180
 
--- | After Cancel GA, a jump or crouch within this time still launches, with
--- the charge GA had (Cancel GA Slingshot / Superjump). [HYP]
-launchGrace :: Double
-launchGrace = 0.06
-
 -- * Beam and targeting
 
 beamRange, sightGrace :: Double

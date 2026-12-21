@@ -62,6 +62,7 @@ scenes course =
   , testCase "slippery_is_safe" slipperyIsSafe
   , testCase "slippery_keeps_sideways_speed" slipperyKeepsSpeed
   , testCase "no_crouch_in_the_air" noCrouchInAir
+  , testCase "no_superjump_after_releasing_ga" noSuperjumpAfterRelease
   , testCase "superjump_vs_upward_sling" superjumpBeatsSling
   , testCase "ga_limit" gaLimit
   , testCase "respawn_key" respawnKey
@@ -431,6 +432,14 @@ noCrouchInAir = do
       atCrouch = states !! 25
   assertBool "in the air" (not atCrouch.grounded)
   assertBool "not crouched" (not (any (.crouched) states))
+
+-- | Releasing GA ends it: a crouch right after must not superjump.
+noSuperjumpAfterRelease :: Assertion
+noSuperjumpAfterRelease = do
+  let level = safeScene [floorAt Ground 0] [V3 0 6 (-25)] [0]
+      states = run level [lookAt 0 0 12 (Press GA), lookAt 600 0 12 (Release GA), lookAt 620 0 89 (Press Crouch)] 1.5
+  assertBool "never crouched" (not (any (.crouched) (drop 40 states)))
+  assertBool "no upward launch" (maximum [p.vel.y | p <- drop 40 states] < 12)
 
 -- | At the same charge, a superjump climbs higher than a slingshot looking straight up.
 superjumpBeatsSling :: Assertion
