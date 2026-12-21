@@ -9,8 +9,12 @@ TrenchBroom; editor/mparkour.fgd defines the entities:
   is 'Slippery' if any of its faces has the @slippery@ texture, otherwise
   'Ground'.
 * Brushes of @trigger_kill@ are kill zones.
-* @checkpoint@ (keys @number@, @radius@, @ga@, @hint@), @crystal@, @orb_refresh@
-  (@radius@) and @orb_required@ (@radius@, @checkpoint@) are points.
+* @checkpoint@ (keys @number@, @ga@, @hint@), @orb_refresh@ and
+  @orb_required@ (key @checkpoint@) are brushes, so the editor shows their
+  real size: a checkpoint's circle lies on its brush's bottom, as wide as
+  the brush, and an orb is the sphere in the middle of its brush, as wide as
+  the brush.
+* @crystal@ is a point.
 * @worldspawn@'s @name@ is the course's name.
 
 Map units are Quake's, 32 to a metre, with z up; the game's y is up and the
@@ -26,7 +30,9 @@ module Mparkour.MapFile (
 
 import Control.Monad (unless, when, zipWithM_)
 import Data.Char (isSpace, toLower)
+import Data.Foldable1 (foldl1')
 import Data.List (find, isSuffixOf, sortOn)
+import Data.List.NonEmpty (nonEmpty)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Mparkour.Geometry
 import Mparkour.Level
@@ -236,24 +242,35 @@ part e = case lookup "classname" e.keys of
     | cls `elem` ["worldspawn", "func_group", "func_detail"] -> Solids <$> traverse (solidOf materialOf) e.brushes
     | cls == "trigger_kill" -> Kills <$> traverse (solidOf (const Ground)) e.brushes
     | cls == "checkpoint" -> do
-        o <- origin
+        (lo, hi) <- bounds
         k <- required "number" readMaybe
-        radius <- optional "radius" 2.8 readNumber
         ga <- optional "ga" (Uses 1) gaLimit
-        Right (CheckpointPart e.entLine k Checkpoint{cpCentre = o, cpRadius = radius, cpGa = ga, cpHint = fromMaybe "" (lookup "hint" e.keys)})
+        -- The circle lies on the brush's bottom.
+        let centre = withY lo.y (0.5 *^ (lo + hi))
+        Right (CheckpointPart e.entLine k Checkpoint{cpCentre = centre, cpRadius = radiusOf lo hi, cpGa = ga, cpHint = fromMaybe "" (lookup "hint" e.keys)})
     | cls == "crystal" -> CrystalPart . Crystal <$> origin
     | cls == "orb_refresh" -> do
-        o <- origin
-        r <- optional "radius" 1.2 readNumber
-        Right (OrbPart e.entLine Nothing (Orb o r Refresh))
+        o <- orb
+        Right (OrbPart e.entLine Nothing o)
     | cls == "orb_required" -> do
-        o <- origin
-        r <- optional "radius" 1.5 readNumber
+        o <- orb
         k <- required "checkpoint" readMaybe
-        Right (OrbPart e.entLine (Just k) (Orb o r Refresh))
+        Right (OrbPart e.entLine (Just k) o)
     | otherwise -> Left (at e.entLine ("unknown entity " <> show cls <> " (editor/mparkour/mparkour.fgd lists the ones the game knows)"))
   where
     origin = required "origin" (position . words)
+    -- The lowest and highest corners of the entity's brushes, which give a
+    -- checkpoint's or orb's place and size.
+    bounds = do
+      polys <- traverse (fmap (.poly) . solidOf (const Ground)) e.brushes
+      case nonEmpty polys of
+        Nothing -> Left (at e.entLine ("this " <> fromMaybe "" (lookup "classname" e.keys) <> " needs a brush: its size is the size in the game"))
+        Just ps -> Right (foldl1' (liftA2 min) (fmap (.polyMin) ps), foldl1' (liftA2 max) (fmap (.polyMax) ps))
+    -- Half the brush's width, across x and z.
+    radiusOf lo hi = (hi.x - lo.x + hi.z - lo.z) / 4
+    orb = do
+      (lo, hi) <- bounds
+      Right (Orb (0.5 *^ (lo + hi)) (radiusOf lo hi) Refresh)
     required :: String -> (String -> Maybe a) -> Either String a
     required k rd = case lookup k e.keys of
       Nothing -> Left (at e.entLine ("this entity needs a " <> k))

@@ -3,8 +3,7 @@
 Courses are Quake `.map` files in `web/maps/`, made in
 [TrenchBroom](https://trenchbroom.github.io/). The game reads them with
 `src/Mparkour/MapFile.hs`. This folder has what TrenchBroom needs to know the
-game: its game config and entity definitions (`mparkour/`) and the textures
-(`textures/mparkour/`).
+game, all in `mparkour/`: its game config, entity definitions and textures.
 
 ## Setting it up
 
@@ -18,7 +17,8 @@ game: its game config and entity definitions (`mparkour/`) and the textures
    *Preferences*, *Game Configuration*: the folder button under the list of
    games opens it. Restart TrenchBroom.
 3. In *Preferences*, *Game Configuration*, pick *mparkour* and set its game
-   path to this `editor` folder. That is where TrenchBroom finds the textures.
+   path to that same `editor/mparkour` folder (or the link to it). TrenchBroom
+   finds the textures in its `textures/mparkour`.
 4. Open `web/maps/ground-run.map`, or start a new map for *mparkour* in the
    *Standard* format, and save it in `web/maps/`.
 
@@ -42,19 +42,22 @@ texture says what it is:
 
 Anything else counts as ground. Brushes in groups and layers are solids too.
 
-**Entities.**
+**Entities.** Checkpoints and orbs are brushes, so what you see in the
+editor is their real size: the game takes their place and size from the box
+around the brush. A cylinder looks most like them (copy one from
+`ground-run.map`), but any brush works.
 
 | Entity | What it is | Keys |
 | --- | --- | --- |
-| `checkpoint` | A flat circle on the ground. Put its origin (the bottom of its box) on the ground. | `number`: 1 is the start, then 2, 3 and so on. `radius` in metres (2.8). `ga`: GAs allowed until the next checkpoint, a number or `unlimited` (1). `hint`: shown in the section. |
-| `crystal` | A GA target, with no collision. Its origin is its centre. | |
-| `orb_refresh` | Gives a GA back and resets the cooldown. | `radius` in metres (1.2) |
-| `orb_required` | Must be collected before a checkpoint counts. | `radius` in metres (1.5). `checkpoint`: the number of the checkpoint it opens. |
+| `checkpoint` (brush) | A flat circle on the brush's bottom, as wide as the brush. Texture it `mparkour/checkpoint`. | `number`: 1 is the start, then 2, 3 and so on. `ga`: GAs allowed until the next checkpoint, a number or `unlimited` (1). `hint`: shown in the section. |
+| `orb_refresh` (brush) | A sphere in the middle of the brush, as wide as it. Gives a GA back and resets the cooldown. Texture it `mparkour/orb`. | |
+| `orb_required` (brush) | The same, but it must be collected before a checkpoint counts. | `checkpoint`: the number of the checkpoint it opens. |
+| `crystal` (point) | A GA target, with no collision. Its origin is its centre. | |
 | `trigger_kill` (brush) | A kill zone: touching it sends you back. Texture it `mparkour/kill`. | |
 | `worldspawn` | The map itself. | `name`: the course's name. |
 
-The radius keys are in metres; the boxes TrenchBroom draws for them are the
-default sizes, not the radius you set.
+To turn a brush into a checkpoint or an orb, select it and pick the entity
+from the right-click menu (*Create Brush Entity*).
 
 **Checking it.** `cabal test` loads `web/maps/ground-run.map` and replays
 `test/CourseRuns.hs` on it, so a change that makes a section impossible fails.
