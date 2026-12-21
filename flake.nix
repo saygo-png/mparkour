@@ -36,10 +36,13 @@
     nixpkgs,
     systems,
     treefmt-nix,
+    self,
     ...
   } @ inputs: let
     inherit (nixpkgs) lib;
-    eachSystem = f: lib.genAttrs (import systems) (system: f nixpkgs.legacyPackages.${system});
+    pkgsFor = lib.genAttrs (import systems) (system: import nixpkgs {inherit system;});
+    eachSystem = f: lib.genAttrs (import systems) (system: f system pkgsFor.${system});
+    treefmtFor = eachSystem (_system: pkgs: treefmt-nix.lib.evalModule pkgs ./nix/treefmt.nix);
 
     # The GHC everything uses: the wasm one from ghc-wasm-meta, and the native
     # one from nixpkgs for the dev shell and build tools.
@@ -87,7 +90,7 @@
         inherit (inputs) three browser-wasi-shim;
       };
   in {
-    packages = eachSystem (pkgs: let
+    packages = eachSystem (_system: pkgs: let
       # The site and its server (nix/package.nix).
       game = haskellPackages:
         pkgs.callPackage ./nix/package.nix {
@@ -107,8 +110,9 @@
     });
 
     # `nix flake check` runs the acceptance tests (test/Acceptance.hs)
-    # natively, the end-to-end test in a browser, hlint and stan.
-    checks = eachSystem (pkgs: let
+    # natively, the end-to-end test in a browser, hlint, stan and checks the
+    # formatting.
+    checks = eachSystem (system: pkgs: let
       # Without the docs nixpkgs builds by default: nothing here reads them,
       # and they cost CI half a minute.
       native =
@@ -127,6 +131,8 @@
           fileset = lib.fileset.unions [./test/e2e ./test/CourseRuns.hs];
         };
       };
+
+      formatting = treefmtFor.${system}.config.build.check self;
 
       hlint = pkgs.runCommand "mparkour-hlint" {nativeBuildInputs = [pkgs.hlint];} ''
         cd ${lib.fileset.toSource {
@@ -154,7 +160,7 @@
         native.mparkour;
     });
 
-    devShells = eachSystem (pkgs: let
+    devShells = eachSystem (system: pkgs: let
       native = (wasmHaskellPackages pkgs).buildHaskellPackages.extend localPackages;
     in {
       # Native GHC with the game's dependencies, cabal and HLS, for working on
@@ -162,6 +168,7 @@
       default = native.shellFor {
         packages = p: [p.mparkour];
         nativeBuildInputs = [
+          self.formatter.${system}
           native.haskell-language-server
           native.stan
           pkgs.hlint
@@ -193,6 +200,6 @@
       };
     });
 
-    formatter = eachSystem (pkgs: (treefmt-nix.lib.evalModule pkgs ./nix/treefmt.nix).config.build.wrapper);
+    formatter = eachSystem (system: _pkgs: treefmtFor.${system}.config.build.wrapper);
   };
 }
