@@ -4,17 +4,16 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | Turns the site web/build-site.sh put together into one HTML file that runs
-straight from disk (file://), with no server: CI attaches it to pull requests
-so they can be played by downloading and opening it.
-
-The page's module script and the JS it imports are bundled with esbuild and
-inlined. The files the game fetches (its wasm, the sounds) are embedded as
-base64, and a @fetch@ wrapper answers for them.
-
-Usage: @nix run .#single-file -- SITE_DIR OUT.html@ (nix/single-file.nix
-builds it, with esbuild on its PATH).
--}
+-- | Turns the site web/build-site.sh put together into one HTML file that runs
+-- straight from disk (file://), with no server: CI attaches it to pull requests
+-- so they can be played by downloading and opening it.
+--
+-- The page's module script and the JS it imports are bundled with esbuild and
+-- inlined. The files the game fetches (its wasm, the sounds) are embedded as
+-- base64, and a @fetch@ wrapper answers for them.
+--
+-- Usage: @nix run .#single-file -- SITE_DIR OUT.html@ (nix/single-file.nix
+-- builds it, with esbuild on its PATH).
 module Main (main) where
 
 import Control.Monad (filterM, forM)
@@ -69,10 +68,9 @@ main = do
     (fromIntegral (BS.length bytes) / 1e6 :: Double)
     (intercalate ", " (Map.keys files))
 
-{- | The page around its module script, and the script: the text before
-@<script type="module">@, what is inside it, and the text after its
-@</script>@.
--}
+-- | The page around its module script, and the script: the text before
+-- @<script type="module">@, what is inside it, and the text after its
+-- @</script>@.
 moduleScript :: Text -> Maybe (Text, Text, Text)
 moduleScript html = do
   let (before, rest) = T.breakOn open html
@@ -87,9 +85,8 @@ moduleScript html = do
 -- | A file the page fetches: its MIME type and its bytes.
 data File = File {mime :: Text, bytes :: BS.ByteString}
 
-{- | Every file the page fetches at run time, by the path it fetches it at
-(relative to the site).
--}
+-- | Every file the page fetches at run time, by the path it fetches it at
+-- (relative to the site).
 embedded :: FilePath -> IO (Map.Map FilePath File)
 embedded site = Map.fromList <$> walk site
   where

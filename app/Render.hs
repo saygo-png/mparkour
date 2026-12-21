@@ -1,20 +1,19 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
-{- | Draws the level with three.js, through the types of three.hs, miso's JS
-DSL and the helpers in "Web". Every solid is drawn from the same polygons the physics collides with
-('polyFaces'), so what you see is what you hit.
-
-Draw calls stay low: one merged mesh per solid material, one for all the
-crystals, two grids on the ground, and one small mesh per orb, checkpoint and
-marker.
-
-Where things go in the view (the camera, the wand turning toward a crystal, the
-beam from its tip) is worked out here in Haskell with "Mparkour.Math";
-three.js only gets the results.
-
-The palette is gruvbox dark.
--}
+-- | Draws the level with three.js, through the types of three.hs, miso's JS
+-- DSL and the helpers in "Web". Every solid is drawn from the same polygons the physics collides with
+-- ('polyFaces'), so what you see is what you hit.
+--
+-- Draw calls stay low: one merged mesh per solid material, one for all the
+-- crystals, two grids on the ground, and one small mesh per orb, checkpoint and
+-- marker.
+--
+-- Where things go in the view (the camera, the wand turning toward a crystal, the
+-- beam from its tip) is worked out here in Haskell with "Mparkour.Math";
+-- three.js only gets the results.
+--
+-- The palette is gruvbox dark.
 module Render (
   Scene3D,
   Frame (..),
@@ -238,10 +237,9 @@ solidMaterial = \case
     lambert :: Int -> [Field] -> IO MeshLambertMaterial
     lambert colour extra = new MeshLambertMaterial "MeshLambertMaterial" =<< object (["color" := colour, "flatShading" := True] ++ extra)
 
-{- | The ground's pattern, to show distance: one tile is 10 m (the UVs are
-world x and z over 10), with a line every 2 m and a brighter one every 10 m.
-Mipmaps and anisotropy keep it from shimmering in the distance.
--}
+-- | The ground's pattern, to show distance: one tile is 10 m (the UVs are
+-- world x and z over 10), with a line every 2 m and a brighter one every 10 m.
+-- Mipmaps and anisotropy keep it from shimmering in the distance.
 gridTexture :: IO CanvasTexture
 gridTexture = do
   tex <- canvasTexture 320 320 $ do
@@ -298,9 +296,8 @@ cylinder open bottom top height sides = do
   call_ geo "translate" (0 :: Double, height / 2, 0 :: Double)
   pure geo
 
-{- | A camera-facing sprite with a round glow: a radial gradient through the
-given colour stops, drawn additively.
--}
+-- | A camera-facing sprite with a round glow: a radial gradient through the
+-- given colour stops, drawn additively.
 glowSprite :: [(Double, Color)] -> IO (Sprite, SpriteMaterial)
 glowSprite stops = do
   tex <- canvasTexture 128 128 $ do
@@ -313,19 +310,17 @@ glowSprite stops = do
   sprite <- new Sprite "Sprite" [mat]
   pure (sprite, mat)
 
-{- | A faint yellow halo around a crystal, stretched vertically to match the
-diamond. It depth-tests against the crystal, so it only shows around it.
--}
+-- | A faint yellow halo around a crystal, stretched vertically to match the
+-- diamond. It depth-tests against the crystal, so it only shows around it.
 crystalGlow :: IO Sprite
 crystalGlow = do
   (s, _) <- glowSprite [(0, rgba 250 189 47 0.4), (0.3, rgba 250 189 47 0.22), (1, rgba 250 189 47 0)]
   setScale s (V3 1.9 2.5 1)
   pure s
 
-{- | The wall of an open cylinder standing on a checkpoint's circle: the
-circle's colour at the bottom, fading upward to 10%. Short, so it just marks the
-circle when the ground is seen at a low angle.
--}
+-- | The wall of an open cylinder standing on a checkpoint's circle: the
+-- circle's colour at the bottom, fading upward to 10%. Short, so it just marks the
+-- circle when the ground is seen at a low angle.
 fadingWall :: Double -> IO (Mesh, MeshBasicMaterial)
 fadingWall radius = do
   fade <- canvasTexture 4 64 $ do
@@ -351,9 +346,8 @@ makeBeam = do
 
 -- * The wand
 
-{- | A branchy stick with a glowing tip, coming in from the bottom-right
-corner of the view. It lives in the camera's space.
--}
+-- | A branchy stick with a glowing tip, coming in from the bottom-right
+-- corner of the view. It lives in the camera's space.
 data Wand = Wand
   { group :: Group
   -- ^ The whole wand, at 'wandBase', turned by 'turn'.

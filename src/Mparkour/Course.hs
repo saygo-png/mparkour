@@ -1,12 +1,11 @@
-{- | The first course. Every solid is a record here; the renderer and the
-physics are both built from these lists.
-
-The course runs along -z over flat ground. Standing on the ground anywhere
-outside a checkpoint circle sends you back to the last checkpoint, so you
-cross from circle to circle through the air, on the crystals. The obstacles are
-ground too: standing on top of one sends you back as well. Every section
-allows one GA; the third has a refresh orb that gives it back.
--}
+-- | The first course. Every solid is a record here; the renderer and the
+-- physics are both built from these lists.
+--
+-- The course runs along -z over flat ground. Standing on the ground anywhere
+-- outside a checkpoint circle sends you back to the last checkpoint, so you
+-- cross from circle to circle through the air, on the crystals. The obstacles are
+-- ground too: standing on top of one sends you back as well. Every section
+-- allows one GA; the third has a refresh orb that gives it back.
 module Mparkour.Course (course) where
 
 import Mparkour.Geometry
