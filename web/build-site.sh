@@ -28,6 +28,8 @@ done
   IFS=,
   echo "[${models[*]}]"
 ) >"$out/models/list.json"
+# The courses (TrenchBroom maps, editor/README.md).
+cp -r "$(dirname "$0")/maps" "$out/maps"
 cp "$wasm" "$out/mparkour.wasm"
 # Generates the JS half of the `foreign import javascript`s (miso's and the game's).
 "$(wasm32-wasi-ghc --print-libdir)/post-link.mjs" -i "$out/mparkour.wasm" -o "$out/ghc_wasm_jsffi.js"
