@@ -284,13 +284,14 @@ solidMaterial = \case
 
 -- | The ground's pattern, to show distance: one tile is 10 m (the UVs are
 -- world x and z over 10), with a line every 2 m and a brighter one every 10 m.
+-- Gruvbox bg0_soft, bg1 and bg2: kept close together so the grid stays subtle.
 -- Mipmaps and anisotropy keep it from shimmering in the distance.
 gridTexture :: IO CanvasTexture
 gridTexture = do
   tex <- canvasTexture 320 320 $ do
-    fill "3c3836" [(0, 0, 320, 320)]
-    fill "504945" (concat [[(i * 64, 0, 2, 320), (0, i * 64, 320, 2)] | i <- [0 .. 4]])
-    fill "7c6f64" [(0, 0, 4, 320), (0, 0, 320, 4)]
+    fill "32302f" [(0, 0, 320, 320)]
+    fill "3c3836" (concat [[(i * 64, 0, 2, 320), (0, i * 64, 320, 2)] | i <- [0 .. 4]])
+    fill "504945" [(0, 0, 4, 320), (0, 0, 320, 4)]
   setField tex "wrapS" repeatWrapping
   setField tex "wrapT" repeatWrapping
   setField tex "anisotropy" (8 :: Int)
