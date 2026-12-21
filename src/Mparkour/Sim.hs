@@ -114,9 +114,6 @@ data PlayerState = PlayerState
   , cooldown :: Double
   , launchHeld :: Bool
   -- ^ Launched with GA held and still holding it: no air drain until release or landing.
-  , grace :: Double
-  -- ^ Time left in which a jump or crouch still launches after Cancel GA.
-  , graceCharge :: Double
   , bhopStored :: Bool
   -- ^ One stored landing jump (5.2). Standing on anything safe stores it, a
   --   jump off the ground or a landing jump uses it up, so leaving the ground
@@ -173,8 +170,6 @@ newPlayer level prio =
       , ga = Nothing
       , cooldown = 0
       , launchHeld = False
-      , grace = 0
-      , graceCharge = 0
       , bhopStored = False
       , beam = Nothing
       , gaArmed = False
@@ -207,7 +202,6 @@ respawn level p = case level.checkpoints !? p.checkpoint of
       , ga = Nothing
       , cooldown = 0
       , launchHeld = False
-      , grace = 0
       , bhopStored = False
       , beam = Nothing
       , gaArmed = False
@@ -361,7 +355,6 @@ applyEvent level p0 e = case e.evKind of
 launchCharge :: PlayerState -> Maybe Double
 launchCharge p = case p.ga of
   Just g -> Just g.gaCharge
-  Nothing | p.grace > 0 -> Just p.graceCharge
   Nothing -> Nothing
 
 -- | Ends GA (and starts the cooldown) for a launch, which may be cancelled while GA is still held.
@@ -371,7 +364,6 @@ launch v p =
     { vel = v
     , ga = Nothing
     , cooldown = gaCooldown
-    , grace = 0
     , launchHeld = Set.member GA p.held
     , grounded = False
     , slipping = False
@@ -404,7 +396,7 @@ press level a p = case a of
 release :: Level -> Action -> PlayerState -> PlayerState
 release level a p = case a of
   GA
-    | Just g <- p.ga -> cancelGa g p{gaArmed = False}
+    | Just _ <- p.ga -> cancelGa p{gaArmed = False}
     -- Releasing after a launch cuts nothing: the air drain just starts.
     | p.launchHeld -> p{launchHeld = False, gaArmed = False}
     | otherwise -> p{gaArmed = False}
@@ -418,14 +410,8 @@ release level a p = case a of
 
 -- | Cancel GA (6.3): the player keeps their velocity, and the air drain
 -- brings it back down. [measured: releasing cuts nothing]
-cancelGa :: Ga -> PlayerState -> PlayerState
-cancelGa g p =
-  p
-    { ga = Nothing
-    , cooldown = gaCooldown
-    , grace = launchGrace
-    , graceCharge = g.gaCharge
-    }
+cancelGa :: PlayerState -> PlayerState
+cancelGa p = p{ga = Nothing, cooldown = gaCooldown}
 
 -- | Stands up if there is room: the uncrouch velocity (5.1) and the taller capsule.
 tryUncrouch :: Level -> PlayerState -> PlayerState
@@ -508,7 +494,6 @@ startGa level i p =
     , gaArmed = False
     , gaLeft = addUses (-1) p.gaLeft
     , launchHeld = False
-    , grace = 0
     }
 
 -- | Moves the velocity toward the target by at most maxDelta.
@@ -684,7 +669,7 @@ landingJump before after
         { vel = withY jumpVelocity after.vel
         , grounded = False
         , slipping = False
-        , bhopStored = False
+      , bhopStored = False
         , -- Landing ends a GA that has stopped pulling.
           ga = Nothing
         , cooldown = if isJust after.ga then gaCooldown else after.cooldown
@@ -706,6 +691,5 @@ timers level p =
       , launchHeld = p.launchHeld && not p.grounded
       , -- Ending a tick on safe ground stores a bhop (a death respawns first).
         bhopStored = p.bhopStored || p.grounded || p.slipping
-      , grace = max 0 (p.grace - tickDt)
       , orbNotice = mfilter ((> 0) . (.noticeLeft)) ((\n -> n{noticeLeft = n.noticeLeft - tickDt}) <$> p.orbNotice)
       }
