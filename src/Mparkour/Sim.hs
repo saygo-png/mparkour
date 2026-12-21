@@ -669,7 +669,7 @@ landingJump before after
         { vel = withY jumpVelocity after.vel
         , grounded = False
         , slipping = False
-      , bhopStored = False
+        , bhopStored = False
         , -- Landing ends a GA that has stopped pulling.
           ga = Nothing
         , cooldown = if isJust after.ga then gaCooldown else after.cooldown
