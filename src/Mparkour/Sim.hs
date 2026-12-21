@@ -559,8 +559,12 @@ integrate level p = case p.ga of
           turned = approach h (s *^ wish) (airAccel * tickDt)
           h'
             | wish == 0 = h
-            -- No friction on a slippery surface: held keys keep adding speed.
-            | p.slipping = h + (airAccel * tickDt) *^ wish
+            -- No friction on a slippery surface: held keys keep adding speed,
+            -- up to 'slipperyMaxSpeed' (never slowing a faster flight).
+            | p.slipping =
+                let pushed = h + (airAccel * tickDt) *^ wish
+                    cap = max s slipperyMaxSpeed
+                 in if norm pushed > cap then (cap / norm pushed) *^ pushed else pushed
             | s > airMaxSpeed = if norm turned < 1e-6 then turned else (s / norm turned) *^ turned
             | otherwise = approach h (airMaxSpeed *^ wish) (airAccel * tickDt)
        in withY vy' h'

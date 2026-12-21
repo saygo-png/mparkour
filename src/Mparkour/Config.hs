@@ -39,6 +39,11 @@ airAccel = 19
 
 airMaxSpeed = 5.5
 
+-- | On a slippery surface held movement keys keep adding speed (no friction),
+-- up to this horizontal speed. Faster than this, they add nothing.
+slipperyMaxSpeed :: Double
+slipperyMaxSpeed = 12
+
 -- | Horizontal air speed above 'airMaxSpeed' drains back toward it at this
 -- rate (per second), except while GA is still held after a launch. [measured]
 airDrain :: Double
