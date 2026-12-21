@@ -1,8 +1,11 @@
 name: Deploy the game to GitHub Pages
 
+# On a pull request it only builds the site and runs the end-to-end test on it,
+# without deploying or saving caches.
 on:
   push:
     branches: ["main"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -13,7 +16,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: "pages"
+  group: ${{ github.event_name == 'pull_request' && format('pages-{0}', github.ref) || 'pages' }}
   cancel-in-progress: true
 
 jobs:
@@ -28,6 +31,7 @@ jobs:
         run: echo "CABAL_DIR=$RUNNER_TEMP/cabal" >> "$GITHUB_ENV"
 
       - name: Setup Pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v6
 
       - uses: nixbuild/nix-quick-install-action@v35
@@ -41,6 +45,8 @@ jobs:
       - name: Restore and save Nix store
         uses: nix-community/cache-nix-action@v7
         with:
+          # Pull requests only restore: their caches would crowd out main's.
+          save: ${{ github.event_name != 'pull_request' }}
           primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/wasm-haskell.nix') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-
           # Before saving, collect everything but the dev shell (a GC root, see
@@ -101,7 +107,7 @@ jobs:
           wasm32-wasi-cabal build --project-file=cabal.project.release --only-dependencies exe:mparkour
 
       - name: Save Hackage package list
-        if: steps.hackage-cache.outputs.cache-hit != 'true'
+        if: steps.hackage-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@v5
         with:
           path: ${{ env.CABAL_DIR }}/packages
@@ -109,7 +115,7 @@ jobs:
 
       # Saved right after the dependencies are built, so a failing game build does not throw them away.
       - name: Save cabal store
-        if: steps.cabal-cache.outputs.cache-hit != 'true'
+        if: steps.cabal-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@v5
         with:
           path: ${{ env.CABAL_DIR }}/store
@@ -128,11 +134,13 @@ jobs:
         run: node test/e2e/play.mjs publish
 
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:
           path: ./publish
 
   deploy:
+    if: github.event_name != 'pull_request'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
