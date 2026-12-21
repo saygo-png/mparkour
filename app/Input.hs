@@ -23,7 +23,7 @@ import Data.List (isInfixOf, partition)
 import Data.Maybe (isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Miso.DSL hiding (call, jsg, new, (!!))
+import Miso.DSL hiding (call, new, (!!))
 import Miso.String (MisoString, fromMisoString)
 import Mparkour.Sim (Action (..), EventKind (..))
 import Web

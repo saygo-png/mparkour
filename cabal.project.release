@@ -10,6 +10,12 @@ optimization: 2
 
 -- -O2 for the dependencies too, with all their unfoldings exposed so GHC can
 -- specialise their code for the game.
+--
+-- -fno-full-laziness works around a GHC wasm bug. Full laziness can float code
+-- out of a `case global of v` and swap `v` back for `global`, a top-level
+-- JSVal (miso's `jsg` uses one). The FFI is then given the CAF's closure, an
+-- indirection, and reads a garbage handle from it: the game froze right after
+-- Play. Every package needs it, since miso's own code inlines `global` too.
 package *
   optimization: 2
-  ghc-options: -fexpose-all-unfoldings -fspecialise-aggressively
+  ghc-options: -fexpose-all-unfoldings -fspecialise-aggressively -fno-full-laziness
