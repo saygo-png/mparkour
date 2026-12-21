@@ -1,8 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Low-fi sound effects, synthesised with WebAudio, plus one recorded sound.
--- The game tells this module what happened in the ticks it ran; nothing here
--- touches the sim.
+-- | Low-fi WebAudio sound effects, plus one recorded sound.
 module Sound (
   Sound (..),
   Audio,
@@ -21,7 +19,7 @@ import Web hiding (new)
 import Web qualified
 
 data Sound
-  = -- | Hitting the ground, with the speed of the impact (m/s).
+  = -- | Hitting the ground, with the impact speed (m/s).
     Land Double
   | GaStart
   | -- | Picking up an orb: a crow's caw (web/sounds/crow_caw.wav, CC0 by zeroisnotnull).
@@ -30,28 +28,24 @@ data Sound
   | Death
   deriving stock (Eq, Show)
 
--- | The sound system. It starts silent: browsers only allow audio after a
--- user gesture, so the WebAudio graph is made on the first 'resume'.
+-- | The sound system. Silent until the first 'resume' (browsers need a user gesture).
 newtype Audio = Audio (IORef (Maybe Synth))
 
 data Synth = Synth
   { ctx :: JSVal
   , master :: JSVal
   , noise :: JSVal
-  -- ^ A second of noise, to play slices of.
   , caw :: IORef (Maybe JSVal)
-  -- ^ The orb sound, once it has loaded.
+  -- ^ The orb sound, once loaded.
   , glide :: IORef (Maybe Glide)
-  -- ^ The glide chord, while it plays.
   }
 
--- | A sound that keeps playing: its volume and its oscillators.
 data Glide = Glide JSVal [JSVal]
 
 new :: IO Audio
 new = Audio <$> newIORef Nothing
 
--- | Sets up and starts (or unpauses) audio. Call it from a click.
+-- | Starts or unpauses audio; call it from a click.
 resume :: Audio -> IO ()
 resume (Audio ref) = do
   synth <- readIORef ref
@@ -68,7 +62,7 @@ makeSynth = do
   connect master =<< ctx ! "destination"
   noise <- noiseBuffer ctx
   caw <- newIORef Nothing
-  -- The caw loads in the background; until then the orb beeps.
+  -- Until the caw loads, the orb beeps.
   background $ do
     response <- await =<< call (jsg "window") "fetch" ["sounds/crow_caw.wav" :: MisoString]
     ok <- get response "ok"
@@ -101,12 +95,10 @@ play (Audio ref) sound = readIORef ref >>= mapM_ go
             call_ src "start" ()
           Nothing -> tone s "square" 900 600 0.12 0.1 0
       CheckpointReached ->
-        -- C major, arpeggiated.
         forM_ (zip [0 ..] [523, 659, 784, 1047]) $ \(i, f) -> tone s "square" f f 0.12 0.1 (i * 0.07)
       Death -> tone s "sawtooth" 300 60 0.35 0.12 0
 
--- | The glide sound, on while gliding: a soft, warm chord (A3, E4,
--- A4) that swells gently and breathes.
+-- | The glide sound: a soft A chord that swells and breathes.
 setGlide :: Audio -> Bool -> IO ()
 setGlide (Audio ref) on = readIORef ref >>= mapM_ go
   where
@@ -131,7 +123,6 @@ setGlide (Audio ref) on = readIORef ref >>= mapM_ go
           connect g s.master
           volume <- g ! "gain"
           call_ volume "linearRampToValueAtTime" (0.06 :: Double, t + 0.35)
-          -- Breathing: a slow wobble on the volume.
           lfo <- oscillator s "sine"
           setParam lfo "frequency" 0.8
           depth <- gainNode s.ctx 0.012
@@ -168,14 +159,12 @@ oscillator s wave = do
 connect :: JSVal -> JSVal -> IO ()
 connect from to = call_ from "connect" [to]
 
--- | Sets an audio parameter's value now.
 setParam :: JSVal -> MisoString -> Double -> IO ()
 setParam node name v = do
   p <- node ! name
   setField p "value" v
 
--- | A quick attack to a peak, then an exponential decay to silence: the
--- volume shape of every effect.
+-- | Quick attack to a peak, then exponential decay: the shape of every effect.
 envelope :: JSVal -> Double -> Double -> Double -> Double -> IO ()
 envelope g t attack decay peak = do
   v <- g ! "gain"
@@ -183,7 +172,7 @@ envelope g t attack decay peak = do
   call_ v "linearRampToValueAtTime" (peak, t + attack)
   call_ v "exponentialRampToValueAtTime" (0.0001 :: Double, t + attack + decay)
 
--- | A tone sliding from one frequency to another: wave, from, to (Hz), length (s), peak volume, delay (s).
+-- | A sliding tone: wave, from, to (Hz), length (s), peak volume, delay (s).
 tone :: Synth -> MisoString -> Double -> Double -> Double -> Double -> Double -> IO ()
 tone s wave f0 f1 dur peak delay = do
   t <- (+ delay) <$> now s
@@ -198,7 +187,7 @@ tone s wave f0 f1 dur peak delay = do
   call_ o "start" [t]
   call_ o "stop" [t + dur + 0.05]
 
--- | A burst of filtered noise: length (s), low-pass cutoff (Hz), peak volume.
+-- | Filtered noise: length (s), low-pass cutoff (Hz), peak volume.
 noiseBurst :: Synth -> Double -> Double -> Double -> IO ()
 noiseBurst s dur cutoff peak = do
   t <- now s
@@ -212,12 +201,10 @@ noiseBurst s dur cutoff peak = do
   connect src filt
   connect filt g
   connect g s.master
-  -- A different slice of the noise each time.
   let offset = 0.8 * (t * 7.3 - fromIntegral (floor (t * 7.3) :: Int))
   call_ src "start" (t, offset, dur)
 
--- | One second of sample-and-hold noise: a new random value every sixth
--- sample, for a crunchy, low-fi texture.
+-- | One second of crunchy sample-and-hold noise.
 noiseBuffer :: JSVal -> IO JSVal
 noiseBuffer ctx = do
   rate <- get ctx "sampleRate"

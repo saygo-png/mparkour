@@ -1,27 +1,15 @@
 -- | Courses made in TrenchBroom: reads a Quake @.map@ file into a 'Level'.
+-- editor/README.md covers setup; editor/mparkour.fgd defines the entities.
 --
--- A map is a list of entities, each with key/value pairs and, for some, brushes
--- (convex solids given by their planes). editor/README.md says how to set up
--- TrenchBroom; editor/mparkour.fgd defines the entities:
---
--- * Brushes of @worldspawn@ (and of @func_group@ and @func_detail@, which
---   TrenchBroom uses for groups and layers) are the course's solids. A brush
---   is 'Slippery' if any of its faces has the @slippery@ texture, otherwise
---   'Ground'.
--- * Brushes of @trigger_kill@ are kill zones.
--- * @checkpoint@ (keys @number@, @ga@, @hint@), @orb_refresh@ and
---   @orb_required@ (key @checkpoint@) are brushes, so the editor shows their
---   real size: a checkpoint's circle lies on its brush's bottom, as wide as
---   the brush, and an orb is the sphere in the middle of its brush, as wide as
---   the brush.
--- * @crystal@ is a point.
+-- * Brushes of @worldspawn@, @func_group@ and @func_detail@ are solids;
+--   'Slippery' if any face has the @slippery@ texture.
+-- * @trigger_kill@ brushes are kill zones.
+-- * @checkpoint@, @orb_refresh@ and @orb_required@ are brushes sized like
+--   their circle or sphere; @crystal@ is a point.
 -- * @worldspawn@'s @name@ is the course's name.
 --
--- Map units are Quake's, 32 to a metre, with z up; the game's y is up and the
--- map's +y is the game's -z, so a course built going north runs along -z.
---
--- Both the standard Quake face format and Valve 220 are read: only the three
--- points and the texture name of a face matter.
+-- Map units are 32 to a metre, z up; the map's +y is the game's -z.
+-- Quake and Valve 220 faces both work.
 module Mparkour.MapFile (
   parseMap,
   unitsPerMetre,
@@ -38,11 +26,10 @@ import Mparkour.Level
 import Mparkour.Math
 import Text.Read (readMaybe)
 
--- | Map units in a metre.
 unitsPerMetre :: Double
 unitsPerMetre = 32
 
--- | Reads a map, or says what is wrong with it and on which line.
+-- | Reads a map, or says what is wrong and on which line.
 parseMap :: String -> Either String Level
 parseMap src = toLevel =<< entities =<< tokens 1 src
 
@@ -51,7 +38,6 @@ parseMap src = toLevel =<< entities =<< tokens 1 src
 data Tok = Open | Close | ParenL | ParenR | Bracket | Str String | Word String
   deriving stock (Eq, Show)
 
--- | Each token with its line number.
 tokens :: Int -> String -> Either String [(Int, Tok)]
 tokens n = \case
   [] -> Right []
@@ -71,7 +57,6 @@ tokens n = \case
         let (w, rest') = break (\x -> isSpace x || x `elem` ("{}()[]\"" :: String)) (c : rest)
          in ((n, Word w) :) <$> tokens n rest'
   where
-    -- A string's text, how many line breaks it holds, and what follows it.
     quoted = go "" 0
       where
         go acc k = \case
@@ -92,7 +77,6 @@ data Entity = Entity
   , brushes :: [RawBrush]
   }
 
--- | A brush as written: its line and its faces' planes and textures.
 data RawBrush = RawBrush Int [(Plane, String)]
 
 type Parser a = [(Int, Tok)] -> Either String (a, [(Int, Tok)])
@@ -132,9 +116,7 @@ brush n = go []
       (m, t) : _ -> Left (at m ("expected a face or }, found " <> showTok t))
       [] -> Left (at n "this brush doesn't end")
 
--- | A face: three points on its plane, clockwise seen from outside (as
--- TrenchBroom writes them), the texture, then texture alignment, which is
--- skipped up to the next face.
+-- | A face: three points (clockwise from outside) and a texture; alignment is skipped.
 face :: Parser (Plane, String)
 face ts0 = do
   let n0 = maybe 0 fst (listToMaybe ts0)
@@ -152,7 +134,6 @@ face ts0 = do
   where
     faceEnd t = t == ParenL || t == Close
 
--- | A point, in the game's coordinates.
 point :: Parser Vec
 point = \case
   (_, ParenL) : (n, Word x) : (_, Word y) : (_, Word z) : (_, ParenR) : rest ->
@@ -163,7 +144,7 @@ point = \case
 readNumber :: String -> Maybe Double
 readNumber s = readMaybe (fixup s)
   where
-    -- Haskell's read wants a digit around the point: "-.5" and "1." aren't numbers to it.
+    -- 'read' rejects "-.5" and "1.".
     fixup = \case
       '-' : rest -> '-' : fixup rest
       '.' : rest -> fixup ('0' : '.' : rest)
@@ -171,7 +152,6 @@ readNumber s = readMaybe (fixup s)
         | "." `isSuffixOf` x -> x <> "0"
         | otherwise -> x
 
--- | A point in map units, x y z, in the game's coordinates.
 position :: [String] -> Maybe Vec
 position s = do
   [x, y, z] <- traverse readNumber s
@@ -189,14 +169,12 @@ showTok = \case
 
 -- * The level
 
--- | What one entity adds to the level.
 data Part
   = Solids [Solid]
   | Kills [Solid]
   | CheckpointPart Int Int Checkpoint
   | CrystalPart Crystal
-  | -- | An orb, and for a required orb the checkpoint number it is for
-    --     (1 is the first).
+  | -- | An orb; a required orb carries its checkpoint number (1 is the first).
     OrbPart Int (Maybe Int) Orb
 
 toLevel :: [Entity] -> Either String Level
@@ -242,7 +220,6 @@ part e = case lookup "classname" e.keys of
         (lo, hi) <- bounds
         k <- required "number" readMaybe
         ga <- optional "ga" (Uses 1) gaLimit
-        -- The circle lies on the brush's bottom.
         let centre = withY lo.y (0.5 *^ (lo + hi))
         Right (CheckpointPart e.entLine k Checkpoint{cpCentre = centre, cpRadius = radiusOf lo hi, cpGa = ga, cpHint = fromMaybe "" (lookup "hint" e.keys)})
     | cls == "crystal" -> CrystalPart . Crystal <$> origin
@@ -256,8 +233,7 @@ part e = case lookup "classname" e.keys of
     | otherwise -> Left (at e.entLine ("unknown entity " <> show cls <> " (editor/mparkour/mparkour.fgd lists the ones the game knows)"))
   where
     origin = required "origin" (position . words)
-    -- The lowest and highest corners of the entity's brushes, which give a
-    -- checkpoint's or orb's place and size.
+    -- Corners of the entity's brushes: place and size.
     bounds = do
       polys <- traverse (fmap (.poly) . solidOf (const Ground)) e.brushes
       case nonEmpty polys of

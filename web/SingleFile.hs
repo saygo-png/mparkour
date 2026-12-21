@@ -4,16 +4,11 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Turns the site web/build-site.sh put together into one HTML file that runs
--- straight from disk (file://), with no server: CI attaches it to pull requests
--- so they can be played by downloading and opening it.
+-- | Turns the built site into one HTML file that runs from file:// (CI attaches
+-- it to PRs). The module script is bundled with esbuild and inlined; fetched
+-- files are embedded as base64 behind a @fetch@ wrapper.
 --
--- The page's module script and the JS it imports are bundled with esbuild and
--- inlined. The files the game fetches (its wasm, the sounds, the maps) are embedded as
--- base64, and a @fetch@ wrapper answers for them.
---
--- Usage: @nix run .#single-file -- SITE_DIR OUT.html@ (nix/single-file.nix
--- builds it, with esbuild on its PATH).
+-- Usage: @nix run .#single-file -- SITE_DIR OUT.html@
 module Main (main) where
 
 import Control.Monad (filterM, forM)
@@ -42,8 +37,7 @@ main = do
       _ -> die "usage: single-file SITE_DIR OUT.html"
   html <- T.readFile (site </> "index.html")
   (before, entry, after) <- maybe (die "index.html has no module script") pure (moduleScript html)
-  -- esbuild resolves the imports of a script on stdin from its working
-  -- directory: the site.
+  -- esbuild resolves stdin imports from its working directory: the site.
   bundle <-
     T.pack
       <$> readCreateProcess
@@ -68,9 +62,7 @@ main = do
     (fromIntegral (BS.length bytes) / 1e6 :: Double)
     (intercalate ", " (Map.keys files))
 
--- | The page around its module script, and the script: the text before
--- @<script type="module">@, what is inside it, and the text after its
--- @</script>@.
+-- | The text before the module script, the script, and the text after it.
 moduleScript :: Text -> Maybe (Text, Text, Text)
 moduleScript html = do
   let (before, rest) = T.breakOn open html
@@ -82,11 +74,9 @@ moduleScript html = do
     open = "<script type=\"module\">"
     close = "</script>"
 
--- | A file the page fetches: its MIME type and its bytes.
 data File = File {mime :: Text, bytes :: BS.ByteString}
 
--- | Every file the page fetches at run time, by the path it fetches it at
--- (relative to the site).
+-- | Every file the page fetches at run time, by site-relative path.
 embedded :: FilePath -> IO (Map.Map FilePath File)
 embedded site = Map.fromList <$> walk site
   where
@@ -98,7 +88,6 @@ embedded site = Map.fromList <$> walk site
       (here <>) . concat <$> mapM walk dirs
     types = [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"), (".glb", "model/gltf-binary"), (".json", "application/json"), (".map", "text/plain")]
 
--- | Runs before the game: answers its fetches of the embedded files.
 shim :: Map.Map FilePath File -> Text
 shim files =
   "const files = "

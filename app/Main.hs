@@ -3,17 +3,11 @@
 
 -- | The browser game: a miso app around the pure sim.
 --
--- The course is a TrenchBroom map (web/maps), loaded before the game starts:
--- @maps/ground-run.map@, or @maps/NAME.map@ for @?map=NAME@ in the page's
--- address. When the server marks the map as served for development (@nix run
--- .#dev@ adds an X-Mparkour-Dev header), the game checks the map for changes a
--- few times a second and swaps it in, so a course can be edited in TrenchBroom
--- while it is played.
+-- The course is a TrenchBroom map: @maps/ground-run.map@, or @maps/NAME.map@
+-- for @?map=NAME@. Under @nix run .#dev@ the map is reloaded when it changes.
 --
--- Every animation frame the app reads the input events that arrived, runs the
--- fixed 120 Hz sim up to the frame's time (an accumulator loop), and draws the
--- state interpolated between the last two ticks. The HUD and menus are miso
--- views; the 3D scene is drawn on a canvas with three.js.
+-- Each frame runs the fixed-rate sim up to the frame's time and draws the
+-- state interpolated between the last two ticks.
 module Main (main) where
 
 import Control.Concurrent (threadDelay)
@@ -51,18 +45,15 @@ import Web qualified
 
 data Model = Model
   { playing :: Bool
-  -- ^ The pointer is locked and the run is going.
   , started :: Bool
   , prev :: PlayerState
   , cur :: PlayerState
   , simTick :: Int
   , simClock :: Double
-  -- ^ Milliseconds of run time so far; stops while paused.
+  -- ^ Run time in ms; stops while paused.
   , pending :: [Event]
-  -- ^ Events for ticks not run yet.
   , inputLog :: [Event]
-  -- ^ The run's input log, newest first: with the level and sim rate, it
-  --     replays the run.
+  -- ^ The run's input log, newest first.
   , lastFrame :: Maybe Double
   , camYaw :: Double
   , camPitch :: Double
@@ -71,21 +62,16 @@ data Model = Model
   , prio :: TargetPriority
   , sensitivity :: Double
   , best :: Maybe Double
-  -- ^ The best time on this map, kept between visits.
   , mapName :: MisoString
-  -- ^ What the best time is stored under.
   , sounds :: [Sound]
-  -- ^ The sounds of the ticks run this frame, oldest first.
   , curve :: GaCurve
-  -- ^ The GA curve, from the tuning panel.
   , course :: Course
   , mapError :: Maybe MisoString
-  -- ^ Why the map's latest version didn't load; the course before it stays.
+  -- ^ Why the latest map didn't load; the previous course stays.
   }
   deriving stock (Eq)
 
--- | The course being played, numbered each time a map is loaded: levels
--- can't be compared, their numbers can.
+-- | The course being played, numbered per load (levels can't be compared).
 data Course = Course {number :: Int, level :: Level}
 
 instance Eq Course where
@@ -165,10 +151,9 @@ updateModel input audio = \case
     Left err -> m{mapError = Just (ms err)}
     Right level ->
       let m' = m{course = Course (m.course.number + 1) level, mapError = Nothing}
-       in -- Carry on where you are, unless your checkpoint is gone.
+       in -- Keep going unless the checkpoint is gone.
           if m.cur.checkpoint < length level.checkpoints then m' else restart m'
 
--- | Remembers the settings for the next visit.
 saveSettings :: Effect () () Model Msg
 saveSettings = do
   m <- get
@@ -184,13 +169,11 @@ stepFrame t raws m0 =
   where
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = foldl' handle m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock} raws
-    -- An event's time on the run clock: how long before this frame it
-    -- happened. It can't land in a tick that already ran.
+    -- An event's time on the run clock; never in a tick that already ran.
     runTime m r = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
     handle m r = case r.rawKind of
       LockChanged True -> m{playing = True, started = True}
       LockChanged False ->
-        -- Paused: let go of everything held.
         m{playing = False, pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch (Release a) | a <- Set.toList m.cur.held]}
       RestartKey -> restart m
       RawEvent k
@@ -200,7 +183,6 @@ stepFrame t raws m0 =
 runTicks :: Model -> Model
 runTicks m0 = finish (go m0 (0 :: Int))
   where
-    -- When the next tick ends, on the run clock.
     tickEnd m = fromIntegral (m.simTick + 1) * tickMs
     go m n
       | tickEnd m > m.simClock = m
@@ -229,13 +211,11 @@ runTicks m0 = finish (go m0 (0 :: Int))
                   else m.best
             }
 
--- | The course, with the GA curve from the tuning panel.
 levelOf :: Model -> Level
 levelOf m = m.course.level{gaCurve = m.curve}
 
 data Knob = Knob {knobLabel :: MisoString, lo :: Double, hi :: Double, stepBy :: Double, knobGet :: GaCurve -> Double, knobSet :: Double -> GaCurve -> GaCurve}
 
--- | The tuning panel's sliders, by the name of their default in "Mparkour.Config".
 curveKnobs :: [(String, Knob)]
 curveKnobs =
   [ ("gaSpeed", Knob "Flight speed (m/s)" 8 40 0.5 (.gcSpeed) (\v c -> c{gcSpeed = v}))
@@ -246,7 +226,6 @@ curveKnobs =
   , ("gaRelease", Knob "Release below speed (m/s)" 0 15 0.1 (.gcRelease) (\v c -> c{gcRelease = v}))
   ]
 
--- | What a tick sounds like.
 soundsOf :: PlayerState -> PlayerState -> [Sound]
 soundsOf before after
   | after.deaths > before.deaths = [Death]
@@ -256,7 +235,6 @@ soundsOf before after
         ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
         ++ [CheckpointReached | after.checkpoint > before.checkpoint]
 
--- | Glide: jump held in the air with the fall clamped.
 gliding :: PlayerState -> Bool
 gliding p = Set.member Jump p.held && not p.grounded && isNothing p.ga && p.vel.y <= 1e-6 - glideFallSpeed
 
@@ -276,13 +254,12 @@ viewModel sceneRef m =
     drawScene :: () -> IO ()
     drawScene () = readIORef sceneRef >>= mapM_ (`Render.draw` frame m)
 
--- | The interpolated view of the current state.
 frame :: Model -> Render.Frame
 frame m =
   Render.Frame
     { level = m.course.level
     , levelNumber = m.course.number
-    , -- A respawn jumps; everything else is interpolated.
+    , -- Respawns jump; the rest is interpolated.
       eye = if norm (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
     , yaw = if m.playing then m.camYaw else m.cur.yaw
     , pitch = if m.playing then m.camPitch else m.cur.pitch
@@ -306,8 +283,7 @@ hud m =
       , div_ [] [text ("Deaths " <> ms p.deaths)]
       , div_ [] [text (ms (round m.fps :: Int) <> " fps")]
       ]
-  , -- The GA meter: vertical, right of the crosshair. Charge while flying,
-    -- the cooldown filling back up otherwise.
+  , -- The GA meter: charge while flying, else the cooldown.
     div_
       [class_ ("gameter " <> if isJust p.ga then "charge" else if p.cooldown > 0 then "cooldown" else "ready")]
       [div_ [class_ "fill", CSS.style_ [CSS.height (ms (round (100 * clamp01 gaFill) :: Int) <> "%")]] []]
@@ -326,7 +302,6 @@ hud m =
       Nothing -> 1 - p.cooldown / gaCooldown
     hintText = maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint)
 
--- | Minutes and seconds, to the hundredth.
 clock :: Double -> String
 clock s = printf "%d:%05.2f" minutes seconds
   where
@@ -379,8 +354,7 @@ menu m =
     , tuning m
     ]
 
--- | The GA curve tuning panel: sliders that change the curve live, and the
--- values as Haskell, ready to paste into "Mparkour.Config".
+-- | The GA curve tuning panel, with the values as Haskell to paste into "Mparkour.Config".
 tuning :: Model -> View () () Model Msg
 tuning m =
   details_
@@ -431,11 +405,9 @@ main = do
       body <- jsg "document" ! ("body" :: MisoString)
       setField body "textContent" msg
 
--- | The map's name, as its url has it.
 mapNameOf :: MisoString -> MisoString
 mapNameOf = ms . reverse . takeWhile (/= '/') . reverse . fromMisoString
 
--- | Where the course's map is: @maps/NAME.map@ for @?map=NAME@, else Ground Run.
 mapUrl :: IO MisoString
 mapUrl = do
   search <- Web.get (jsg "location") "search" :: IO MisoString
@@ -445,8 +417,7 @@ mapUrl = do
   where
     safe c = isAlphaNum c || c `elem` ("-_" :: String)
 
--- | A file's text, unless it can't be fetched, and whether the server marked
--- it as served for development.
+-- | A file's text, and whether the server marked it as served for development.
 fetchMap :: MisoString -> IO (Maybe (MisoString, Bool))
 fetchMap url = (`Web.orElse` pure Nothing) $ do
   options <- Web.object ["cache" Web.:= ("no-store" :: MisoString)]
@@ -457,8 +428,7 @@ fetchMap url = (`Web.orElse` pure Nothing) $ do
   text' <- fromJSValUnchecked =<< Web.await =<< Web.call response "text" ()
   pure (if ok then Just (text', dev) else Nothing)
 
--- | Checks the map a few times a second, in development, and sends its text
--- when it has changed.
+-- | In development, polls the map and sends its text when it changes.
 watchMap :: MisoString -> MisoString -> Sub Model Msg
 watchMap url initial sink _ = go initial
   where

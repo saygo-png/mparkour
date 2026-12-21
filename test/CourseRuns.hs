@@ -1,8 +1,5 @@
--- | Input logs that clear each section of the old course (test/maps/old-course.map),
--- from its checkpoint.
--- Recorded from scripted runs (look at the crystal, GA, launch, glide). They are
--- replays in the same format the game records, so the test checks that the
--- course stays completable as the rules are tuned (AGENTS.md section 10).
+-- | Recorded input logs that clear each section of test/maps/old-course.map,
+-- so the course stays completable as the rules are tuned (AGENTS.md section 10).
 module CourseRuns (sectionRuns) where
 
 import Mparkour.Sim
@@ -10,7 +7,6 @@ import Mparkour.Sim
 sectionRuns :: [(Int, [Event])]
 sectionRuns = map (fmap concat) runs
 
--- | Events at one time (ms), all with the same look direction (yaw, pitch).
 at :: Double -> Double -> Double -> [EventKind] -> [Event]
 at t yaw pitch = map (Event t yaw pitch)
 

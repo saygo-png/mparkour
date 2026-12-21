@@ -1,19 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
--- | Draws the level with three.js, through the types of three.hs, miso's JS
--- DSL and the helpers in "Web". Every solid is drawn from the same polygons the physics collides with
--- ('polyFaces'), so what you see is what you hit.
---
--- Draw calls stay low: one merged mesh per solid material, one for all the
--- crystals, two grids on the ground, and one small mesh per orb, checkpoint and
--- marker.
---
--- Where things go in the view (the camera, the wand turning toward a crystal, the
--- beam from its tip) is worked out here in Haskell with "Mparkour.Math";
--- three.js only gets the results.
---
--- The palette is gruvbox dark.
+-- | Draws the level with three.js. Solids are drawn from the polygons the physics
+-- collides with ('polyFaces'). Camera, wand and beam placement is computed with
+-- "Mparkour.Math"; three.js only gets the results. Palette: gruvbox dark.
 module Render (
   Scene3D,
   Frame (..),
@@ -63,7 +53,7 @@ import THREE.WebGLRenderer qualified as WebGLRenderer
 import Web hiding (new)
 import Web qualified
 
--- three.hs leaves these out: a group and a sprite are objects in the scene too.
+-- three.hs leaves these out.
 instance EventDispatcher Group
 
 instance Object3D Group
@@ -80,56 +70,48 @@ data Scene3D = Scene3D
   , camera :: PerspectiveCamera
   , wand :: Wand
   , beam :: Mesh
-  -- ^ The beam from the wand's tip to the beamed crystal: a stretched cylinder.
+  -- ^ A stretched cylinder from the wand's tip to the beamed crystal.
   , size :: IORef (Int, Int)
   , levelView :: IORef (Maybe LevelView)
-  -- ^ The level's meshes, built when a frame first shows it.
   }
 
--- | The meshes of one level, in one group, so a reloaded level can replace them.
+-- | The meshes of one level, in one group so a reload can replace them.
 data LevelView = LevelView
   { shown :: Int
-  -- ^ The number of the level they were built from ('Frame'.levelNumber).
   , meshes :: Group
   , orbMeshes :: [Mesh]
   , checkpointViews :: [CheckpointView]
   , crystalMeshes :: [(Mesh, Sprite)]
-  -- ^ Each crystal, and the soft glow shown around it when it is the target.
+  -- ^ Each crystal and its target glow.
   , crystals :: [Vec]
   }
 
--- | A checkpoint's circle, and the short fading wall standing on its edge.
 data CheckpointView = CheckpointView
   { circle :: MeshBasicMaterial
   , wall :: Mesh
   , wallMaterial :: MeshBasicMaterial
   }
 
--- | What one frame shows.
 data Frame = Frame
   { level :: Level
   , levelNumber :: Int
-  -- ^ Changes when a new level replaces the old one (a map reloaded in development).
+  -- ^ Changes when a new level replaces the old one.
   , eye :: Vec
   , yaw :: Double
   , pitch :: Double
   , target :: Maybe Int
-  -- ^ The crystal GA would fly to.
   , beamed :: Maybe Int
   , checkpoint :: Int
-  -- ^ The last checkpoint reached.
   , collected :: Set Int
   , sinceGa :: Maybe Double
-  -- ^ Seconds since the current GA started: the wand wiggles.
+  -- ^ Seconds since GA started (the wand wiggles).
   , gaReady :: Bool
-  -- ^ GA is off cooldown and has a use left: the wand's tip glows.
+  -- ^ GA is available: the wand's tip glows.
   }
 
--- | Sets up the renderer on the canvas. The level's meshes come with the first frame.
 setup :: JSVal -> IO Scene3D
 setup canvas = do
-  -- The context is made here so it can ask for a fast GPU and a low-latency
-  -- (desynchronized) canvas.
+  -- Made here to ask for a fast GPU and a desynchronized canvas.
   ctx <-
     call canvas "getContext" . ("webgl2" :: MisoString,)
       =<< object ["antialias" := True, "desynchronized" := True, "powerPreference" := ("high-performance" :: MisoString)]
@@ -148,7 +130,6 @@ setup canvas = do
 
   camera <- PerspectiveCamera.new (80, 16 / 9, 0.05, fogFar)
 
-  -- The wand is a child of the camera, so the camera joins the scene.
   add scene camera
   wand <- makeWand
   add camera wand.group
@@ -159,18 +140,15 @@ setup canvas = do
   levelView <- newIORef Nothing
   pure Scene3D{renderer, scene, camera, wand, beam, size, levelView}
 
--- | Builds the level's meshes into one group.
 buildLevel :: Int -> Level -> IO LevelView
 buildLevel shown level = do
   group <- new Group "Group" ()
-  -- The level: one merged mesh per material, built from the collision polygons.
+  -- One merged mesh per material.
   forM_ [minBound .. maxBound] $ \m -> do
     let faces = concat [polyFaces s.poly | s <- level.solids, s.material == m]
     unless (null faces) $ add group =<< polygonMesh faces =<< solidMaterial m
   forM_ level.killZones $ \k -> add group =<< polygonMesh (polyFaces k.poly) =<< basic red 0.35
-  -- The crystals: not solid, drawn from the same diamond the targeting aims at.
-  -- One mesh per crystal (built around its centre, so it can wiggle in place),
-  -- and a soft glow around it for when it is the target.
+  -- One mesh per crystal (so it can wiggle) plus a target glow.
   let crystal = polyFaces (shapePoly (crystalShape (Crystal 0)))
   crystalMeshes <- forM level.crystals $ \b -> do
     m <- polygonMesh crystal =<< basic yellow 1
@@ -185,7 +163,6 @@ buildLevel shown level = do
     m <- sphere o.orbCentre o.orbRadius =<< basic (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) 0.9
     add group m
     pure m
-  -- Checkpoints: flat circles on the ground, the same circle the feet must land in.
   checkpointViews <- forM level.checkpoints $ \c -> do
     circle <- basic green 0.8
     (Material.depthWrite .= False) circle
@@ -200,7 +177,6 @@ buildLevel shown level = do
     pure CheckpointView{circle, wall, wallMaterial}
   pure LevelView{shown, meshes = group, orbMeshes, checkpointViews, crystalMeshes, crystals = map (.crystalPos) level.crystals}
 
--- | The view of the frame's level: the one already built, or a new one in place of the old.
 levelFor :: Scene3D -> Frame -> IO LevelView
 levelFor s f =
   readIORef s.levelView >>= \case
@@ -214,8 +190,7 @@ levelFor s f =
       writeIORef s.levelView (Just v)
       pure v
 
--- | Frees the GPU buffers of an object's geometries and materials, and its
--- children's, which three.js doesn't do by itself.
+-- | Frees the GPU buffers of an object and its children (three.js doesn't).
 dispose :: JSVal -> IO ()
 dispose o = do
   forM_ ["geometry", "material" :: MisoString] $ \k -> do
@@ -226,9 +201,7 @@ dispose o = do
 
 -- * Gruvbox dark
 
--- | Fog starts this far from the camera (metres) and is fully thick at 'fogFar'.
--- It is the sky's colour, so it hides the edge of the map; the camera stops
--- rendering at 'fogFar', where everything is already fully fogged.
+-- | Fog starts at 'fogNear' metres and is fully thick at 'fogFar', where rendering stops.
 fogNear, fogFar :: Double
 fogNear = 60
 fogFar = 220
@@ -281,18 +254,13 @@ basic colour opacity = new MeshBasicMaterial "MeshBasicMaterial" =<< object ["co
 
 solidMaterial :: Material -> IO MeshLambertMaterial
 solidMaterial = \case
-  -- Everything you can't stand on safely shows the floor's grid.
   Ground -> lambert 0xffffff . (: []) . ("map" :=) =<< gridTexture
-  -- Smooth and plain: nothing to grip.
   Slippery -> lambert 0x83a598 []
   where
     lambert :: Int -> [Field] -> IO MeshLambertMaterial
     lambert colour extra = new MeshLambertMaterial "MeshLambertMaterial" =<< object (["color" := colour, "flatShading" := True] ++ extra)
 
--- | The ground's pattern, to show distance: one tile is 10 m (the UVs are
--- world x and z over 10), with a line every 2 m and a brighter one every 10 m.
--- Gruvbox bg0_soft, bg1 and bg2: kept close together so the grid stays subtle.
--- Mipmaps and anisotropy keep it from shimmering in the distance.
+-- | The ground grid: a 10 m tile with a line every 2 m and a brighter one every 10 m.
 gridTexture :: IO CanvasTexture
 gridTexture = do
   tex <- canvasTexture 320 320 $ do
@@ -309,16 +277,14 @@ gridTexture = do
       Canvas.fillStyle (Canvas.color (hex colour))
       mapM_ Canvas.fillRect rects
 
--- | A mesh of convex polygons (fanned into triangles), with flat face normals.
+-- | A mesh of convex polygons, with flat face normals.
 polygonMesh :: (Material.Material m) => [[Vec]] -> m -> IO Mesh
 polygonMesh faces mat = do
   let tris = [(n, [a, b, c]) | face@(a : rest) <- faces, let n = faceNormal face, (b, c) <- zip rest (drop 1 rest)]
       coords (V3 x y z) = [x, y, z]
       positions = concat [concatMap coords vs | (_, vs) <- tris]
       normals = concat [concat (replicate 3 (coords n)) | (n, _) <- tris]
-      -- Texture coordinates from the world position, one unit per 10 m,
-      -- projected along the axis the face looks along most, so the grid
-      -- lies square on walls as well as on the floor.
+      -- UVs from world position (10 m per unit) along the face's dominant axis.
       uvs = concat [project n v | (n, vs) <- tris, v <- vs]
       project n (V3 x y z)
         | abs n.y >= abs n.x && abs n.y >= abs n.z = [x / 10, -(z / 10)]
@@ -336,21 +302,19 @@ polygonMesh faces mat = do
 
 sphere :: (Material.Material m) => Vec -> Double -> m -> IO Mesh
 sphere centre r mat = do
-  -- Finely tessellated: these are trigger volumes, drawn as the sphere they trigger on.
   geo <- new BufferGeometry "SphereGeometry" (r, 32 :: Int, 20 :: Int)
   m <- Mesh.new (geo, mat)
   setPosition m centre
   pure m
 
--- | A cylinder (tapered, maybe open-ended) standing on the origin: bottom and top radius, height, sides.
+-- | A cylinder on the origin: bottom and top radius, height, sides.
 cylinder :: Bool -> Double -> Double -> Double -> Int -> IO BufferGeometry
 cylinder open bottom top height sides = do
   geo <- new BufferGeometry "CylinderGeometry" (top, bottom, height, sides, 1 :: Int, open)
   call_ geo "translate" (0 :: Double, height / 2, 0 :: Double)
   pure geo
 
--- | A camera-facing sprite with a round glow: a radial gradient through the
--- given colour stops, drawn additively.
+-- | A camera-facing additive sprite with a radial gradient through the colour stops.
 glowSprite :: [(Double, Color)] -> IO (Sprite, SpriteMaterial)
 glowSprite stops = do
   tex <- canvasTexture 128 128 $ do
@@ -363,17 +327,14 @@ glowSprite stops = do
   sprite <- new Sprite "Sprite" [mat]
   pure (sprite, mat)
 
--- | A faint yellow halo around a crystal, stretched vertically to match the
--- diamond. It depth-tests against the crystal, so it only shows around it.
+-- | A faint yellow halo around a crystal.
 crystalGlow :: IO Sprite
 crystalGlow = do
   (s, _) <- glowSprite [(0, rgba 250 189 47 0.4), (0.3, rgba 250 189 47 0.22), (1, rgba 250 189 47 0)]
   setScale s (V3 1.9 2.5 1)
   pure s
 
--- | The wall of an open cylinder standing on a checkpoint's circle: the
--- circle's colour at the bottom, fading upward to 10%. Short, so it just marks the
--- circle when the ground is seen at a low angle.
+-- | A short open cylinder on a checkpoint's edge, fading upward.
 fadingWall :: Double -> IO (Mesh, MeshBasicMaterial)
 fadingWall radius = do
   fade <- canvasTexture 4 64 $ do
@@ -387,7 +348,7 @@ fadingWall radius = do
   m <- Mesh.new (geo, mat)
   pure (m, mat)
 
--- | The beam: a unit open cylinder, stretched each frame from the wand's tip to the crystal.
+-- | The beam: a unit open cylinder, stretched each frame.
 makeBeam :: IO Mesh
 makeBeam = do
   geo <- new BufferGeometry "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
@@ -399,33 +360,28 @@ makeBeam = do
 
 -- * The wand
 
--- | A branchy stick with a glowing tip, coming in from the bottom-right
--- corner of the view, or the model in 'wandModel' when the site has one. It
--- lives in the camera's space.
+-- | A branchy stick with a glowing tip (or 'wandModel'), in camera space.
 data Wand = Wand
   { group :: Group
-  -- ^ The whole wand, at 'wandBase', turned by 'turn'.
   , wiggle :: Group
-  -- ^ The part that shakes when a GA starts.
+  -- ^ Shakes when a GA starts.
   , tip :: Sprite
-  -- ^ The glow on the tip, shown while GA is ready. The beam starts here.
+  -- ^ The tip glow; the beam starts here.
   , tipMaterial :: SpriteMaterial
   , tipAt :: IORef Vec
-  -- ^ Where the tip is, in the wand's own space: the top of the stick, or
-  -- the model's @Tip@.
+  -- ^ The tip, in the wand's space.
   , turn :: IORef Quaternion
   , glow :: IORef Double
-  -- ^ The tip glow's opacity: it fades in and out.
   }
 
--- | Where the wand is held, in the camera's space: just past the bottom-right corner.
+-- | Where the wand is held, in camera space.
 wandBase :: Vec
 wandBase = V3 0.82 (-0.52) (-0.55)
 
 wandLength :: Double
 wandLength = 0.62
 
--- | The wand's rotation with no target: reaching in toward the middle of the view.
+-- | The wand's rotation with no target.
 wandRest :: Quaternion
 wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
 
@@ -460,7 +416,7 @@ makeWand = do
         `orElse` call_ (jsg "console") "warn" [wandModel <> " didn't load, so the wand is the built-in stick." :: MisoString]
   pure wand
 
--- | The models the site has: web/build-site.sh lists them in models/list.json.
+-- | The models the site has (listed by web/build-site.sh).
 modelList :: IO [MisoString]
 modelList =
   ( do
@@ -469,20 +425,13 @@ modelList =
   )
     `orElse` pure []
 
--- | A wand made in Blender, exported as glTF binary. When the site has one,
--- it takes the built-in stick's place.
---
--- The model is held at its origin and points up (+Z in Blender, +Y once
--- exported). The glow and the beam start at the first object whose name
--- starts with @Tip@ (any case, so Blender's @Tip.001@ counts; an empty, say),
--- or at the top of the model if it has none. The model is scaled so that its
--- tip is 'wandLength' from where it is held: its size in Blender doesn't
--- matter. It is painted the built-in stick's brown, whatever its colours in
--- Blender.
+-- | A Blender wand (glTF binary), used instead of the fallback stick. It points up
+-- (+Z in Blender); the glow and beam start at the first object named @Tip*@
+-- (any case), else the top. It is scaled to 'wandLength' and painted stick-brown.
 wandModel :: MisoString
 wandModel = "models/wand.glb"
 
--- | Loads 'wandModel' and swaps it in for the stick. Throws when it can't.
+-- | Loads 'wandModel' in place of the stick. Throws on failure.
 useModel :: Wand -> MeshLambertMaterial -> Mesh -> IO ()
 useModel wand wood stick = do
   loader <- Web.new "GLTFLoader" ()
@@ -508,29 +457,26 @@ useModel wand wood stick = do
   scaleField <- model ! "scale"
   call_ scaleField "setScalar" [scale]
   call_ wand.wiggle "add" [model]
-  -- The glow moves from the stick to the model's tip.
   add wand.wiggle wand.tip
   setPosition wand.tip (scale *^ tipAt)
   writeIORef wand.tipAt (scale *^ tipAt)
   call_ wand.wiggle "remove" . (: []) =<< toJSVal stick
 
--- | A three.js object and everything under it.
 descendants :: JSVal -> IO [JSVal]
 descendants o = do
   children :: [JSVal] <- fromJSValUnchecked =<< o ! "children"
   (o :) . concat <$> mapM descendants children
 
--- | A three.js object, for classes three.hs has no type for.
+-- | A three.js object of a class three.hs has no type for.
 newThree :: (DSL.ToArgs args) => MisoString -> args -> IO JSVal
 newThree name args = do
   constr <- jsg "THREE" >>= (! name)
   DSL.new constr args
 
--- | A three.js @Vector3@.
 vec3 :: JSVal -> IO Vec
 vec3 v = V3 <$> get v "x" <*> get v "y" <*> get v "z"
 
--- | Eases a value a quarter of the way toward a goal: the wand's motion and glow take a few frames.
+-- | Eases a value a quarter of the way toward a goal.
 ease :: IORef a -> (a -> a -> Double -> a) -> a -> IO a
 ease ref towards goal = atomicModifyIORef' ref (\v -> let v' = towards v goal 0.25 in (v', v'))
 
@@ -538,7 +484,6 @@ ease ref towards goal = atomicModifyIORef' ref (\v -> let v' = towards v goal 0.
 
 draw :: Scene3D -> Frame -> IO ()
 draw s f = do
-  -- Follow the window size.
   w <- get (jsg "window") "innerWidth"
   h <- get (jsg "window") "innerHeight"
   old <- readIORef s.size
@@ -554,8 +499,7 @@ draw s f = do
   setQuaternion s.camera view
 
   forM_ (zip [0 ..] lv.orbMeshes) $ \(i, m) -> setVisible m (not (Set.member i f.collected))
-  -- The next checkpoint is bright, the current one softer, the rest gray.
-  -- Old ones are ground now: gray, with no wall.
+  -- Next checkpoint bright, current softer, old ones gray with no wall.
   forM_ (zip [0 ..] lv.checkpointViews) $ \(i, cp) -> do
     let (colour, opacity, wallOpacity) =
           if
@@ -569,31 +513,26 @@ draw s f = do
       (Material.opacity .= o) mat
     setVisible cp.wall (wallOpacity > 0)
 
-  -- The wand wiggles for a moment when a GA starts, and the target's crystal
-  -- wiggles with it, in step, as if the wand moved it.
+  -- The wand and the target crystal wiggle together when a GA starts.
   let wiggle = maybe 0 (\t -> if t < 0.45 then sin (t * 45) * 0.3 * (1 - t / 0.45) else 0) f.sinceGa
       crystal = (lv.crystals !?)
   wiggleRot <- s.wand.wiggle ! "rotation"
   setField wiggleRot "z" wiggle
   forM_ (zip [0 ..] lv.crystalMeshes) $ \(i, (m, glow)) -> do
     let targeted = f.target == Just i
-    -- A faint glow appears around the target.
     setVisible glow targeted
     rot <- m ! "rotation"
     setField rot "z" (if targeted then wiggle * 1.6 else 0)
 
-  -- The tip glows while GA is ready.
   glow <- ease s.wand.glow (\a b t -> a + (b - a) * t) (if f.gaReady then 1 else 0)
   (Material.opacity .= glow) s.wand.tipMaterial
   setVisible s.wand.tip (glow > 0.01)
 
-  -- The wand turns to point at the target, or back to rest.
   let toView p = rotate (conjugate view) (p - f.eye)
       aim = maybe wandRest (\b -> fromUnitVectors up (normalize (toView b - wandBase))) (crystal =<< f.target)
   turn <- ease s.wand.turn slerp aim
   setQuaternion s.wand.group turn
 
-  -- The beam, from the wand's tip to the beamed crystal.
   case crystal =<< f.beamed of
     Just b -> do
       tipAt <- readIORef s.wand.tipAt

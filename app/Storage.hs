@@ -1,7 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | What the game remembers between page loads, in the browser's local
--- storage: the settings, and the best time of each map.
+-- | What the game remembers between visits: settings and best times per map.
 module Storage (
   Settings (..),
   loadSettings,
@@ -17,7 +16,6 @@ import Mparkour.Sim (TargetPriority)
 import Text.Read (readMaybe)
 import Web qualified
 
--- | What the pause menu changes.
 data Settings = Settings
   { sensitivity :: Double
   , priority :: TargetPriority
@@ -25,15 +23,13 @@ data Settings = Settings
   }
   deriving stock (Show, Read)
 
--- | The stored settings; nothing if there are none, or they can't be read
--- (say, after the settings changed shape).
+-- | The stored settings, if present and readable.
 loadSettings :: IO (Maybe Settings)
 loadSettings = (readMaybe . fromMisoString =<<) <$> getItem "mparkour.settings"
 
 saveSettings :: Settings -> IO ()
 saveSettings = setItem "mparkour.settings" . ms . show
 
--- | The best time in seconds on a map, by the map's name.
 loadBest :: MisoString -> IO (Maybe Double)
 loadBest name = (readMaybe . fromMisoString =<<) <$> getItem (bestKey name)
 
@@ -43,8 +39,7 @@ saveBest name = setItem (bestKey name) . ms . show
 bestKey :: MisoString -> MisoString
 bestKey name = "mparkour.best." <> name
 
--- | Local storage is missing or full in some browsers (private windows,
--- files): then nothing is remembered, and the game goes on.
+-- | Local storage can be unavailable (private windows, files): then nothing is remembered.
 getItem :: MisoString -> IO (Maybe MisoString)
 getItem k = (`Web.orElse` pure Nothing) $ do
   storage <- jsg "localStorage"
