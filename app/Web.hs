@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | A few helpers over miso's JS DSL ("Miso.DSL"), so the rest of the app can
@@ -5,6 +6,7 @@ talk to browser APIs in Haskell instead of embedded JavaScript.
 -}
 module Web (
   -- * Objects
+  jsg,
   Field (..),
   object,
   new,
@@ -30,11 +32,30 @@ import Control.Monad (void)
 import Control.Monad.Reader (ask, liftIO, runReaderT)
 import Foreign.StablePtr (newStablePtr)
 import Miso.Canvas (Canvas, Gradient)
-import Miso.DSL hiding (call, new, (!!))
+import Miso.DSL hiding (call, jsg, new, (!!))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
 import THREE.CanvasTexture (CanvasTexture (..))
 import THREE.Internal qualified as THREE
+
+{- | A global, such as @window@ or @document@. Unlike miso's 'DSL.jsg', this
+doesn't go through miso's top-level handle for @globalThis@: in the -O2
+build the garbage collector frees that handle while the game still uses
+it, and every later lookup then reads garbage (the game froze right after
+Play).
+-}
+jsg :: MisoString -> IO JSVal
+jsg name = do
+  g <- globalThis
+  g ! name
+
+#ifdef wasm32_HOST_ARCH
+foreign import javascript unsafe "return globalThis" globalThis :: IO JSVal
+#else
+-- Native builds (for HLS and the linters) never run the app.
+globalThis :: IO JSVal
+globalThis = pure DSL.global
+#endif
 
 -- | One field of a JS object literal: @\"opacity\" := 0.8@.
 data Field = forall a. (ToJSVal a) => MisoString := a
