@@ -24,5 +24,6 @@ without its file the game draws its own.
 6. Save it here as `web/models/wand.glb`.
 
 Then `git add web/models/wand.glb` (Nix only sees files git knows about) and
-`nix run`. If the wand is still the stick, the browser console says the model
-didn't load.
+`nix run`. If the wand is still the stick, check that `wand.glb` is in
+`models/list.json` of the built site; if it is, the browser console says the
+model didn't load.

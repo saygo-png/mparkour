@@ -28,7 +28,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Miso.CSS.Color (Color, hex, rgba)
 import Miso.Canvas qualified as Canvas
-import Miso.DSL (JSVal, ToJSVal (..), await, isUndefined, jsg, setField, (!))
+import Miso.DSL (FromJSVal (..), JSVal, ToJSVal (..), isUndefined, jsg, setField, (!))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
 import Mparkour.Geometry
@@ -402,10 +402,21 @@ makeWand = do
   setPosition group wandBase
   setQuaternion group wandRest
   wand <- Wand group wiggle tip tipMaterial <$> newIORef (V3 0 wandLength 0) <*> newIORef wandRest <*> newIORef 0
-  background $
-    useModel wand main
-      `orElse` call_ (jsg "console") "info" ["No wand model at " <> wandModel <> " (or it didn't load), so the wand is the built-in stick." :: MisoString]
+  background $ do
+    models <- modelList
+    when ("wand.glb" `elem` models) $
+      useModel wand main
+        `orElse` call_ (jsg "console") "warn" [wandModel <> " didn't load, so the wand is the built-in stick." :: MisoString]
   pure wand
+
+-- | The models the site has: web/build-site.sh lists them in models/list.json.
+modelList :: IO [MisoString]
+modelList =
+  ( do
+      response <- await =<< call (jsg "window") "fetch" ["models/list.json" :: MisoString]
+      fromJSValUnchecked =<< await =<< call response "json" ()
+  )
+    `orElse` pure []
 
 -- | A wand made in Blender, exported as glTF binary. When the site has one,
 -- it takes the built-in stick's place.
@@ -418,8 +429,7 @@ makeWand = do
 wandModel :: MisoString
 wandModel = "models/wand.glb"
 
--- | Loads 'wandModel' and swaps it in for the stick. Throws when there is no
--- model.
+-- | Loads 'wandModel' and swaps it in for the stick. Throws when it can't.
 useModel :: Wand -> Mesh -> IO ()
 useModel wand stick = do
   loader <- Web.new "GLTFLoader" ()
