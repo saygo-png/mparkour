@@ -39,13 +39,18 @@
     </style>
   </head>
   <body>
+    <!-- three.js add-ons import "three". -->
+    <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
     <script type="module">
       // three.hs (the game's three.js bindings) uses the global THREE.
-      import * as THREE from "./vendor/three/three.module.js";
+      import * as THREE from "three";
+      // Loads the wand model, web/models/wand.glb (app/Render.hs).
+      import { GLTFLoader } from "./vendor/three/addons/loaders/GLTFLoader.js";
       import { WASI, OpenFile, File, ConsoleStdout } from "./vendor/browser_wasi_shim/index.js";
       import jsffi from "./ghc_wasm_jsffi.js";
 
       globalThis.THREE = THREE;
+      globalThis.GLTFLoader = GLTFLoader;
 
       // Standard GHC wasm JSFFI loader; `start` is the game's `main`.
       const stdio = [new OpenFile(new File([])), ConsoleStdout.lineBuffered(console.log), ConsoleStdout.lineBuffered(console.error)];

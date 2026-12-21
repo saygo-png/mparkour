@@ -28,7 +28,8 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Miso.CSS.Color (Color, hex, rgba)
 import Miso.Canvas qualified as Canvas
-import Miso.DSL (JSVal, ToJSVal (..), jsg, setField, (!))
+import Miso.DSL (JSVal, ToJSVal (..), await, isUndefined, jsg, setField, (!))
+import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
 import Mparkour.Geometry
 import Mparkour.Level
@@ -59,6 +60,7 @@ import THREE.SpriteMaterial (SpriteMaterial (..))
 import THREE.WebGLRenderer (WebGLRenderer (..))
 import THREE.WebGLRenderer qualified as WebGLRenderer
 import Web hiding (new)
+import Web qualified
 
 -- three.hs leaves these out: a group and a sprite are objects in the scene too.
 instance EventDispatcher Group
@@ -347,7 +349,8 @@ makeBeam = do
 -- * The wand
 
 -- | A branchy stick with a glowing tip, coming in from the bottom-right
--- corner of the view. It lives in the camera's space.
+-- corner of the view, or the model in 'wandModel' when the site has one. It
+-- lives in the camera's space.
 data Wand = Wand
   { group :: Group
   -- ^ The whole wand, at 'wandBase', turned by 'turn'.
@@ -356,6 +359,9 @@ data Wand = Wand
   , tip :: Sprite
   -- ^ The glow on the tip, shown while GA is ready. The beam starts here.
   , tipMaterial :: SpriteMaterial
+  , tipAt :: IORef Vec
+  -- ^ Where the tip is, in the wand's own space: the top of the stick, or
+  -- the model's @Tip@.
   , turn :: IORef Quaternion
   , glow :: IORef Double
   -- ^ The tip glow's opacity: it fades in and out.
@@ -395,7 +401,63 @@ makeWand = do
   add main tip
   setPosition group wandBase
   setQuaternion group wandRest
-  Wand group wiggle tip tipMaterial <$> newIORef wandRest <*> newIORef 0
+  wand <- Wand group wiggle tip tipMaterial <$> newIORef (V3 0 wandLength 0) <*> newIORef wandRest <*> newIORef 0
+  background $
+    useModel wand main
+      `orElse` call_ (jsg "console") "info" ["No wand model at " <> wandModel <> " (or it didn't load), so the wand is the built-in stick." :: MisoString]
+  pure wand
+
+-- | A wand made in Blender, exported as glTF binary. When the site has one,
+-- it takes the built-in stick's place.
+--
+-- The model is held at its origin and points up (+Z in Blender, +Y once
+-- exported). The glow and the beam start at the object named @Tip@ (an
+-- empty, say), or at the top of the model if it has none. The model is
+-- scaled so that its tip is 'wandLength' from where it is held: its size in
+-- Blender doesn't matter.
+wandModel :: MisoString
+wandModel = "models/wand.glb"
+
+-- | Loads 'wandModel' and swaps it in for the stick. Throws when there is no
+-- model.
+useModel :: Wand -> Mesh -> IO ()
+useModel wand stick = do
+  loader <- Web.new "GLTFLoader" ()
+  model <- (! "scene") =<< await =<< call loader "loadAsync" [wandModel]
+  call_ model "updateMatrixWorld" [True]
+  marker <- call model "getObjectByName" ["Tip" :: MisoString]
+  hasMarker <- not <$> isUndefined marker
+  tipAt <-
+    if hasMarker
+      then do
+        p <- call (marker ! "position") "clone" ()
+        vec3 =<< call marker "getWorldPosition" [p]
+      else do
+        box <- newThree "Box3" ()
+        call_ box "setFromObject" [model]
+        V3 lx _ lz <- vec3 =<< box ! "min"
+        V3 hx hy hz <- vec3 =<< box ! "max"
+        pure (V3 ((lx + hx) / 2) hy ((lz + hz) / 2))
+  let len = norm tipAt
+      scale = if len > 1e-6 then wandLength / len else 1
+  scaleField <- model ! "scale"
+  call_ scaleField "setScalar" [scale]
+  call_ wand.wiggle "add" [model]
+  -- The glow moves from the stick to the model's tip.
+  add wand.wiggle wand.tip
+  setPosition wand.tip (scale *^ tipAt)
+  writeIORef wand.tipAt (scale *^ tipAt)
+  call_ wand.wiggle "remove" . (: []) =<< toJSVal stick
+
+-- | A three.js object, for classes three.hs has no type for.
+newThree :: (DSL.ToArgs args) => MisoString -> args -> IO JSVal
+newThree name args = do
+  constr <- jsg "THREE" >>= (! name)
+  DSL.new constr args
+
+-- | A three.js @Vector3@.
+vec3 :: JSVal -> IO Vec
+vec3 v = V3 <$> get v "x" <*> get v "y" <*> get v "z"
 
 -- | Eases a value a quarter of the way toward a goal: the wand's motion and glow take a few frames.
 ease :: IORef a -> (a -> a -> Double -> a) -> a -> IO a
@@ -462,7 +524,8 @@ draw s f = do
   -- The beam, from the wand's tip to the beamed crystal.
   case crystal =<< f.beamed of
     Just b -> do
-      let tipInView = wandBase + rotate turn (rotate (axisAngle (V3 0 0 1) wiggle) (V3 0 wandLength 0))
+      tipAt <- readIORef s.wand.tipAt
+      let tipInView = wandBase + rotate turn (rotate (axisAngle (V3 0 0 1) wiggle) tipAt)
           from = f.eye + rotate view tipInView
           d = b - from
           len = norm d

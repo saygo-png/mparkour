@@ -47,7 +47,7 @@ main = do
   bundle <-
     T.pack
       <$> readCreateProcess
-        (proc "esbuild" ["--bundle", "--format=esm", "--minify", "--log-level=warning"]){cwd = Just site}
+        (proc "esbuild" ["--bundle", "--format=esm", "--minify", "--log-level=warning", "--alias:three=./vendor/three/three.module.js"]){cwd = Just site}
         (T.unpack entry)
   files <- embedded site
   let page =
@@ -96,7 +96,7 @@ embedded site = Map.fromList <$> walk site
       here <- forM [(path, t) | path <- paths, path `notElem` dirs, Just t <- [lookup (takeExtension path) types]] $ \(path, t) ->
         (makeRelative site path,) . File t <$> BS.readFile path
       (here <>) . concat <$> mapM walk dirs
-    types = [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg")]
+    types = [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"), (".glb", "model/gltf-binary")]
 
 -- | Runs before the game: answers its fetches of the embedded files.
 shim :: Map.Map FilePath File -> Text
@@ -106,8 +106,12 @@ shim files =
     <> ";\n"
     <> """
        const realFetch = globalThis.fetch;
+       // The game fetches by path, three.js by Request: both are looked up
+       // by their URL relative to the page.
+       const page = new URL(".", document.baseURI).href;
        globalThis.fetch = async (input, init) => {
-         const file = typeof input === "string" && files[input.replace(/^\\.\\//, "")];
+         const url = new URL(input instanceof Request ? input.url : input, document.baseURI).href;
+         const file = url.startsWith(page) && files[url.slice(page.length)];
          if (!file) return realFetch(input, init);
          const bytes = Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0));
          return new Response(bytes, { headers: { "Content-Type": file.type } });
