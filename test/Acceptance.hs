@@ -692,25 +692,42 @@ sectionClears course i events = do
 
 -- | TrenchBroom's default brush: a 128 x 128 x 32 unit box around the origin.
 defaultBrush :: String -> String
-defaultBrush tex =
+defaultBrush tex = boxBrush tex (-64, -64, -16) (64, 64, 16)
+
+-- | A box between two corners, in map units, written the way TrenchBroom writes it.
+boxBrush :: String -> (Int, Int, Int) -> (Int, Int, Int) -> String
+boxBrush tex (x0, y0, z0) (x1, y1, z1) =
   unlines
-    [ "{"
-    , "( -64 -64 -16 ) ( -64 -63 -16 ) ( -64 -64 -15 ) " <> tex <> " 0 0 0 1 1"
-    , "( -64 -64 -16 ) ( -64 -64 -15 ) ( -63 -64 -16 ) " <> tex <> " 0 0 0 1 1"
-    , "( -64 -64 -16 ) ( -63 -64 -16 ) ( -64 -63 -16 ) " <> tex <> " 0 0 0 1 1"
-    , "( 64 64 16 ) ( 64 65 16 ) ( 65 64 16 ) " <> tex <> " 0 0 0 1 1"
-    , "( 64 64 16 ) ( 65 64 16 ) ( 64 64 17 ) " <> tex <> " 0 0 0 1 1"
-    , "( 64 64 16 ) ( 64 64 17 ) ( 64 65 16 ) " <> tex <> " 0 0 0 1 1"
-    , "}"
-    ]
+    ( ["{"]
+        ++ [ unwords ["(" <> p a <> ")", "(" <> p b <> ")", "(" <> p c <> ")", tex, "0 0 0 1 1"]
+           | (a, b, c) <-
+               [ ((x0, y0, z0), (x0, y0 + 1, z0), (x0, y0, z0 + 1))
+               , ((x0, y0, z0), (x0, y0, z0 + 1), (x0 + 1, y0, z0))
+               , ((x0, y0, z0), (x0 + 1, y0, z0), (x0, y0 + 1, z0))
+               , ((x1, y1, z1), (x1, y1 + 1, z1), (x1 + 1, y1, z1))
+               , ((x1, y1, z1), (x1 + 1, y1, z1), (x1, y1, z1 + 1))
+               , ((x1, y1, z1), (x1, y1, z1 + 1), (x1, y1 + 1, z1))
+               ]
+           ]
+        ++ ["}"]
+    )
+  where
+    p (x, y, z) = " " <> unwords (map show [x, y, z]) <> " "
 
 -- | A map with the given brushes in worldspawn, one checkpoint, and more entities.
 testMap :: [String] -> [String] -> String
 testMap brushes more =
-  unlines (["// Game: mparkour", "{", "\"classname\" \"worldspawn\"", "\"name\" \"Test\""] ++ brushes ++ ["}", entity [("classname", "checkpoint"), ("number", "1"), ("origin", "0 0 0")]] ++ more)
+  unlines (["// Game: mparkour", "{", "\"classname\" \"worldspawn\"", "\"name\" \"Test\""] ++ brushes ++ ["}", start] ++ more)
+  where
+    -- The first checkpoint: a circle of radius 1 at the origin.
+    start = entityWith [("classname", "checkpoint"), ("number", "1")] [boxBrush "mparkour/checkpoint" (-32, -32, 0) (32, 32, 8)]
 
 entity :: [(String, String)] -> String
-entity kvs = unlines (["{"] ++ ["\"" <> k <> "\" \"" <> v <> "\"" | (k, v) <- kvs] ++ ["}"])
+entity kvs = entityWith kvs []
+
+-- | An entity with brushes.
+entityWith :: [(String, String)] -> [String] -> String
+entityWith kvs brushes = unlines (["{"] ++ ["\"" <> k <> "\" \"" <> v <> "\"" | (k, v) <- kvs] ++ brushes ++ ["}"])
 
 parsed :: String -> IO Level
 parsed = either assertFailure pure . parseMap
@@ -736,17 +753,19 @@ mapEntities = do
     parsed
       ( testMap
           [defaultBrush "mparkour/slippery"]
-          [ entity [("classname", "checkpoint"), ("number", "2"), ("origin", "0 -320 0"), ("radius", "4"), ("ga", "unlimited"), ("hint", "Go")]
+          [ entityWith [("classname", "checkpoint"), ("number", "2"), ("ga", "unlimited"), ("hint", "Go")] [boxBrush "mparkour/checkpoint" (-128, -448, 0) (128, -192, 8)]
           , entity [("classname", "crystal"), ("origin", "32 -160 128")]
-          , entity [("classname", "orb_required"), ("origin", "0 -160 256"), ("checkpoint", "2")]
-          , entity [("classname", "orb_refresh"), ("origin", "0 -160 256"), ("radius", "0.5")]
-          , "{\n\"classname\" \"trigger_kill\"\n" <> defaultBrush "mparkour/kill" <> "}"
+          , entityWith [("classname", "orb_required"), ("checkpoint", "2")] [boxBrush "mparkour/orb" (-48, -208, 208) (48, -112, 304)]
+          , entityWith [("classname", "orb_refresh")] [boxBrush "mparkour/orb" (-16, -176, 240) (16, -144, 272)]
+          , entityWith [("classname", "trigger_kill")] [defaultBrush "mparkour/kill"]
           ]
       )
   assertEqual "material" [Slippery] (map (.material) level.solids)
-  assertEqual "checkpoints" [(V3 0 0 0, 2.8, Uses 1), (V3 0 0 10, 4, Unlimited)] [(c.cpCentre, c.cpRadius, c.cpGa) | c <- level.checkpoints]
+  -- A checkpoint's circle is on its brush's bottom, as wide as the brush.
+  assertEqual "checkpoints" [(V3 0 0 0, 1, Uses 1, ""), (V3 0 0 10, 4, Unlimited, "Go")] [(c.cpCentre, c.cpRadius, c.cpGa, c.cpHint) | c <- level.checkpoints]
   assertEqual "crystals" [V3 1 4 5] (map (.crystalPos) level.crystals)
-  assertEqual "orbs" [(RequiredFor 1, 1.5), (Refresh, 0.5)] [(o.orbKind, o.orbRadius) | o <- level.orbs]
+  -- An orb is the sphere in the middle of its brush.
+  assertEqual "orbs" [(RequiredFor 1, V3 0 8 5, 1.5), (Refresh, V3 0 8 5, 0.5)] [(o.orbKind, o.orbCentre, o.orbRadius) | o <- level.orbs]
   assertEqual "kill zones" 1 (length level.killZones)
   assertEqual "name" "Test" level.levelName
 
@@ -761,7 +780,8 @@ mapErrors = do
   let fails what src want = case parseMap src of
         Left err -> assertBool (what <> ": " <> err) (want `isInfixOf` err)
         Right _ -> assertFailure (what <> " was accepted")
-  fails "a gap in the numbers" (testMap [] [entity [("classname", "checkpoint"), ("number", "3"), ("origin", "0 0 0")]]) "line 12: checkpoints"
+  fails "a gap in the numbers" (testMap [] [entityWith [("classname", "checkpoint"), ("number", "3")] [defaultBrush "x"]]) "line 20: checkpoints must be numbered"
+  fails "a checkpoint without a brush" (testMap [] [entity [("classname", "checkpoint"), ("number", "2")]]) "needs a brush"
   fails "an unknown entity" (testMap [] [entity [("classname", "monster_ogre"), ("origin", "0 0 0")]]) "monster_ogre"
   fails "an open brush" (testMap [unlines (take 4 (lines (defaultBrush "x"))) <> "}"] []) "line 5"
   fails "a missing brace" "{\n\"classname\" \"worldspawn\"\n" "doesn't end"
