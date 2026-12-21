@@ -1,15 +1,20 @@
 cabal-version: 3.0
-name:          mparkour
-version:       0
-build-type:    Simple
-author:        saygo-png
-maintainer:    saygo-png <saygo.mail@proton.me>
+name: mparkour
+version: 0
+build-type: Simple
+author: saygo-png
+maintainer: saygo-png <saygo.mail@proton.me>
 
 common common-options
-  default-language:   GHC2024
+  default-language: GHC2024
   ghc-options:
-    -Wall -Wcompat -Widentities -Wincomplete-uni-patterns
-    -Wincomplete-record-updates -Wredundant-constraints -Wno-x-partial
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-uni-patterns
+    -Wincomplete-record-updates
+    -Wredundant-constraints
+    -Wno-x-partial
 
   default-extensions:
     LambdaCase
@@ -20,8 +25,8 @@ common common-options
 -- The game's rules: the pure sim, geometry and levels. No miso or JS here, so
 -- it builds natively for the tests as well as for wasm.
 library
-  import:          common-options
-  hs-source-dirs:  src
+  import: common-options
+  hs-source-dirs: src
   exposed-modules:
     Mparkour.Config
     Mparkour.Course
@@ -31,14 +36,14 @@ library
     Mparkour.Sim
 
   build-depends:
-    , base        >=4.18  && <5
-    , containers  >=0.6   && <0.9
+    base >=4.18 && <5,
+    containers >=0.6 && <0.9,
 
 -- The browser game: a miso app around the sim, rendering with three.js.
 executable mparkour
-  import:         common-options
+  import: common-options
   hs-source-dirs: app
-  main-is:        Main.hs
+  main-is: Main.hs
   other-modules:
     Input
     Render
@@ -46,33 +51,38 @@ executable mparkour
     Web
 
   build-depends:
-    , base
-    , containers
-    , miso        ^>=1.14
-    , mparkour
-    , mtl
-    , random
-    , three
+    base,
+    containers,
+    miso ^>=1.14,
+    mparkour,
+    mtl,
+    random,
+    three,
 
   -- In the browser it's a wasm module whose exported `start` (Main.main)
   -- web/index.html calls. Native builds are for HLS.
   if arch(wasm32)
     ghc-options:
-      -no-hs-main -optl-mexec-model=reactor "-optl-Wl,--export=start"
+      -no-hs-main
+      -optl-mexec-model=reactor
+      "-optl-Wl,--export=start"
 
 -- The acceptance tests of AGENTS.md section 8, run natively.
 test-suite acceptance
-  import:         common-options
-  type:           exitcode-stdio-1.0
+  import: common-options
+  type: exitcode-stdio-1.0
   hs-source-dirs: test
-  main-is:        Acceptance.hs
-  other-modules:  CourseRuns
-
+  main-is: Acceptance.hs
+  other-modules: CourseRuns
   -- Tasty runs the tests on every core.
-  ghc-options:    -threaded -rtsopts -with-rtsopts=-N
+  ghc-options:
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
   build-depends:
-    , base
-    , containers
-    , mparkour
-    , tasty        >=1.4
-    , tasty-hunit  >=0.10
+    base,
+    containers,
+    mparkour,
+    tasty >=1.4,
+    tasty-hunit >=0.10,
