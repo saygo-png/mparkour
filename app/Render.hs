@@ -13,7 +13,7 @@ module Render (
 import Control.Monad (forM, forM_, unless, when)
 import Data.Char (toLower)
 import Data.IORef
-import Data.List (isPrefixOf, (!?))
+import Data.List (isPrefixOf)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Miso.CSS.Color (Color, hex, rgba)
@@ -45,9 +45,16 @@ data LevelView = LevelView
   , meshes :: Group
   , orbMeshes :: [Mesh]
   , checkpointViews :: [CheckpointView]
-  , crystalMeshes :: [(Mesh, Sprite)]
-  -- ^ Each crystal and its target glow.
-  , crystals :: [Vec]
+  , crystalViews :: [CrystalView]
+  }
+
+-- | One of the places the crystal can be.
+data CrystalView = CrystalView
+  { at :: Vec
+  , mesh :: Mesh
+  , paint :: MeshBasicMaterial
+  , halo :: Sprite
+  -- ^ The target glow.
   }
 
 data CheckpointView = CheckpointView
@@ -63,8 +70,11 @@ data Frame = Frame
   , eye :: Vec
   , yaw :: Double
   , pitch :: Double
-  , target :: Maybe Int
-  , beamed :: Maybe Int
+  , crystals :: [Vec]
+  -- ^ The active ones: yellow, the others gray.
+  , target :: Maybe Vec
+  -- ^ Where GA is flying, or would if pressed.
+  , beamed :: Maybe Vec
   , checkpoint :: Int
   , collected :: Set Int
   , sinceGa :: Maybe Double
@@ -113,15 +123,14 @@ buildLevel shown level = do
     unless (null faces) $ add group =<< polygonMesh faces =<< solidMaterial m
   forM_ level.killZones $ \k -> add group =<< polygonMesh (polyFaces k.poly) =<< basic red 0.35
   -- One mesh per crystal (so it can wiggle) plus a target glow.
-  let crystal = polyFaces (shapePoly (crystalShape (Crystal 0)))
-  crystalMeshes <- forM level.crystals $ \b -> do
-    m <- polygonMesh crystal =<< basic yellow 1
-    setPosition m b.crystalPos
-    glow <- crystalGlow
-    setVisible glow False
-    add m glow
-    add group m
-    pure (m, glow)
+  crystalViews <- forM level.crystals $ \c -> do
+    paint <- basic yellow 1
+    mesh <- polygonMesh (polyFaces (shapePoly (crystalShape 0))) paint
+    setPosition mesh c.crystalPos
+    halo <- crystalGlow
+    add mesh halo
+    add group mesh
+    pure CrystalView{at = c.crystalPos, mesh, paint, halo}
 
   orbMeshes <- forM level.orbs $ \o -> do
     m <- sphere o.orbCentre o.orbRadius =<< basic (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) 0.9
@@ -139,7 +148,7 @@ buildLevel shown level = do
     setPosition wall c.cpCentre
     add group wall
     pure CheckpointView{circle, wall, wallMaterial}
-  pure LevelView{shown, meshes = group, orbMeshes, checkpointViews, crystalMeshes, crystals = map (.crystalPos) level.crystals}
+  pure LevelView{shown, meshes = group, orbMeshes, checkpointViews, crystalViews}
 
 levelFor :: Scene3D -> Frame -> IO LevelView
 levelFor s f =
@@ -473,13 +482,15 @@ draw s f = do
 
   -- The wand and the target crystal wiggle together when a GA starts.
   let wiggle = maybe 0 (\t -> if t < 0.45 then sin (t * 45) * 0.3 * (1 - t / 0.45) else 0) f.sinceGa
-      crystal = (lv.crystals !?)
   wiggleRot <- s.wand.wiggle ! "rotation"
   setField wiggleRot "z" wiggle
-  forM_ (zip [0 ..] lv.crystalMeshes) $ \(i, (m, glow)) -> do
-    let targeted = f.target == Just i
-    setVisible glow targeted
-    rot <- m ! "rotation"
+  forM_ lv.crystalViews $ \c -> do
+    let active = c.at `elem` f.crystals
+        targeted = active && f.target == Just c.at
+    colour <- c.paint ^. Three.color
+    call_ colour "setHex" [if active then yellow else gray]
+    setVisible c.halo targeted
+    rot <- c.mesh ! "rotation"
     setField rot "z" (if targeted then wiggle * 1.6 else 0)
 
   glow <- ease s.wand.glow (\a b t -> a + (b - a) * t) (if f.gaReady then 1 else 0)
@@ -487,11 +498,11 @@ draw s f = do
   setVisible s.wand.tip (glow > 0.01)
 
   let toView p = rotate (conjugate view) (p - f.eye)
-      aim = maybe wandRest (\b -> fromUnitVectors up (normalize (toView b - wandBase))) (crystal =<< f.target)
+      aim = maybe wandRest (\b -> fromUnitVectors up (normalize (toView b - wandBase))) f.target
   turn <- ease s.wand.turn slerp aim
   setQuaternion s.wand.group turn
 
-  case crystal =<< f.beamed of
+  case f.beamed of
     Just b -> do
       tipAt <- readIORef s.wand.tipAt
       let tipInView = wandBase + rotate turn (rotate (axisAngle (V3 0 0 1) wiggle) tipAt)

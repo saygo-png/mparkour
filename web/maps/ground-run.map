@@ -427,32 +427,39 @@
 {
 "classname" "crystal"
 "origin" "64 512 128"
+"checkpoint" "1"
 }
 // entity 8
 {
 "classname" "crystal"
 "origin" "0 1408 144"
+"checkpoint" "2"
 }
 // entity 9
 {
 "classname" "crystal"
 "origin" "-128 2480 160"
+"checkpoint" "3"
 }
 // entity 10
 {
 "classname" "crystal"
 "origin" "-464 3424 432"
+"checkpoint" "3"
+"orbs" "1"
 "angle" "0"
 }
 // entity 11
 {
 "classname" "crystal"
 "origin" "-688 4688 160"
+"checkpoint" "4"
 }
 // entity 12
 {
 "classname" "crystal"
 "origin" "-592 5760 144"
+"checkpoint" "5"
 }
 // entity 13
 {
@@ -536,6 +543,7 @@
 {
 "classname" "crystal"
 "origin" "-142 6482 408"
+"checkpoint" "6"
 }
 // entity 17
 {
@@ -568,11 +576,13 @@
 {
 "classname" "crystal"
 "origin" "1358 -670 24"
+"checkpoint" "8"
 }
 // entity 19
 {
 "classname" "crystal"
 "origin" "-194 8690 264"
+"checkpoint" "7"
 }
 // entity 20
 {

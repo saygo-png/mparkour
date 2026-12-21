@@ -17,18 +17,20 @@ nix flake check      # the acceptance tests, the end-to-end test, hlint and stan
 Controls: mouse to look, `WASD` to move, hold `Shift` for GA (to the crystal under
 the crosshair, or the beamed one), `Space` to jump (in GA: slingshot where you
 look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
-beam a crystal, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
+beam the crystal, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
 restart the run, `Esc` to pause. Holding `Shift` with nothing targeted starts
-GA as soon as a crystal comes under the crosshair. Most sections allow one GA;
+GA as soon as the crystal comes under the crosshair. There is one crystal; it
+moves on when you reach a checkpoint or pick up a refresh orb, and the places it
+can be show in gray until free mode. Most sections allow one GA;
 refresh orbs give it back. On levels with unlimited GA, an ∞ shows next to
 the GA meter. Reaching the last checkpoint stops the timer and starts free
-mode: the ground no longer sends you back, deaths stop counting and GA is
-unlimited, until you restart the run.
+mode: the ground no longer sends you back, deaths stop counting, every crystal
+can be used and GA is unlimited, until you restart the run.
 
 **Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
 the sliders change the flight live. When it feels right, copy the values shown
-under them into `src/Mparkour/Config.hs` to make them the default. The menu sets the GA target
-priority and the mouse sensitivity.
+under them into `src/Mparkour/Config.hs` to make them the default. The menu also sets the
+mouse sensitivity.
 
 ## How it works
 
@@ -68,8 +70,8 @@ out of those rules, and the tests check that they do.
 
 **Exact colliders.** Every solid is a convex polyhedron built from one record
 (a brush from the map: the space inside its planes). The physics uses its exact signed distance; the renderer
-draws `polyFaces` of the same polyhedron. Crystals are not solid: GA stops short
-of them, and they never block a line of sight. Checkpoints are flat circles on
+draws `polyFaces` of the same polyhedron. The crystal is not solid: GA stops short
+of it, and it never blocks a line of sight. Checkpoints are flat circles on
 the ground, drawn as the circle your feet must land in; orbs are spheres.
 
 **The frame loop** (`app/Main.hs`). On each animation frame the app takes the

@@ -4,7 +4,6 @@ module Mparkour.Sim (
   Action (..),
   EventKind (..),
   Event (..),
-  TargetPriority (..),
 
   -- * State
   Ga (..),
@@ -24,6 +23,7 @@ module Mparkour.Sim (
   lookDir,
   centre,
   playerHeight,
+  activeCrystals,
   gaTarget,
   canGa,
   hasUse,
@@ -31,7 +31,7 @@ module Mparkour.Sim (
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Monad (guard, mfilter)
+import Control.Monad (mfilter)
 import Data.List (sortOn, (!?))
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Ord (Down (..))
@@ -62,15 +62,13 @@ data Event = Event
   }
   deriving stock (Show, Read, Eq)
 
--- | The "GA Target Priority" setting (6.4). Part of the run, since it changes outcomes.
-data TargetPriority = PreferBeam | PreferFacing | FacingOnly
-  deriving stock (Show, Read, Eq)
-
 -- * State
 
 -- | An active GA.
 data Ga = Ga
-  { gaCrystal :: Int
+  { gaGoal :: Vec
+  -- ^ Where the crystal was when GA started. GA flies here even if the crystal
+  --   moves on.
   , gaTime :: Double
   , gaCharge :: Double
   , gaUnseen :: Double
@@ -106,8 +104,9 @@ data PlayerState = PlayerState
   -- ^ Still holding GA since the launch: no air drain until release or landing.
   , bhopStored :: Bool
   -- ^ One stored landing jump (5.2): stored on safe ground, used by a jump.
-  , beam :: Maybe (Int, Double)
-  -- ^ The beamed crystal, and how long it has been out of sight or range.
+  , beam :: Maybe (Vec, Double)
+  -- ^ The beamed crystal, and how long it has been out of sight or range. The
+  --   beam stays attached when the crystal moves.
   , gaArmed :: Bool
   -- ^ GA pressed but not started: it starts once a target and cooldown allow.
   , gaLeft :: GaLimit
@@ -120,7 +119,6 @@ data PlayerState = PlayerState
   , deaths :: Int
   , orbNotice :: Maybe OrbNotice
   -- ^ Shown after landing in the next checkpoint without its required orbs.
-  , priority :: TargetPriority
   }
   deriving stock (Show, Eq)
 
@@ -138,8 +136,8 @@ data GameState = GameState
   }
   deriving stock (Show, Eq)
 
-newPlayer :: Level -> TargetPriority -> PlayerState
-newPlayer level prio =
+newPlayer :: Level -> PlayerState
+newPlayer level =
   respawn
     level
     PlayerState
@@ -164,11 +162,11 @@ newPlayer level prio =
       , finishedAt = Nothing
       , deaths = 0
       , orbNotice = Nothing
-      , priority = prio
       }
 
-newGame :: Level -> [TargetPriority] -> GameState
-newGame level prios = GameState{tick = 0, players = map (newPlayer level) prios}
+-- | A new game with a number of players.
+newGame :: Level -> Int -> GameState
+newGame level n = GameState{tick = 0, players = replicate n (newPlayer level)}
 
 -- | Back to the current checkpoint, with GA state and cooldown reset. Before
 -- the first checkpoint this also restarts the timer.
@@ -230,43 +228,42 @@ wishDir p = normOr 0 (axis Forward Back *^ forwardDir p + axis StrafeRight Straf
     axis a b = (if Set.member a p.held then 1 else 0) - (if Set.member b p.held then 1 else 0)
     right = V3 (cos p.yaw) 0 (-(sin p.yaw))
 
-crystalCentre :: Level -> Int -> Maybe Vec
-crystalCentre level i = (.crystalPos) <$> level.crystals !? i
+-- | The crystals the player can use: the one at the latest place whose turn has
+-- come, or in free mode all of them.
+activeCrystals :: Level -> PlayerState -> [Vec]
+activeCrystals level p
+  | isJust p.finishedAt = map (.crystalPos) level.crystals
+  | otherwise = map (.crystalPos) . take 1 $ sortOn (Down . (.crystalTurn)) [c | c <- level.crystals, c.crystalTurn <= now]
+  where
+    now = Turn p.checkpoint (length [() | (i, o) <- zip [0 ..] level.orbs, o.orbKind == Refresh, Set.member i p.collected])
 
 -- | Nothing solid between two points.
 lineOfSight :: Level -> Vec -> Vec -> Bool
 lineOfSight level from to = not (any (segmentHitsPoly from to . (.poly)) level.solids)
 
--- | The crystal nearest the crosshair in the facing cone, in range and in sight.
-facingTarget :: Level -> PlayerState -> Double -> Maybe Int
+-- | The active crystal nearest the crosshair in the facing cone, in range and in sight.
+facingTarget :: Level -> PlayerState -> Double -> Maybe Vec
 facingTarget level p range =
   fmap snd . listToMaybe . sortOn (Down . fst) $
-    [ (c, i)
-    | (i, crystal) <- zip [0 ..] level.crystals
-    , let d = crystal.crystalPos - eye
+    [ (c, crystal)
+    | crystal <- activeCrystals level p
+    , let d = crystal - eye
           dist = norm d
           c = dot (lookDir p) d / dist
     , dist <= range
     , dist > 1e-6
     , c >= facingCosine
-    , lineOfSight level eye crystal.crystalPos
+    , lineOfSight level eye crystal
     ]
   where
     eye = eyePos p
 
--- | The crystal GA would fly to now, by the target priority setting (6.4).
-gaTarget :: Level -> PlayerState -> Maybe Int
-gaTarget level p = case p.priority of
-  PreferBeam -> beamed <|> facing
-  PreferFacing -> facing <|> beamed
-  FacingOnly -> facing
+-- | Where GA would fly now: the faced crystal, or else the beamed one, which
+-- needs no line of sight (6.4).
+gaTarget :: Level -> PlayerState -> Maybe Vec
+gaTarget level p = facingTarget level p gaRange <|> mfilter inRange (fst <$> p.beam)
   where
-    facing = facingTarget level p gaRange
-    beamed = do
-      (i, _) <- p.beam
-      crystal <- crystalCentre level i
-      guard (norm (crystal - eyePos p) <= gaRange)
-      pure i
+    inRange crystal = norm (crystal - eyePos p) <= gaRange
 
 canGa :: Level -> PlayerState -> Bool
 canGa level p = isNothing p.ga && p.cooldown <= 0 && hasUse p && isJust (gaTarget level p)
@@ -361,7 +358,7 @@ press level a p = case a of
     -- Crouching is velocity (5.1).
     | otherwise -> p{crouched = True, vel = withY (min p.vel.y (-crouchDownVel)) p.vel}
   GA -> p{gaArmed = isNothing p.ga}
-  Beam -> p{beam = fmap (,0) (facingTarget level p beamRange)}
+  Beam -> p{beam = (,0) <$> facingTarget level p beamRange}
   Forward -> p
   Back -> p
   StrafeLeft -> p
@@ -395,27 +392,28 @@ tryUncrouch level p
 updateBeam :: Level -> PlayerState -> PlayerState
 updateBeam level p = case p.beam of
   Nothing -> p
-  Just (i, lost)
-    | Just crystal <- crystalCentre level i
-    , norm (crystal - eyePos p) <= beamRange && lineOfSight level (eyePos p) crystal ->
-        p{beam = Just (i, 0)}
+  Just (was, lost)
+    | norm (crystal - eyePos p) <= beamRange && lineOfSight level (eyePos p) crystal -> p{beam = Just (crystal, 0)}
     | lost + tickDt > sightGrace -> p{beam = Nothing}
-    | otherwise -> p{beam = Just (i, lost + tickDt)}
+    | otherwise -> p{beam = Just (crystal, lost + tickDt)}
+    where
+      -- The beam moves with the crystal. In free mode nothing moves.
+      crystal = if isJust p.finishedAt then was else fromMaybe was (listToMaybe (activeCrystals level p))
 
 updateGa :: Level -> PlayerState -> PlayerState
 updateGa level p = case p.ga of
   Nothing
     | p.gaArmed && p.cooldown <= 0 && hasUse p
-    , Just i <- gaTarget level p ->
-        updateGa level (startGa level i p)
+    , Just crystal <- gaTarget level p ->
+        updateGa level (startGa crystal p)
     | otherwise -> p
-  Just g -> maybe (endGa p) (fly level g p) (crystalCentre level g.gaCrystal)
+  Just g -> fly level g p
 
 endGa :: PlayerState -> PlayerState
 endGa p = p{ga = Nothing, cooldown = gaCooldown}
 
-fly :: Level -> Ga -> PlayerState -> Vec -> PlayerState
-fly level g p crystal
+fly :: Level -> Ga -> PlayerState -> PlayerState
+fly level g p
   | unseen > sightGrace = endGa p
   | g.gaCoast && p.grounded = endGa p
   | otherwise =
@@ -433,29 +431,29 @@ fly level g p crystal
         }
   where
     c = level.gaCurve
-    dist = norm (crystal - centre p)
-    unseen = if lineOfSight level (eyePos p) crystal then 0 else g.gaUnseen + tickDt
+    dist = norm (g.gaGoal - centre p)
+    unseen = if lineOfSight level (eyePos p) g.gaGoal then 0 else g.gaUnseen + tickDt
     pull = min c.gcSpeed (c.gcEase * dist)
     e = clamp01 ((c.gcEndWindow - dist) / max 1e-6 c.gcEndWindow)
-    -- Straight at the target, blending toward the camera in the end window (6.1).
-    toward = normOr g.gaDir (crystal - centre p)
+    -- Straight at the goal, blending toward the camera in the end window (6.1).
+    toward = normOr g.gaDir (g.gaGoal - centre p)
     w = c.gcEndBlend * e
     dir = normOr toward ((1 - w) *^ toward + w *^ lookDir p)
 
--- | Latches GA onto a crystal and uses up a GA.
-startGa :: Level -> Int -> PlayerState -> PlayerState
-startGa level i p =
+-- | Latches GA onto the crystal and uses up a GA.
+startGa :: Vec -> PlayerState -> PlayerState
+startGa crystal p =
   p
     { ga =
         Just
           Ga
-            { gaCrystal = i
+            { gaGoal = crystal
             , gaTime = 0
             , gaCharge = 0
             , gaUnseen = 0
             , gaPull = 0
             , gaCoast = False
-            , gaDir = maybe (lookDir p) (\crystal -> normOr (lookDir p) (crystal - centre p)) (crystalCentre level i)
+            , gaDir = normOr (lookDir p) (crystal - centre p)
             , gaVel = p.vel
             }
     , gaArmed = False
