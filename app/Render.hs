@@ -214,9 +214,8 @@ levelFor s f =
       writeIORef s.levelView (Just v)
       pure v
 
-{- | Frees the GPU buffers of an object's geometries and materials, and its
-children's, which three.js doesn't do by itself.
--}
+-- | Frees the GPU buffers of an object's geometries and materials, and its
+-- children's, which three.js doesn't do by itself.
 dispose :: JSVal -> IO ()
 dispose o = do
   forM_ ["geometry", "material" :: MisoString] $ \k -> do

@@ -1,12 +1,11 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | Serves the site on localhost for `nix run`: serve [--dev MAPS] DIRECTORY [PORT]
-
-With --dev (`nix run .#dev`), maps/ is served from MAPS instead, the maps in
-the source tree, so a map saved in TrenchBroom is what the game loads next.
-Maps come with an X-Mparkour-Dev header there, which tells the game to watch
-its map for changes.
--}
+-- | Serves the site on localhost for `nix run`: serve [--dev MAPS] DIRECTORY [PORT]
+--
+-- With --dev (`nix run .#dev`), maps/ is served from MAPS instead, the maps in
+-- the source tree, so a map saved in TrenchBroom is what the game loads next.
+-- Maps come with an X-Mparkour-Dev header there, which tells the game to watch
+-- its map for changes.
 module Main (main) where
 
 import Network.Wai (Application, mapResponseHeaders, pathInfo)
@@ -29,9 +28,8 @@ main = do
   mapM_ (\dir -> putStrLn ("Development: maps from " <> dir <> ", reloaded when they change")) maps
   runSettings (setHost "127.0.0.1" (setPort port defaultSettings)) (maybe id dev maps (files directory))
 
-{- | Static files. no-store, because every file in the Nix store has the same
-date (1970), so a browser that caches them never notices a new build.
--}
+-- | Static files. no-store, because every file in the Nix store has the same
+-- date (1970), so a browser that caches them never notices a new build.
 files :: FilePath -> Application
 files directory = staticApp (defaultFileServerSettings directory){ssMaxAge = NoStore}
 

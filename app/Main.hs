@@ -79,9 +79,8 @@ data Model = Model
   }
   deriving stock (Eq)
 
-{- | The course being played, numbered each time a map is loaded: levels
-can't be compared, their numbers can.
--}
+-- | The course being played, numbered each time a map is loaded: levels
+-- can't be compared, their numbers can.
 data Course = Course {number :: Int, level :: Level}
 
 instance Eq Course where
@@ -424,9 +423,8 @@ mapUrl = do
   where
     safe c = isAlphaNum c || c `elem` ("-_" :: String)
 
-{- | A file's text, unless it can't be fetched, and whether the server marked
-it as served for development.
--}
+-- | A file's text, unless it can't be fetched, and whether the server marked
+-- it as served for development.
 fetchMap :: MisoString -> IO (Maybe (MisoString, Bool))
 fetchMap url = (`Web.orElse` pure Nothing) $ do
   options <- Web.object ["cache" Web.:= ("no-store" :: MisoString)]
@@ -437,9 +435,8 @@ fetchMap url = (`Web.orElse` pure Nothing) $ do
   text' <- fromJSValUnchecked =<< Web.await =<< Web.call response "text" ()
   pure (if ok then Just (text', dev) else Nothing)
 
-{- | Checks the map a few times a second, in development, and sends its text
-when it has changed.
--}
+-- | Checks the map a few times a second, in development, and sends its text
+-- when it has changed.
 watchMap :: MisoString -> MisoString -> Sub Model Msg
 watchMap url initial sink _ = go initial
   where

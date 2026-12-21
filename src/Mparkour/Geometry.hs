@@ -45,16 +45,14 @@ data Shape
     Prism Vec Double Double Int
   | -- | A diamond (octahedron): centre, horizontal radius, half height. Used for crystals.
     Diamond Vec Double Double
-  | {- | A convex brush, as a level editor makes them: the space inside all
-    its planes. Build it with 'brushPoly' first, which says whether the
-    planes close a solid.
-    -}
+  | -- | A convex brush, as a level editor makes them: the space inside all
+    --     its planes. Build it with 'brushPoly' first, which says whether the
+    --     planes close a solid.
     Brush [Plane]
   deriving stock (Show, Eq)
 
-{- | A plane bounding a brush: its outward unit normal and offset. The brush
-is on the side where @n . p <= offset@.
--}
+-- | A plane bounding a brush: its outward unit normal and offset. The brush
+-- is on the side where @n . p <= offset@.
 data Plane = Plane Vec Double
   deriving stock (Show, Eq)
 
@@ -157,12 +155,11 @@ shapePoly = \case
         pairs = edges ring
      in mkPoly (fmap (\(p, q) -> polygon t p q []) pairs <> fmap (\(p, q) -> polygon b q p []) pairs)
 
-{- | The polyhedron inside the planes, if they close a solid with some volume.
-Planes that don't touch it (redundant ones) are left out.
-
-Its corners are where three planes meet inside all the others. Each face is
-the corners on its plane, put in order around their centre.
--}
+-- | The polyhedron inside the planes, if they close a solid with some volume.
+-- Planes that don't touch it (redundant ones) are left out.
+--
+-- Its corners are where three planes meet inside all the others. Each face is
+-- the corners on its plane, put in order around their centre.
 brushPoly :: [Plane] -> Maybe Poly
 brushPoly planes = do
   faces <- nonEmpty (mapMaybe face planes)
