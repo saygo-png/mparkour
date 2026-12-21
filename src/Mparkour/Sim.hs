@@ -180,7 +180,9 @@ newGame :: Level -> [TargetPriority] -> GameState
 newGame level prios = GameState{tick = 0, players = map (newPlayer level) prios}
 
 {- | Back to the current checkpoint, with GA state, charge and cooldown reset.
-The look direction is input, so it is left alone.
+Failing before the first checkpoint after the start also restarts the run
+timer, since nothing of the run is kept. The look direction is input, so it
+is left alone.
 -}
 respawn :: Level -> PlayerState -> PlayerState
 respawn level p = case level.checkpoints !? p.checkpoint of
@@ -199,6 +201,7 @@ respawn level p = case level.checkpoints !? p.checkpoint of
       , gaArmed = False
       , gaLeft = if isJust p.finishedAt then Unlimited else cp.cpGa
       , collected = Set.empty
+      , ticks = if p.checkpoint == 0 && isNothing p.finishedAt then 0 else p.ticks
       }
 
 -- * Queries
