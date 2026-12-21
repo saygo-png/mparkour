@@ -8,12 +8,8 @@
   programs.alejandra.enable = true;
   programs.deadnix.enable = true;
   programs.statix.enable = true;
-  programs.fourmolu = {
-    enable = true;
-    # The statically linked build; haskellPackages.fourmolu pulls in a whole GHC.
-    package = pkgs.fourmolu;
-  };
-  programs.cabal-fmt.enable = true;
+  programs.fourmolu.enable = true;
+  programs.cabal-gild.enable = true;
 
   settings.formatter = {
     fourmolu = {
@@ -26,15 +22,18 @@
 
         "--indent-wheres"
         "true"
+
+        "--haddock-style"
+        "single-line"
       ];
     };
 
     trim-newlines = {
-      command = "${lib.getExe pkgs.gnused}";
-      options =
-        lib.strings.splitString " "
-        '':a; /^\s*$/ { $d; N; ba }'';
+      # Built with the project's GHC, so it doesn't fetch a second compiler.
+      command = lib.getExe (pkgs.writers.writeHaskellBin "trim-newlines" {ghc = pkgs.haskell.packages.ghc912.ghc;} (builtins.readFile ./trim-newlines.hs));
       includes = ["*"];
+      # Not text: a trailing newline byte there is data.
+      excludes = ["*.wav"];
     };
   };
 }
