@@ -315,6 +315,8 @@ between hypotheses; do not copy trajectories. Record the game version with the d
     or crouch, air control as usual, so any sideways speed carries you off and balancing on it is hard.
     Touching it stores a bhop (Bhop Reset). Courses use it, for example on a wall top, to make you come in
     straight.
+  Touching Ground while a GA is active (flight or coast) never returns you. Only standing on it after the
+  GA has ended does. Checkpoints and required orbs work as usual. [USER, Dec 2026]
   Kill zones also return you, anywhere. [USER]
 - Checkpoint: a flat circle on the ground, radius per checkpoint (2.8 m on the main course). It counts only
   when you land on the ground inside it, not while passing above it. It is drawn as the circle plus a short
