@@ -104,7 +104,12 @@
     # `nix flake check` runs the acceptance tests (test/Acceptance.hs)
     # natively, the end-to-end test in a browser, hlint and stan.
     checks = eachSystem (pkgs: let
-      native = (wasmHaskellPackages pkgs).buildHaskellPackages.extend localPackages;
+      # Without the docs nixpkgs builds by default: nothing here reads them,
+      # and they cost CI half a minute.
+      native =
+        (wasmHaskellPackages pkgs).buildHaskellPackages.extend
+        (lib.composeExtensions localPackages (_: super:
+            lib.genAttrs ["miso" "three" "mparkour"] (name: pkgs.haskell.lib.compose.dontHaddock super.${name})));
     in {
       acceptance = pkgs.haskell.lib.compose.doCheck native.mparkour;
 

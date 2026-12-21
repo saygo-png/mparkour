@@ -17,56 +17,65 @@ import Test.Tasty
 import Test.Tasty.HUnit
 import Text.Printf (printf)
 
+{- | The scenes run one after another, so what they print stays next to their
+results. Alongside them, on the other cores, the capsule checks run in slices:
+alone they took most of the suite's time.
+-}
 main :: IO ()
 main =
   defaultMain $
     testGroup
       "acceptance"
-      [ testCase "slingshot_basic" slingshotBasic
-      , testCase "slingshot_basic timing window" slingshotWindow
-      , testCase "hold_after_launch" cancelOrder
-      , testCase "crouch_ga_farther" crouchGaFarther
-      , testCase "crouch_window" crouchWindow
-      , testCase "uncrouch_ga_up" uncrouchGaUp
-      , testCase "camera_end_window" cameraEndWindow
-      , testCase "late_sling_gain" lateSlingGain
-      , testCase "bunnyhop_speed" bunnyhopSpeed
-      , testCase "propjump_height" propjumpHeight
-      , testCase "wall_bounce_speed" wallBounceSpeed
-      , testCase "collider_matches_model" colliderMatchesModel
-      , testCase "no_invisible_walls" noInvisibleWalls
-      , testCase "ground_respawns" groundRespawns
-      , testCase "old_checkpoints_are_ground" oldCheckpointsAreGround
-      , testCase "obstacles_are_ground" obstaclesAreGround
-      , testCase "no_slide_on_an_edge" noSlideOnEdge
-      , testCase "no_slide_on_a_slope" noSlideOnSlope
-      , testCase "slippery_is_safe" slipperyIsSafe
-      , testCase "slippery_keeps_sideways_speed" slipperyKeepsSpeed
-      , testCase "no_crouch_in_the_air" noCrouchInAir
-      , testCase "superjump_vs_upward_sling" superjumpBeatsSling
-      , testCase "ga_limit" gaLimit
-      , testCase "respawn_key" respawnKey
-      , testCase "free_mode_after_finish" freeMode
-      , testCase "ga_cancel_bhop" gaCancelBhop
-      , testCase "one_bhop_only" oneBhopOnly
-      , testCase "jump_before_ga_no_bhop" jumpBeforeGaNoBhop
-      , testCase "bhop_reset" bhopReset
-      , testCase "air_turn_keeps_speed" airTurnKeepsSpeed
-      , testCase "fast_air_turn" fastAirTurn
-      , testCase "ga_buffer" gaBuffer
-      , testCase "ga_stops_short_with_a_dip" gaStopsShort
-      , testCase "crystals_have_no_collision" crystalsNoCollision
-      , testCase "no_steering_in_ga" noSteeringInGa
-      , testCase "air_control_after_launch" airControlAfterLaunch
-      , testCase "replay_is_deterministic" replayDeterministic
-      , testCase "timer_resets_on_first_section" timerResetsOnFirstSection
-      , testGroup
-          "view rotations"
-          [ testCase "camera_looks_where_the_sim_looks" cameraMatchesSim
-          , testCase "from_unit_vectors" fromUnitVectorsTurns
-          ]
-      , testGroup "course sections clear" [testCase ("section " <> show i) (sectionClears i events) | (i, events) <- sectionRuns]
+      [ sequentialTestGroup "scenes" AllFinish scenes
+      , testGroup "no_invisible_walls" [testCaseInfo ("x = " <> show x) (noInvisibleWalls x) | x <- [-10, -7.5 .. 10]]
       ]
+
+scenes :: [TestTree]
+scenes =
+  [ testCase "slingshot_basic" slingshotBasic
+  , testCase "slingshot_basic timing window" slingshotWindow
+  , testCase "hold_after_launch" cancelOrder
+  , testCase "crouch_ga_farther" crouchGaFarther
+  , testCase "crouch_window" crouchWindow
+  , testCase "uncrouch_ga_up" uncrouchGaUp
+  , testCase "camera_end_window" cameraEndWindow
+  , testCase "late_sling_gain" lateSlingGain
+  , testCase "bunnyhop_speed" bunnyhopSpeed
+  , testCase "propjump_height" propjumpHeight
+  , testCase "wall_bounce_speed" wallBounceSpeed
+  , testCase "collider_matches_model" colliderMatchesModel
+  , testCase "ground_respawns" groundRespawns
+  , testCase "old_checkpoints_are_ground" oldCheckpointsAreGround
+  , testCase "obstacles_are_ground" obstaclesAreGround
+  , testCase "no_slide_on_an_edge" noSlideOnEdge
+  , testCase "no_slide_on_a_slope" noSlideOnSlope
+  , testCase "slippery_is_safe" slipperyIsSafe
+  , testCase "slippery_keeps_sideways_speed" slipperyKeepsSpeed
+  , testCase "no_crouch_in_the_air" noCrouchInAir
+  , testCase "superjump_vs_upward_sling" superjumpBeatsSling
+  , testCase "ga_limit" gaLimit
+  , testCase "respawn_key" respawnKey
+  , testCase "free_mode_after_finish" freeMode
+  , testCase "ga_cancel_bhop" gaCancelBhop
+  , testCase "one_bhop_only" oneBhopOnly
+  , testCase "jump_before_ga_no_bhop" jumpBeforeGaNoBhop
+  , testCase "bhop_reset" bhopReset
+  , testCase "air_turn_keeps_speed" airTurnKeepsSpeed
+  , testCase "fast_air_turn" fastAirTurn
+  , testCase "ga_buffer" gaBuffer
+  , testCase "ga_stops_short_with_a_dip" gaStopsShort
+  , testCase "crystals_have_no_collision" crystalsNoCollision
+  , testCase "no_steering_in_ga" noSteeringInGa
+  , testCase "air_control_after_launch" airControlAfterLaunch
+  , testCase "replay_is_deterministic" replayDeterministic
+  , testCase "timer_resets_on_first_section" timerResetsOnFirstSection
+  , testGroup
+      "view rotations"
+      [ testCase "camera_looks_where_the_sim_looks" cameraMatchesSim
+      , testCase "from_unit_vectors" fromUnitVectorsTurns
+      ]
+  , testGroup "course sections clear" [testCase ("section " <> show i) (sectionClears i events) | (i, events) <- sectionRuns]
+  ]
 
 -- * Scenes and scripts
 
@@ -314,11 +323,11 @@ colliderMatchesModel =
     ]
 
 {- | Capsules anywhere in the course touch a solid exactly when some point of
-the capsule's segment is within the radius of it.
+the capsule's segment is within the radius of it. Checks the capsules at one x.
 -}
-noInvisibleWalls :: Assertion
-noInvisibleWalls = do
-  let points = [V3 x y z | x <- [-10, -7.5 .. 10], y <- [0.5, 2 .. 24], z <- [-250, -246 .. 10]]
+noInvisibleWalls :: Double -> IO String
+noInvisibleWalls x = do
+  let points = [V3 x y z | y <- [0.5, 2 .. 24], z <- [-250, -246 .. 10]]
       check feet =
         let a = feet + V3 0 playerRadius 0
             b = feet + V3 0 (standHeight - playerRadius) 0
@@ -327,8 +336,8 @@ noInvisibleWalls = do
             contact s = isJust (capsuleContact (Capsule a b playerRadius) s.poly)
          in [feet | s <- course.solids, (clear s && contact s) || (touching s && not (contact s))]
       bad = concatMap check points
-  printf "    %d capsule positions checked\n" (length points)
   assertEqual "capsule contacts disagree with the exact distance" [] (take 5 bad)
+  pure (show (length points) <> " capsule positions checked")
 
 -- | Once you've moved on, standing in an old checkpoint's circle is a death.
 oldCheckpointsAreGround :: Assertion
