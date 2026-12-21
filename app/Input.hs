@@ -19,11 +19,11 @@ module Input (
 
 import Control.Monad (unless, void, when)
 import Data.IORef
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, partition)
 import Data.Maybe (isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Miso.DSL hiding (call, new, (!!))
+import Miso.DSL hiding (call, jsg, new, (!!))
 import Miso.String (MisoString, fromMisoString)
 import Mparkour.Sim (Action (..), EventKind (..))
 import Web
@@ -55,6 +55,8 @@ data Input = Input
   , locked :: IORef Bool
   , down :: IORef (Set MisoString)
   -- ^ The key codes held now, for the restart chord.
+  , lockWanted :: IORef Bool
+  -- ^ Play was clicked and the pointer isn't locked yet.
   }
 
 {- | The default bindings (rebindable later): GA is Shift, jump Space, crouch C,
@@ -75,11 +77,12 @@ keyAction = \case
 -- | Starts listening.
 install :: IO Input
 install = do
-  input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0.0022 <*> newIORef False <*> newIORef Set.empty
+  input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0.0022 <*> newIORef False <*> newIORef Set.empty <*> newIORef False
   win <- jsg "window"
   doc <- jsg "document"
   let listen target name handler = do
         cb <- syncCallback1 handler
+        keepForever cb
         call_ target "addEventListener" (name :: MisoString, cb)
       key pressed e = do
         isLocked <- readIORef input.locked
@@ -115,9 +118,15 @@ install = do
   listen doc "pointerlockchange" $ \e -> do
     isLocked <- pointerLocked
     writeIORef input.locked isLocked
+    when isLocked $ writeIORef input.lockWanted False
     -- Key-ups can go missing while unfocused.
     writeIORef input.down Set.empty
     push input e (LockChanged isLocked)
+  -- Firefox only takes a pointer lock once the page is fullscreen.
+  listen doc "fullscreenchange" $ \_ -> do
+    fullscreen <- isFullscreen
+    wanted <- readIORef input.lockWanted
+    when (fullscreen && wanted) lockPointer
   pure input
   where
     limit = 89 * pi / 180
@@ -162,9 +171,12 @@ eventTime e = do
 pointerLocked :: IO Bool
 pointerLocked = not <$> isNull (jsg "document" ! "pointerLockElement")
 
--- | The events since the last call, oldest first.
-drain :: Input -> IO [Raw]
-drain input = reverse <$> atomicModifyIORef' input.queue ([],)
+{- | The events up to a frame's time (ms, the page's clock), oldest first. Later
+ones wait for the next frame: when the game falls behind and handles a frame
+late, input that came in after it was drawn belongs to the frame after.
+-}
+drain :: Input -> Double -> IO [Raw]
+drain input t = reverse <$> atomicModifyIORef' input.queue (partition ((> t) . (.rawTime)))
 
 -- | The latest look direction (yaw, pitch), for the camera.
 currentLook :: Input -> IO (Double, Double)
@@ -190,28 +202,14 @@ Linux browsers have no raw mouse movement and turn @unadjustedMovement@ down
 so on Linux the lock is asked for without it.
 -}
 requestLock :: Input -> IO ()
-requestLock _ = do
+requestLock input = do
+  writeIORef input.lockWanted True
+  lockPointer
   doc <- jsg "document"
-  body <- doc ! "body"
   root <- doc ! "documentElement"
-  linux <- onLinux
-  let plain = (forget =<< call body "requestPointerLock" ()) `orElse` pure ()
-      -- Raw mouse movement; when it's turned down, ask again without it.
-      raw = do
-        p <- call body "requestPointerLock" . (: []) =<< object ["unadjustedMovement" := True]
-        background (void (await p) `orElse` plain)
-      lock = do
-        isLocked <- pointerLocked
-        unless isLocked $ if linux then plain else raw `orElse` plain
-  lock
-  fullscreen <- not <$> isNull (doc ! "fullscreenElement")
+  fullscreen <- isFullscreen
   canFullscreen <- not <$> isUndefined (root ! "requestFullscreen")
-  when (not fullscreen && canFullscreen) $ do
-    onFullscreen <- syncCallback $ do
-      nowFullscreen <- not <$> isNull (doc ! "fullscreenElement")
-      when nowFullscreen lock
-    once <- object ["once" := True]
-    call_ doc "addEventListener" ("fullscreenchange" :: MisoString, onFullscreen, once)
+  when (not fullscreen && canFullscreen) $
     (forget =<< call root "requestFullscreen" . (: []) =<< object ["navigationUI" := ("hide" :: MisoString)]) `orElse` pure ()
   keyboard <- jsg "navigator" ! "keyboard"
   hasKeyboardLock <- not <$> isUndefined keyboard
@@ -220,6 +218,22 @@ requestLock _ = do
   where
     lockedKeys :: [MisoString]
     lockedKeys = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyC", "KeyR", "KeyF", "KeyE", "KeyQ", "KeyT", "KeyN", "Space", "Tab"]
+
+-- | Asks for the pointer lock, if it isn't locked yet.
+lockPointer :: IO ()
+lockPointer = do
+  body <- jsg "document" ! "body"
+  linux <- onLinux
+  let plain = (forget =<< call body "requestPointerLock" ()) `orElse` pure ()
+      -- Raw mouse movement; when it's turned down, ask again without it.
+      raw = do
+        p <- call body "requestPointerLock" . (: []) =<< object ["unadjustedMovement" := True]
+        background (void (await p) `orElse` plain)
+  isLocked <- pointerLocked
+  unless isLocked $ if linux then plain else raw `orElse` plain
+
+isFullscreen :: IO Bool
+isFullscreen = not <$> isNull (jsg "document" ! "fullscreenElement")
 
 -- | Linux, not counting Android.
 onLinux :: IO Bool

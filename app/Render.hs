@@ -29,7 +29,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Miso.CSS.Color (Color, hex, rgba)
 import Miso.Canvas qualified as Canvas
-import Miso.DSL (JSVal, ToJSVal (..), jsg, setField, (!))
+import Miso.DSL (JSVal, ToJSVal (..), setField, (!))
 import Miso.String (MisoString)
 import Mparkour.Geometry
 import Mparkour.Level

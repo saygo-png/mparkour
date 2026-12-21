@@ -114,7 +114,7 @@ maxTicksPerFrame = 24
 
 updateModel :: Input -> Sound.Audio -> Msg -> Effect () () Model Msg
 updateModel input audio = \case
-  Frame t -> sync (Stepped t <$> Input.drain input <*> Input.currentLook input)
+  Frame t -> sync (Stepped t <$> Input.drain input t <*> Input.currentLook input)
   Stepped t raws (y, p) -> do
     modify (\m -> stepFrame t raws m{camYaw = y, camPitch = p, sounds = []})
     m <- get
