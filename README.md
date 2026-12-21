@@ -47,6 +47,7 @@ priority and the mouse sensitivity.
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
 | `test/e2e/play.mjs` | The end-to-end test: the built site in headless Chromium, from Play through the course runs of `test/CourseRuns.hs`. |
 | `web/index.html` | Loads three.js and the wasm module, then calls `start` (the game's `main`). |
+| `web/models/` | Models made in Blender (glTF binary), like the wand, `wand.glb`. Optional; see its README for how to export one. |
 
 **The sim** (`Mparkour.Sim`) is `tickPlayer :: Level -> [Event] -> PlayerState
 -> PlayerState` at a fixed 120 Hz. It reads nothing but its arguments, so a run

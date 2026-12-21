@@ -10,13 +10,17 @@ set -euo pipefail
 wasm=$1
 out=$2
 
-mkdir -p "$out/vendor/three" "$out/vendor/browser_wasi_shim"
+mkdir -p "$out/vendor/three/addons/loaders" "$out/vendor/three/addons/utils" "$out/vendor/browser_wasi_shim"
 cp "$(dirname "$0")/index.html" "$out/index.html"
 # Sound files (credited in README.md).
 if [ -d "$(dirname "$0")/sounds" ]; then cp -r "$(dirname "$0")/sounds" "$out/sounds"; fi
+# Models made in Blender, like the wand (models/README.md).
+if [ -d "$(dirname "$0")/models" ]; then cp -r "$(dirname "$0")/models" "$out/models"; fi
 cp "$wasm" "$out/mparkour.wasm"
 # Generates the JS half of the `foreign import javascript`s (miso's and the game's).
 "$(wasm32-wasi-ghc --print-libdir)/post-link.mjs" -i "$out/mparkour.wasm" -o "$out/ghc_wasm_jsffi.js"
 cp "$THREE"/build/three.module.js "$THREE"/build/three.core.js "$out/vendor/three"
+cp "$THREE"/examples/jsm/loaders/GLTFLoader.js "$out/vendor/three/addons/loaders"
+cp "$THREE"/examples/jsm/utils/BufferGeometryUtils.js "$THREE"/examples/jsm/utils/SkeletonUtils.js "$out/vendor/three/addons/utils"
 cp "$BROWSER_WASI_SHIM"/dist/*.js "$out/vendor/browser_wasi_shim"
 chmod -R u+w "$out"
