@@ -139,14 +139,14 @@ setup canvas = do
 
   scene <- Scene.new
   setField scene "background" =<< new Three.Color "Color" [bg]
-  setField scene "fog" =<< new Fog "Fog" (bg, 70 :: Double, 280 :: Double)
+  setField scene "fog" =<< new Fog "Fog" (bg, fogNear, fogFar)
   hemi <- new HemisphereLight "HemisphereLight" (0xfbf1c7 :: Int, bg, 2.0 :: Double)
   sun <- new DirectionalLight "DirectionalLight" (0xfbf1c7 :: Int, 1.4 :: Double)
   setPosition sun (V3 0.4 1 0.25)
   add scene hemi
   add scene sun
 
-  camera <- PerspectiveCamera.new (80, 16 / 9, 0.05, 1000)
+  camera <- PerspectiveCamera.new (80, 16 / 9, 0.05, fogFar)
 
   -- The wand is a child of the camera, so the camera joins the scene.
   add scene camera
@@ -225,6 +225,13 @@ dispose o = do
   mapM_ dispose =<< (get o "children" :: IO [JSVal])
 
 -- * Gruvbox dark
+
+-- | Fog starts this far from the camera (metres) and is fully thick at 'fogFar'.
+-- It is the sky's colour, so it hides the edge of the map; the camera stops
+-- rendering at 'fogFar', where everything is already fully fogged.
+fogNear, fogFar :: Double
+fogNear = 60
+fogFar = 220
 
 bg, red, green, yellow, blue, purple, aqua, gray :: Int
 bg = 0x282828
