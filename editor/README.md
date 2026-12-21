@@ -59,6 +59,28 @@ around the brush. A cylinder looks most like them (copy one from
 To turn a brush into a checkpoint or an orb, select it and pick the entity
 from the right-click menu (*Create Brush Entity*).
 
+**Keeping it fast.** The game checks the player against every solid brush
+120 times a second, so the brushes near where you stand and slide cost the
+most. Drawing cost hardly depends on the map: each texture's brushes are
+merged into one mesh.
+
+- Brush count matters a little: every brush gets a quick box test each tick.
+  A few hundred is fine. Make a long wall or floor one brush, not a row of
+  tiles.
+- Touching brushes matter most: each brush you actually touch costs a full
+  contact search, so standing on a seam where three brushes meet costs three
+  times as much. Keep checkpoint floors and slippery tops you slide along
+  free of seams where you can.
+- Fewer faces are cheaper. A box (6 faces) is best. A solid 16-sided
+  cylinder costs about three times as much to touch as a box.
+- Curves: build an arc from as few pieces as look right (8 to 12 for a half
+  circle), and let neighbouring pieces meet rather than overlap.
+- Slanted, rotated and curved pieces are fine: a cheap test throws them out
+  when their bounding box overlaps you but they don't.
+- Kill zones are checked like solids. Keep them few and simple.
+- Checkpoint walls and orbs are see-through, so many of them stacked behind
+  each other on screen cost some drawing. A normal course is far from that.
+
 **Checking it.** `cabal test` only checks that every map in `web/maps/`
 loads, so courses there can change freely; play them with `nix run .#dev`. The
 recorded runs in `test/CourseRuns.hs` play `test/maps/old-course.map`, a test
