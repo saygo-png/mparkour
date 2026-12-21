@@ -1,5 +1,4 @@
 {-# LANGUAGE OverloadedStrings #-}
-{-# OPTIONS_GHC -Wno-orphans #-}
 
 -- | Draws the level with three.js. Solids are drawn from the polygons the physics
 -- collides with ('polyFaces'). Camera, wand and beam placement is computed with
@@ -20,49 +19,14 @@ import Data.Set qualified as Set
 import Miso.CSS.Color (Color, hex, rgba)
 import Miso.Canvas qualified as Canvas
 import Miso.DSL (FromJSVal (..), JSVal, ToJSVal (..), isUndefined, jsg, setField, (!))
-import Miso.DSL qualified as DSL
 import Miso.String (MisoString, fromMisoString)
 import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Math
-import THREE.BufferGeometry (BufferGeometry (..))
-import THREE.CanvasTexture (CanvasTexture)
-import THREE.Color qualified as Three
-import THREE.DirectionalLight (DirectionalLight (..))
-import THREE.EventDispatcher (EventDispatcher)
-import THREE.Fog (Fog (..))
-import THREE.Group (Group (..))
-import THREE.HemisphereLight (HemisphereLight (..))
-import THREE.Internal (new, (.=), (^.))
-import THREE.Material qualified as Material
-import THREE.Mesh (Mesh)
-import THREE.Mesh qualified as Mesh
-import THREE.MeshBasicMaterial (MeshBasicMaterial (..))
-import THREE.MeshBasicMaterial qualified as MeshBasicMaterial
-import THREE.MeshLambertMaterial (MeshLambertMaterial (..))
-import THREE.Object3D (Object3D)
-import THREE.Object3D qualified as Object3D
-import THREE.PerspectiveCamera (PerspectiveCamera)
-import THREE.PerspectiveCamera qualified as PerspectiveCamera
-import THREE.Scene (Scene)
-import THREE.Scene qualified as Scene
-import THREE.Sprite (Sprite (..))
-import THREE.SpriteMaterial (SpriteMaterial (..))
-import THREE.WebGLRenderer (WebGLRenderer (..))
-import THREE.WebGLRenderer qualified as WebGLRenderer
+import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, (.=), (^.))
+import Three qualified
 import Web hiding (new)
 import Web qualified
-
--- three.hs leaves these out.
-instance EventDispatcher Group
-
-instance Object3D Group
-
-deriving newtype instance ToJSVal Sprite
-
-instance EventDispatcher Sprite
-
-instance Object3D Sprite
 
 data Scene3D = Scene3D
   { renderer :: WebGLRenderer
@@ -119,7 +83,7 @@ setup canvas = do
   dpr <- get (jsg "window") "devicePixelRatio"
   call_ renderer "setPixelRatio" [min 1.5 (dpr :: Double)]
 
-  scene <- Scene.new
+  scene <- new Scene "Scene" ()
   setField scene "background" =<< new Three.Color "Color" [bg]
   setField scene "fog" =<< new Fog "Fog" (bg, fogNear, fogFar)
   hemi <- new HemisphereLight "HemisphereLight" (0xfbf1c7 :: Int, bg, 2.0 :: Double)
@@ -128,7 +92,7 @@ setup canvas = do
   add scene hemi
   add scene sun
 
-  camera <- PerspectiveCamera.new (80, 16 / 9, 0.05, fogFar)
+  camera <- newPerspectiveCamera 80 (16 / 9) 0.05 fogFar
 
   add scene camera
   wand <- makeWand
@@ -165,9 +129,9 @@ buildLevel shown level = do
     pure m
   checkpointViews <- forM level.checkpoints $ \c -> do
     circle <- basic green 0.8
-    (Material.depthWrite .= False) circle
+    (Three.depthWrite .= False) circle
     geo <- new BufferGeometry "CircleGeometry" (c.cpRadius, 48 :: Int)
-    m <- Mesh.new (geo, circle)
+    m <- newMesh geo circle
     setPosition m (c.cpCentre + V3 0 0.03 0)
     setQuaternion m (axisAngle (V3 1 0 0) (-(pi / 2)))
     add group m
@@ -247,7 +211,7 @@ setScale o (V3 x y z) = do
   call_ s "set" (x, y, z)
 
 setVisible :: (Object3D o) => o -> Bool -> IO ()
-setVisible o v = (Object3D.visible .= v) o
+setVisible o v = (Three.visible .= v) o
 
 basic :: Int -> Double -> IO MeshBasicMaterial
 basic colour opacity = new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := (opacity < 1), "opacity" := opacity]
@@ -278,7 +242,7 @@ gridTexture = do
       mapM_ Canvas.fillRect rects
 
 -- | A mesh of convex polygons, with flat face normals.
-polygonMesh :: (Material.Material m) => [[Vec]] -> m -> IO Mesh
+polygonMesh :: (Three.Material m) => [[Vec]] -> m -> IO Mesh
 polygonMesh faces mat = do
   let tris = [(n, [a, b, c]) | face@(a : rest) <- faces, let n = faceNormal face, (b, c) <- zip rest (drop 1 rest)]
       coords (V3 x y z) = [x, y, z]
@@ -295,15 +259,15 @@ polygonMesh faces mat = do
     attr <- new id "Float32BufferAttribute" . (,itemSize :: Int) =<< toJSVal xs
     call_ geo "setAttribute" (name :: MisoString, attr)
   call_ geo "computeBoundingSphere" ()
-  Mesh.new (geo, mat)
+  newMesh geo mat
   where
     faceNormal (a : b : c : _) = normalize (cross (b - a) (c - a))
     faceNormal _ = up
 
-sphere :: (Material.Material m) => Vec -> Double -> m -> IO Mesh
+sphere :: (Three.Material m) => Vec -> Double -> m -> IO Mesh
 sphere centre r mat = do
   geo <- new BufferGeometry "SphereGeometry" (r, 32 :: Int, 20 :: Int)
-  m <- Mesh.new (geo, mat)
+  m <- newMesh geo mat
   setPosition m centre
   pure m
 
@@ -345,7 +309,7 @@ fadingWall radius = do
     Canvas.fillRect (0, 0, 4, 64)
   geo <- cylinder True radius radius 0.49 64
   mat <- new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := green, "alphaMap" := fade, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
-  m <- Mesh.new (geo, mat)
+  m <- newMesh geo mat
   pure (m, mat)
 
 -- | The beam: a unit open cylinder, stretched each frame.
@@ -353,8 +317,8 @@ makeBeam :: IO Mesh
 makeBeam = do
   geo <- new BufferGeometry "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
   mat <- new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := yellow, "transparent" := True, "opacity" := (0.8 :: Double), "depthWrite" := False]
-  m <- Mesh.new (geo, mat)
-  (Object3D.frustumCulled .= False) m
+  m <- newMesh geo mat
+  (Three.frustumCulled .= False) m
   setVisible m False
   pure m
 
@@ -388,7 +352,7 @@ wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
 makeWand :: IO Wand
 makeWand = do
   wood <- new MeshLambertMaterial "MeshLambertMaterial" =<< object ["color" := (0x8f6a46 :: Int), "flatShading" := True]
-  let stick r0 r1 len = Mesh.new . (,wood) =<< cylinder False r0 r1 len 6
+  let stick r0 r1 len = (`newMesh` wood) =<< cylinder False r0 r1 len 6
   group <- new Group "Group" ()
   wiggle <- new Group "Group" ()
   add group wiggle
@@ -447,7 +411,7 @@ useModel wand wood stick = do
       p <- call (marker ! "position") "clone" ()
       vec3 =<< call marker "getWorldPosition" [p]
     [] -> do
-      box <- newThree "Box3" ()
+      box <- new id "Box3" ()
       call_ box "setFromObject" [model]
       V3 lx _ lz <- vec3 =<< box ! "min"
       V3 hx hy hz <- vec3 =<< box ! "max"
@@ -467,12 +431,6 @@ descendants o = do
   children :: [JSVal] <- fromJSValUnchecked =<< o ! "children"
   (o :) . concat <$> mapM descendants children
 
--- | A three.js object of a class three.hs has no type for.
-newThree :: (DSL.ToArgs args) => MisoString -> args -> IO JSVal
-newThree name args = do
-  constr <- jsg "THREE" >>= (! name)
-  DSL.new constr args
-
 vec3 :: JSVal -> IO Vec
 vec3 v = V3 <$> get v "x" <*> get v "y" <*> get v "z"
 
@@ -489,7 +447,7 @@ draw s f = do
   old <- readIORef s.size
   when (old /= (w, h)) $ do
     writeIORef s.size (w, h)
-    WebGLRenderer.setSize (w, h, True) s.renderer
+    Three.setSize s.renderer w h
     setField s.camera "aspect" (fromIntegral w / fromIntegral h :: Double)
     call_ s.camera "updateProjectionMatrix" ()
 
@@ -508,9 +466,9 @@ draw s f = do
             | i > f.checkpoint -> (green, 0.35, 0.4)
             | otherwise -> (gray, 0.25, 0)
     forM_ [(cp.circle, opacity), (cp.wallMaterial, wallOpacity)] $ \(mat, o) -> do
-      c <- mat ^. MeshBasicMaterial.color
+      c <- mat ^. Three.color
       call_ c "setHex" [colour]
-      (Material.opacity .= o) mat
+      (Three.opacity .= o) mat
     setVisible cp.wall (wallOpacity > 0)
 
   -- The wand and the target crystal wiggle together when a GA starts.
@@ -525,7 +483,7 @@ draw s f = do
     setField rot "z" (if targeted then wiggle * 1.6 else 0)
 
   glow <- ease s.wand.glow (\a b t -> a + (b - a) * t) (if f.gaReady then 1 else 0)
-  (Material.opacity .= glow) s.wand.tipMaterial
+  (Three.opacity .= glow) s.wand.tipMaterial
   setVisible s.wand.tip (glow > 0.01)
 
   let toView p = rotate (conjugate view) (p - f.eye)
@@ -546,4 +504,4 @@ draw s f = do
       setVisible s.beam True
     Nothing -> setVisible s.beam False
 
-  WebGLRenderer.render (s.scene, s.camera) s.renderer
+  Three.render s.renderer s.scene s.camera

@@ -43,7 +43,7 @@
     <!-- three.js add-ons import "three". -->
     <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
     <script type="module">
-      // three.hs (the game's three.js bindings) uses the global THREE.
+      // app/Three.hs (the game's three.js types) uses the global THREE.
       import * as THREE from "three";
       // Loads the wand model, web/models/wand.glb (app/Render.hs).
       import { GLTFLoader } from "./vendor/three/addons/loaders/GLTFLoader.js";

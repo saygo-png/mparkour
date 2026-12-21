@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Keeps what the flake checks need that cache.nixos.org doesn't have (miso and
-# three.hs, built natively) in DIR, for actions/cache.
+# Keeps what the flake checks need that cache.nixos.org doesn't have (miso,
+# built natively) in DIR, for actions/cache.
 #
 #   nix-local-builds.sh save DIR CHECK...   after building the CHECKs
 #   nix-local-builds.sh restore DIR         before building them

@@ -31,8 +31,8 @@ import Miso.Canvas (Canvas, Gradient)
 import Miso.DSL hiding (call, new, (!!))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
-import THREE.CanvasTexture (CanvasTexture (..))
-import THREE.Internal qualified as THREE
+import Three (CanvasTexture (..))
+import Three qualified
 
 -- | One field of a JS object literal: @\"opacity\" := 0.8@.
 data Field = forall a. (ToJSVal a) => MisoString := a
@@ -86,7 +86,7 @@ canvasTexture w h draw = do
   setField canvas "height" h
   ctx <- call canvas "getContext" ("2d" :: MisoString)
   runReaderT draw ctx
-  THREE.new CanvasTexture "CanvasTexture" [canvas]
+  Three.new CanvasTexture "CanvasTexture" [canvas]
 
 -- | Fills with a gradient from now on (miso 1.14's @fillStyle@ breaks gradients).
 fillGradient :: Gradient -> Canvas ()
