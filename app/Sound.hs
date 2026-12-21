@@ -15,7 +15,7 @@ module Sound (
 
 import Control.Monad (forM, forM_, unless, when)
 import Data.IORef
-import Miso.DSL (JSVal, setField, toJSVal, (!))
+import Miso.DSL (JSVal, jsg, setField, toJSVal, (!))
 import Miso.String (MisoString)
 import System.Random (mkStdGen, randomRs)
 import Web hiding (new)

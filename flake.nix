@@ -67,7 +67,8 @@
         mparkour = pkgs.haskell.lib.compose.disableOptimization super.mparkour;
       });
     # Optimized like cabal.project.release: -O2 for every package, with their
-    # unfoldings exposed so GHC can specialise them for the game.
+    # unfoldings exposed so GHC can specialise them for the game, and without
+    # full laziness (see cabal.project.release).
     optimizedWasmHaskellPackages = pkgs:
       wasmHaskellPackagesWith pkgs (_: super: {
         mkDerivation = args:
@@ -75,7 +76,7 @@
             // {
               configureFlags =
                 (args.configureFlags or [])
-                ++ ["--enable-optimization=2" "--ghc-option=-fexpose-all-unfoldings" "--ghc-option=-fspecialise-aggressively"];
+                ++ ["--enable-optimization=2" "--ghc-option=-fexpose-all-unfoldings" "--ghc-option=-fspecialise-aggressively" "--ghc-option=-fno-full-laziness"];
             });
       });
     wasmCabal = pkgs: pkgs.callPackage "${inputs.ghc-wasm-meta}/pkgs/wasm32-wasi-cabal.nix" {flavour = ghcVersion;};
