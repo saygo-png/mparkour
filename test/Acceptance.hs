@@ -1,5 +1,4 @@
--- | The acceptance tests of AGENTS.md section 8: tiny scenes, timestamped
--- input scripts (the same 'Event' log a replay uses) and an expected outcome.
+-- | The acceptance tests of AGENTS.md section 8: tiny scenes, input scripts and an expected outcome.
 module Main (main) where
 
 import Control.Monad (void)
@@ -18,13 +17,10 @@ import Test.Tasty
 import Test.Tasty.HUnit
 import Text.Printf (printf)
 
--- | The scenes run one after another, so what they print stays next to their
--- results. Alongside them, on the other cores, the capsule checks run in slices:
--- alone they took most of the suite's time.
+-- | Scenes run one after another; the slow capsule checks run in slices on the other cores.
 --
--- The course tests run on a test map, test/maps/old-course.map, which stays as
--- it is: its recorded runs (test/CourseRuns.hs) would break on any edit. The
--- game's maps in web/maps change freely, so they are only checked to load.
+-- Course tests use test/maps/old-course.map, which must not change (its recorded
+-- runs in test/CourseRuns.hs would break). The maps in web/maps are only checked to load.
 main :: IO ()
 main = do
   course <- loadMap "test/maps/old-course.map"
@@ -112,8 +108,7 @@ scene solids crystalList cps =
     , gaCurve = defaultGaCurve
     }
 
--- | A scene where the whole floor is one big checkpoint circle, so standing
--- anywhere on it is safe (for tests of movement, not of the ground rule).
+-- | A scene whose whole floor is one checkpoint circle, so it is safe everywhere.
 safeScene :: [(Material, Shape)] -> [Vec] -> [Vec] -> Level
 safeScene solids crystalList cps =
   (scene solids crystalList cps){checkpoints = [Checkpoint{cpCentre = c, cpRadius = 1000, cpGa = Unlimited, cpHint = ""} | c <- cps]}
@@ -121,15 +116,12 @@ safeScene solids crystalList cps =
 floorAt :: Material -> Double -> (Material, Shape)
 floorAt m top = (m, Box (V3 0 (top - 1) (-50)) (V3 100 1 100) 0)
 
--- | An event at a time in ms, looking along -z with the given pitch (degrees).
 at :: Double -> EventKind -> Event
 at t = lookAt t 0 0
 
--- | An event with a look direction in degrees.
 lookAt :: Double -> Double -> Double -> EventKind -> Event
 lookAt t yawDeg pitchDeg = Event t (yawDeg * pi / 180) (pitchDeg * pi / 180)
 
--- | Milliseconds of a number of ticks.
 ticksMs :: Int -> Double
 ticksMs n = fromIntegral n * tickMs
 
@@ -147,8 +139,7 @@ hdist a b = norm (horizontal (a - b))
 slingScene :: Level
 slingScene = scene [floorAt Ground 0] [V3 3 4 (-16)] [0, V3 0 0 (-34)]
 
--- | GA to a crystal across the ground, jump at t=0.65 s holding GA, glide with
--- jump held: lands in the next checkpoint circle.
+-- | GA to a crystal, jump at t=0.65 s holding GA, glide: lands in the next circle.
 slingScript :: [Event]
 slingScript =
   [ lookAt 0 (-10) 5 Look
@@ -166,8 +157,7 @@ slingshotBasic = do
   assertEqual "deaths" 0 final.deaths
   assertEqual "reached the checkpoint" 1 final.checkpoint
 
--- | The difficulty of the tech: the share of jump timings, around the
--- nominal one, that still reach the checkpoint.
+-- | The share of jump timings around the nominal one that still reach the checkpoint.
 slingshotWindow :: Assertion
 slingshotWindow = do
   let offsets = [-200, -175 .. 300 :: Double]
@@ -178,10 +168,7 @@ slingshotWindow = do
   printf "    jump timing that still lands: %s ms (%d of %d)\n" (show passed) (length passed) (length offsets)
   assertBool "a window wider than 50 ms" (length passed >= 3)
 
--- | After a slingshot, holding GA keeps the launch speed; releasing it lets
--- the air drain bring the speed back down. Measured in Overwatch: releasing
--- cuts nothing by itself, so the order of release and jump no longer matters
--- (this replaces the spec's cancel_order test).
+-- | After a slingshot, holding GA keeps the launch speed; releasing lets the air drain act.
 cancelOrder :: Assertion
 cancelOrder = do
   let level = safeScene [floorAt Ground 0] [V3 0 12 (-10)] [0]
@@ -194,11 +181,9 @@ cancelOrder = do
   printf "    GA held after the jump: %.1f m, released: %.1f m\n" a b
   assertBool "holding goes clearly farther" (a > 1.15 * b)
 
--- | Crouch on the ground and GA in the same tick, before the ground removes the crouch velocity.
 crouchGaScene :: Level
 crouchGaScene = safeScene [floorAt Ground 0] [V3 0 6 (-20)] [V3 0 0 0]
 
--- | Ticks until GA arrives, and the lowest centre height on the way.
 flight :: [PlayerState] -> (Int, Double)
 flight states =
   ( length [() | p <- states, Just g <- [p.ga], not g.gaCoast]
@@ -215,22 +200,18 @@ crouchGaFarther = do
   assertBool "longer flight" (tCrouch > tPlain)
   assertBool "flies lower" (lowCrouch < lowPlain - 0.2)
 
--- | On the ground, crouch then GA after a delay of 0-6 ticks: a lower flight
--- only when GA starts while the crouch velocity still exists.
+-- | On the ground, crouch then GA after 0-6 ticks.
 crouchWindow :: Assertion
 crouchWindow = do
   let level = safeScene [floorAt Ground 0] [V3 0 6 (-20)] [0]
-      -- Crouched, but long after the crouch velocity is gone.
       plainT = withDelay 60
       withDelay d =
         snd (flight (run level [lookAt 100 0 10 (Press Crouch), lookAt (100 + ticksMs d) 0 10 (Press GA)] 3))
       results = [(d, withDelay d) | d <- [0 .. 6]]
       extra = [d | (d, low) <- results, low < plainT - 0.1]
   printf "    crouched long before: lowest %.2f m; crouch delay -> lowest: %s\n" plainT (show [(d, fromIntegral (round (l * 100) :: Int) / 100 :: Double) | (d, l) <- results])
-  -- Measured: GA reaches full speed within a log sample (gaAccel), so the
-  -- crouch velocity is gone before it can bend the flight. What lowers a
-  -- crouch GA is the crouched capsule, whatever the delay. The spec's short
-  -- window [HYP] needs a labelled crouch-GA clip to settle.
+  -- GA reaches full speed so fast that the crouch velocity never bends the
+  -- flight; the crouched capsule lowers it whatever the delay.
   assertBool "no window from the crouch velocity" (null extra)
 
 uncrouchGaUp :: Assertion
@@ -242,7 +223,7 @@ uncrouchGaUp = do
   printf "    first GA tick vertical velocity: plain %.2f, uncrouch %.2f\n" plain uncrouch
   assertBool "higher" (uncrouch > plain + 1)
 
--- | Looking away early in the flight changes nothing; inside the end window it changes the end.
+-- | Looking away early changes nothing; inside the end window it changes the end.
 cameraEndWindow :: Assertion
 cameraEndWindow = do
   let level = safeScene [floorAt Ground 0] [V3 0 8 (-25)] [0]
@@ -250,7 +231,6 @@ cameraEndWindow = do
       arrivalPos events = (.pos) . head $ [p | p <- run level events 3, maybe False (.gaCoast) p.ga]
       plain = arrivalPos base
       early = arrivalPos (base ++ [lookAt 100 70 40 Look, lookAt 200 0 15 Look])
-      -- About 5 m before the crystal, at 20 m/s.
       late = arrivalPos (base ++ [lookAt 950 70 40 Look])
   printf "    end point moved by: early look %.3f m, late look %.3f m\n" (norm (early - plain)) (norm (late - plain))
   assertBool "early look has no effect" (norm (early - plain) < 1e-6)
@@ -309,7 +289,6 @@ wallBounceSpeed = do
   let level = scene [(Ground, Box (V3 0 5 (-5)) (V3 50 50 0.5) 0)] [] [V3 0 0 10]
       speed = 20
       v = V3 (speed * cos (pi / 6)) 0 (-(speed * sin (pi / 6)))
-      -- Held GA after a launch: no air drain, so only the wall changes the speed.
       start = (newPlayer level PreferBeam){pos = V3 0 0 (-3), vel = v, launchHeld = True}
       states = runFrom level start [at 0 (Press Jump)] 0.25
       final = last states
@@ -317,9 +296,7 @@ wallBounceSpeed = do
   assertBool "hit the wall" (any (\p -> p.vel.z > 0) states || final.pos.z > -4)
   assertBool "speed kept" (norm (horizontal final.vel) >= 0.7 * speed)
 
--- | The renderer draws 'polyFaces' of the same polyhedron the physics uses.
--- Points on the drawn faces are exactly on the collision surface, and a probe
--- just outside or inside sees the right distance.
+-- | Points on the drawn 'polyFaces' are on the collision surface.
 colliderMatchesModel :: Level -> Assertion
 colliderMatchesModel course =
   sequence_
@@ -336,8 +313,7 @@ colliderMatchesModel course =
           (dIn, _) = signedDistance s.poly (c - 0.01 *^ n)
     ]
 
--- | Capsules anywhere in the course touch a solid exactly when some point of
--- the capsule's segment is within the radius of it. Checks the capsules at one x.
+-- | A capsule touches a solid exactly when its segment is within the radius. Checks one x.
 noInvisibleWalls :: Level -> Double -> IO String
 noInvisibleWalls course x = do
   let points = [V3 x y z | y <- [0.5, 2 .. 24], z <- [-250, -246 .. 10]]
@@ -370,13 +346,11 @@ obstaclesAreGround = do
       states = runFrom level start [] 1
   assertEqual "died on the obstacle" 1 (last states).deaths
 
--- | Standing still with the feet over the edge of a box: nothing moves you.
--- The edge gives a slanted contact normal, which used to nudge the player
--- outward a little every tick, so they slid off by themselves.
+-- | Standing still with the feet over a box's edge: nothing moves you (a slanted edge normal mustn't nudge it).
 noSlideOnEdge :: Assertion
 noSlideOnEdge = do
   let level = safeScene [floorAt Ground 0, (Ground, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
-      -- The box's edge is at x = 2; the feet stand 0.3 m past it, still held by the edge.
+      -- Edge at x = 2; the feet are 0.3 m past it.
       start = (newPlayer level PreferBeam){pos = V3 2.3 2.5 (-10)}
       states = runFrom level start [] 10
       settled = states !! 120
@@ -388,7 +362,6 @@ noSlideOnEdge = do
 -- | Standing still on a slope: no slide either.
 noSlideOnSlope :: Assertion
 noSlideOnSlope = do
-  -- A 4 m long ramp rising 1.5 m (about 21 degrees).
   let level = safeScene [floorAt Ground 0, (Ground, Ramp (V3 0 0.75 (-10)) (V3 3 0.75 2) 0)] [] [0]
       start = (newPlayer level PreferBeam){pos = V3 0 2 (-10)}
       states = runFrom level start [] 10
@@ -398,7 +371,7 @@ noSlideOnSlope = do
   assertBool "on the ramp" (final.grounded && final.pos.y > 0.3)
   assertBool "not sliding" (norm (final.pos - settled.pos) < 1e-9)
 
--- | A slippery top doesn't send you back, and you can stand still on it, but not jump.
+-- | A slippery top is safe and you can stand on it, but not jump.
 slipperyIsSafe :: Assertion
 slipperyIsSafe = do
   let level = scene [floorAt Ground 0, (Slippery, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
@@ -411,8 +384,7 @@ slipperyIsSafe = do
   assertBool "no jump" (all (\p -> p.pos.y < 2.01) (drop 120 states))
   assertBool "no crouch" (not final.crouched)
 
--- | On a slippery top nothing stops you: a little sideways speed carries
--- you off. On ground the same speed stops at once.
+-- | On a slippery top a little sideways speed carries you off; on ground it stops at once.
 slipperyKeepsSpeed :: Assertion
 slipperyKeepsSpeed = do
   let top m = safeScene [floorAt Ground 0, (m, Box (V3 0 1 (-10)) (V3 0.6 1 3) 0)] [] [0]
@@ -449,7 +421,6 @@ superjumpBeatsSling = do
       peak t k = maximum [p.pos.y | p <- run level [lookAt 0 0 12 (Press GA), lookAt t 0 89 k] 4]
       pairs = [(t, peak t (Press Crouch), peak t (Press Jump)) | t <- [200, 600, 1000]]
   printf "    launch time -> superjump / upward sling peak: %s\n" (show [(t, round1 a, round1 b) | (t, a, b) <- pairs])
-  -- Measured: about equal in Overwatch; the superjump wins once charged.
   assertBool "higher when charged" (and [a > b | (t, a, b) <- pairs, t >= 600])
   assertBool "grows with charge" (and (zipWith (\(_, a, _) (_, b, _) -> b > a) pairs (drop 1 pairs)))
   where
@@ -463,7 +434,6 @@ gaLimit = do
           { checkpoints = [Checkpoint{cpCentre = c, cpRadius = r, cpGa = Uses 1, cpHint = ""} | (c, r) <- [(0, 1000), (V3 0 0 (-5000), 3.5)]]
           , orbs
           }
-      -- GA to the first crystal, cancel, wait out the cooldown, then try the second.
       script =
         [ lookAt 100 0 8 (Press GA)
         , lookAt 600 0 0 (Release GA)
@@ -484,8 +454,7 @@ groundRespawns = do
   assertBool "died" ((last states).deaths >= 1)
   assertBool "never stood outside the circle" (all (\p -> not p.grounded || hdist p.pos 0 <= 3.5) states)
 
--- | Landing in the next checkpoint without its required orb resets you and
--- shows how many you have; with the orb it counts.
+-- | Landing in the next checkpoint without its orb resets you; with it, it counts.
 requiredOrbResets :: Assertion
 requiredOrbResets = do
   let level orbAt =
@@ -515,16 +484,13 @@ freeMode = do
   assertEqual "no deaths" 0 final.deaths
   assertEqual "unlimited GA, also after R" Unlimited final.gaLeft
 
--- | A flat ground route: start circle, a crystal ahead, the next circle far away.
 bhopScene :: [(Material, Shape)] -> Level
 bhopScene extra = scene (floorAt Ground 0 : extra) [V3 0 3 (-16)] [0, V3 0 0 (-80)]
 
--- | Stand on the start circle for a moment, GA, cancel it, and only press
--- jump well after the cancel (so it is not a launch), then hold it.
+-- | GA from the start circle, cancel, and press jump well after (not a launch).
 cancelScript :: [Event]
 cancelScript = [lookAt 300 0 8 (Press GA), lookAt 800 0 8 (Release GA), lookAt 1000 0 8 (Press Jump)]
 
--- | Ticks where a landing turned straight into a jump, after leaving the start circle.
 landingJumps :: [PlayerState] -> [Int]
 landingJumps states =
   [i | (i, (a, b)) <- zip [0 :: Int ..] (zip states (drop 1 states)), a.pos.z < -4, a.vel.y < 0, b.vel.y > 0, isNothing b.ga]
@@ -551,9 +517,7 @@ jumpBeforeGaNoBhop = do
   assertEqual "no bhop" 0 (length (landingJumps states))
   assertBool "died on landing" ((last states).deaths >= 1)
 
--- | Bhop Reset: after the bhop is used, standing on a safe surface (a low
--- slippery slab after the bhop) stores a new one, so sliding off its edge with
--- jump still held and landing on the ground bhops again.
+-- | Bhop Reset: touching a safe surface (a slippery slab) after the bhop stores a new one.
 bhopReset :: Assertion
 bhopReset = do
   let slab = (Slippery, Box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75) 0)
@@ -564,13 +528,11 @@ bhopReset = do
   printf "    bhops without the slab %d (died at tick %d), with it %d (died at tick %d)\n" (length (landingJumps without)) (firstDeath without) (length (landingJumps with)) (firstDeath with)
   assertEqual "the slab stores one more bhop" (length (landingJumps without) + 1) (length (landingJumps with))
 
--- | Turning in the air at air speed keeps the speed and turns the velocity
--- (measured), instead of adding speed like Quake air strafing.
+-- | Turning in the air at air speed keeps the speed (no Quake air-strafe gain).
 airTurnKeepsSpeed :: Assertion
 airTurnKeepsSpeed = do
   let start = (newPlayer level PreferBeam){pos = V3 0 50 0, vel = V3 0 0 (-airMaxSpeed)}
       level = scene [] [] [0]
-      -- Hold forward while turning 90 degrees left over 0.5 s.
       events = at 0 (Press Forward) : [lookAt t (t / 500 * 90) 0 Look | t <- [10, 20 .. 500]]
       states = runFrom level start events 0.8
       speeds = [norm (horizontal p.vel) | p <- states]
@@ -579,8 +541,7 @@ airTurnKeepsSpeed = do
   assertBool "never faster than the air speed" (maximum speeds <= airMaxSpeed + 1e-9)
   assertBool "now moving left" (final.x < -(0.9 * airMaxSpeed))
 
--- | Above the air speed, strafing turns the velocity without changing its
--- size: at 14.3 m/s (GA held, no drain) about 70 deg/s was measured.
+-- | Above the air speed, strafing turns the velocity without changing its size.
 fastAirTurn :: Assertion
 fastAirTurn = do
   let level = scene [] [] [0]
@@ -633,7 +594,6 @@ gaStopsShort = do
       inGa = [p | p <- states, isJust p.ga]
       lowAtEnd = (centre (last inGa)).y
   printf "    closest %.2f m from the crystal; centre height at the end %.2f (crystal %.1f)\n" closest lowAtEnd crystal.y
-  -- Measured: GA eases out and passes about a metre from the target's centre.
   assertBool "doesn't fly into the crystal" (closest > 0.75)
   assertBool "close to it" (closest < 3)
   assertBool "ends below the crystal (the dip)" (lowAtEnd < crystal.y - 0.5)
@@ -711,11 +671,10 @@ sectionClears course i events = do
 
 -- * Map files ("Mparkour.MapFile")
 
--- | TrenchBroom's default brush: a 128 x 128 x 32 unit box around the origin.
 defaultBrush :: String -> String
 defaultBrush tex = boxBrush tex (-64, -64, -16) (64, 64, 16)
 
--- | A box between two corners, in map units, written the way TrenchBroom writes it.
+-- | A box between two corners, in map units, as TrenchBroom writes it.
 boxBrush :: String -> (Int, Int, Int) -> (Int, Int, Int) -> String
 boxBrush tex (x0, y0, z0) (x1, y1, z1) =
   unlines
@@ -735,25 +694,21 @@ boxBrush tex (x0, y0, z0) (x1, y1, z1) =
   where
     p (x, y, z) = " " <> unwords (map show [x, y, z]) <> " "
 
--- | A map with the given brushes in worldspawn, one checkpoint, and more entities.
 testMap :: [String] -> [String] -> String
 testMap brushes more =
   unlines (["// Game: mparkour", "{", "\"classname\" \"worldspawn\"", "\"name\" \"Test\""] ++ brushes ++ ["}", start] ++ more)
   where
-    -- The first checkpoint: a circle of radius 1 at the origin.
     start = entityWith [("classname", "checkpoint"), ("number", "1")] [boxBrush "mparkour/checkpoint" (-32, -32, 0) (32, 32, 8)]
 
 entity :: [(String, String)] -> String
 entity kvs = entityWith kvs []
 
--- | An entity with brushes.
 entityWith :: [(String, String)] -> [String] -> String
 entityWith kvs brushes = unlines (["{"] ++ ["\"" <> k <> "\" \"" <> v <> "\"" | (k, v) <- kvs] ++ brushes ++ ["}"])
 
 parsed :: String -> IO Level
 parsed = either assertFailure pure . parseMap
 
--- | 32 units to a metre, z up becomes y up, +y becomes -z.
 mapBrushBox :: Assertion
 mapBrushBox = do
   level <- parsed (testMap [defaultBrush "mparkour/ground"] [])
@@ -763,7 +718,6 @@ mapBrushBox = do
       assertBool ("max " <> show s.poly.polyMax) (near s.poly.polyMax (V3 2 0.5 2))
       assertEqual "faces" 6 (length (polyFaces s.poly))
       assertEqual "material" Ground s.material
-      -- Outward normals: the top is solid ground to stand on.
       assertBool "inside" (fst (signedDistance s.poly (V3 0 0 0)) < 0)
       assertBool "above" (abs (fst (signedDistance s.poly (V3 0 1.5 0)) - 1) < 1e-9)
     ss -> assertFailure (show (length ss) <> " solids")
@@ -807,8 +761,7 @@ mapErrors = do
   fails "an open brush" (testMap [unlines (take 4 (lines (defaultBrush "x"))) <> "}"] []) "line 5"
   fails "a missing brace" "{\n\"classname\" \"worldspawn\"\n" "doesn't end"
 
--- | Skimming the ground during a GA flight outside the circle does not reset;
--- the same crystal with a short GA from the same spot would, once it ends.
+-- | Touching ground during a GA flight doesn't reset; it would once GA ends.
 gaTouchingGroundIsSafe :: Assertion
 gaTouchingGroundIsSafe = do
   let level = scene [floorAt Ground 0] [V3 0 0.5 (-20)] [0, V3 0 0 (-60)]
@@ -816,5 +769,4 @@ gaTouchingGroundIsSafe = do
       flying = [p | p <- states, isJust p.ga]
   assertBool "was flying" (not (null flying))
   assertBool "touched the ground while flying" (any (.grounded) flying)
-  -- A death respawns and clears the GA, so check the tick after the last flying state too.
   assertEqual "no death during the flight" 0 (maximum [p.deaths | p <- take (length flying + 1) states])

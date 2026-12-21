@@ -1,7 +1,4 @@
 -- | The movement rules, as a pure fixed-tick step (AGENTS.md sections 4-6 and 12).
---
--- Nothing here reads the renderer, the DOM or a clock: a run is the level, the
--- sim rate and an input log, and replaying the log reproduces the run.
 module Mparkour.Sim (
   -- * Input
   Action (..),
@@ -50,13 +47,10 @@ import Mparkour.Math
 data Action = Forward | Back | StrafeLeft | StrafeRight | Jump | Crouch | GA | Beam
   deriving stock (Show, Read, Eq, Ord)
 
--- | 'Respawn' (R) sends the player back to the last checkpoint; it is input
--- like any other, so it is in the log and replays.
 data EventKind = Press Action | Release Action | Look | Respawn
   deriving stock (Show, Read, Eq)
 
--- | A timestamped input command. Every event carries the look direction at its
--- time, so a slingshot uses the exact direction at the key press.
+-- | A timestamped input command, carrying the look direction at its time.
 data Event = Event
   { evTime :: Double
   -- ^ Milliseconds since the run started.
@@ -84,15 +78,12 @@ data Ga = Ga
   , gaPull :: Double
   -- ^ The eased flight speed this tick.
   , gaCoast :: Bool
-  -- ^ The eased speed fell below the release speed: GA no longer pulls, the
-  --   player falls with the velocity they had (the dip), and GA ends on landing.
+  -- ^ GA no longer pulls (the dip); it ends on landing.
   , gaDir :: Vec
   -- ^ The current flight direction.
   , gaVel :: Vec
-  -- ^ The flight velocity. It starts from the player's velocity and blends
-  --   toward the flight direction; collisions slide the player but don't change
-  --   it, so a blocked GA keeps pushing (6.1) and an inherited crouch velocity
-  --   survives the ground contact that follows.
+  -- ^ Starts from the player's velocity and blends toward 'gaDir'; collisions
+  --   don't change it, so a blocked GA keeps pushing (6.1).
   }
   deriving stock (Show, Eq)
 
@@ -107,23 +98,18 @@ data PlayerState = PlayerState
   , grounded :: Bool
   -- ^ Standing on ground: ground movement, friction, jumping.
   , slipping :: Bool
-  -- ^ Held up by a slippery surface: still the air state (no friction, no
-  --   jump), but safe, and it stores a bhop.
+  -- ^ On a slippery surface: air physics, but safe, and it stores a bhop.
   , crouched :: Bool
   , ga :: Maybe Ga
   , cooldown :: Double
   , launchHeld :: Bool
-  -- ^ Launched with GA held and still holding it: no air drain until release or landing.
+  -- ^ Still holding GA since the launch: no air drain until release or landing.
   , bhopStored :: Bool
-  -- ^ One stored landing jump (5.2). Standing on anything safe stores it, a
-  --   jump off the ground or a landing jump uses it up, so leaving the ground
-  --   without jumping (walking off, GA) gives exactly one bhop, and touching a
-  --   safe surface mid-route stores a new one (Bhop Reset).
+  -- ^ One stored landing jump (5.2): stored on safe ground, used by a jump.
   , beam :: Maybe (Int, Double)
   -- ^ The beamed crystal, and how long it has been out of sight or range.
   , gaArmed :: Bool
-  -- ^ GA was pressed and hasn't started yet. While GA stays held, it starts
-  --   the first tick a target and the cooldown allow (the GA buffer).
+  -- ^ GA pressed but not started: it starts once a target and cooldown allow.
   , gaLeft :: GaLimit
   -- ^ GA uses left in this section.
   , checkpoint :: Int
@@ -133,14 +119,12 @@ data PlayerState = PlayerState
   , finishedAt :: Maybe Int
   , deaths :: Int
   , orbNotice :: Maybe OrbNotice
-  -- ^ Shown after landing in the next checkpoint without its required orbs,
-  --   which resets you.
+  -- ^ Shown after landing in the next checkpoint without its required orbs.
   , priority :: TargetPriority
   }
   deriving stock (Show, Eq)
 
--- | Landed in the next checkpoint with only some of the orbs it requires:
--- how many were collected, how many it needs, and how much longer to show it.
+-- | Landed in the next checkpoint with too few orbs.
 data OrbNotice = OrbNotice
   { orbsHave :: Int
   , orbsNeed :: Int
@@ -186,10 +170,8 @@ newPlayer level prio =
 newGame :: Level -> [TargetPriority] -> GameState
 newGame level prios = GameState{tick = 0, players = map (newPlayer level) prios}
 
--- | Back to the current checkpoint, with GA state, charge and cooldown reset.
--- Failing before the first checkpoint after the start also restarts the run
--- timer, since nothing of the run is kept. The look direction is input, so it
--- is left alone.
+-- | Back to the current checkpoint, with GA state and cooldown reset. Before
+-- the first checkpoint this also restarts the timer.
 respawn :: Level -> PlayerState -> PlayerState
 respawn level p = case level.checkpoints !? p.checkpoint of
   Nothing -> p
@@ -230,7 +212,7 @@ eyePos p = p.pos + V3 0 (playerHeight p - eyeBelowTop) 0
 lookDir :: PlayerState -> Vec
 lookDir p = dirOf p.yaw p.pitch
 
--- | The slingshot direction: the look direction lifted by 'slingLift', capped at straight up.
+-- | The look direction lifted by 'slingLift', capped at straight up.
 slingDir :: PlayerState -> Vec
 slingDir p = dirOf p.yaw (min (pi / 2) (p.pitch + slingLift))
 
@@ -248,7 +230,6 @@ wishDir p = normOr 0 (axis Forward Back *^ forwardDir p + axis StrafeRight Straf
     axis a b = (if Set.member a p.held then 1 else 0) - (if Set.member b p.held then 1 else 0)
     right = V3 (cos p.yaw) 0 (-(sin p.yaw))
 
--- | A crystal by its index, if the level has it.
 crystalCentre :: Level -> Int -> Maybe Vec
 crystalCentre level i = (.crystalPos) <$> level.crystals !? i
 
@@ -256,7 +237,7 @@ crystalCentre level i = (.crystalPos) <$> level.crystals !? i
 lineOfSight :: Level -> Vec -> Vec -> Bool
 lineOfSight level from to = not (any (segmentHitsPoly from to . (.poly)) level.solids)
 
--- | The crystal nearest the crosshair inside the facing cone, in range and in sight.
+-- | The crystal nearest the crosshair in the facing cone, in range and in sight.
 facingTarget :: Level -> PlayerState -> Double -> Maybe Int
 facingTarget level p range =
   fmap snd . listToMaybe . sortOn (Down . fst) $
@@ -287,11 +268,9 @@ gaTarget level p = case p.priority of
       guard (norm (crystal - eyePos p) <= gaRange)
       pure i
 
--- | Whether a GA press would start a flight now.
 canGa :: Level -> PlayerState -> Bool
 canGa level p = isNothing p.ga && p.cooldown <= 0 && hasUse p && isJust (gaTarget level p)
 
--- | Whether the player has a GA use left in this section.
 hasUse :: PlayerState -> Bool
 hasUse p = case p.gaLeft of
   Uses n -> n > 0
@@ -308,8 +287,7 @@ step :: Level -> [[Event]] -> GameState -> GameState
 step level inputs g =
   GameState{tick = g.tick + 1, players = zipWith (tickPlayer level) (inputs ++ repeat []) g.players}
 
--- | Runs a player through an input log for a number of ticks, giving the state
--- after every tick. Tests and replays use this.
+-- | The state after each of @n@ ticks of an input log.
 runLog :: Level -> PlayerState -> [Event] -> Int -> [PlayerState]
 runLog level p0 events n = go 0 p0 events
   where
@@ -325,14 +303,13 @@ runLog level p0 events n = go 0 p0 events
 tickPlayer :: Level -> [Event] -> PlayerState -> PlayerState
 tickPlayer level events p0 =
   let
-    -- 1-2. Input events in order; crouch velocity is applied as they come.
+    -- 1-2. Input events.
     p1 = foldl' (applyEvent level) p0 events
-    -- 3. GA start (after the crouch velocity), flight, arrival, expiry; and the beam.
+    -- 3. GA and the beam.
     p2 = updateGa level (updateBeam level p1)
-    -- 4-5, 8. Desired velocity, acceleration, gravity, glide; friction only
-    -- if grounded at the start of the tick and no jump happened.
+    -- 4-5, 8. Acceleration, gravity, glide, friction.
     p3 = integrate level p2
-    -- 6. Move and collide (9. triggers are checked at every sub-step).
+    -- 6. Move and collide (and triggers, 9).
     (p4, died) = moveAndCollide level p3
     -- 7. Landing jump.
     p5 = landingJump p3 p4
@@ -357,7 +334,7 @@ launchCharge p = case p.ga of
   Just g -> Just g.gaCharge
   Nothing -> Nothing
 
--- | Ends GA (and starts the cooldown) for a launch, which may be cancelled while GA is still held.
+-- | Ends GA with a launch velocity.
 launch :: Vec -> PlayerState -> PlayerState
 launch v p =
   p
@@ -372,22 +349,19 @@ launch v p =
 press :: Level -> Action -> PlayerState -> PlayerState
 press level a p = case a of
   Jump
-    -- Slingshot (6.3): along the look direction at the press, lifted by 'slingLift'.
+    -- Slingshot (6.3).
     | Just c <- launchCharge p -> launch (lerp slingMin slingMax c *^ slingDir p) p
-    -- A jump off the ground uses up the stored bhop.
     | p.grounded -> p{vel = withY jumpVelocity (horizontal p.vel), grounded = False, bhopStored = False}
-    -- In the air, jump only starts a glide (while held).
+    -- In the air, jump only glides (while held).
     | otherwise -> p
   Crouch
-    -- Superjump (6.3): straight up; the horizontal velocity is dropped.
+    -- Superjump (6.3): straight up.
     | Just c <- launchCharge p -> (launch (lerp superjumpMin superjumpMax c *^ up) p){crouched = True}
-    -- No crouching in the air.
     | not p.grounded -> p
-    -- Crouch is velocity (5.1).
+    -- Crouching is velocity (5.1).
     | otherwise -> p{crouched = True, vel = withY (min p.vel.y (-crouchDownVel)) p.vel}
   GA -> p{gaArmed = isNothing p.ga}
   Beam -> p{beam = fmap (,0) (facingTarget level p beamRange)}
-  -- Movement keys are read from 'held' each tick.
   Forward -> p
   Back -> p
   StrafeLeft -> p
@@ -397,7 +371,6 @@ release :: Level -> Action -> PlayerState -> PlayerState
 release level a p = case a of
   GA
     | Just _ <- p.ga -> cancelGa p{gaArmed = False}
-    -- Releasing after a launch cuts nothing: the air drain just starts.
     | p.launchHeld -> p{launchHeld = False, gaArmed = False}
     | otherwise -> p{gaArmed = False}
   Crouch -> tryUncrouch level p
@@ -408,12 +381,11 @@ release level a p = case a of
   Jump -> p
   Beam -> p
 
--- | Cancel GA (6.3): the player keeps their velocity, and the air drain
--- brings it back down. [measured: releasing cuts nothing]
+-- | Cancel GA (6.3): the player keeps their velocity.
 cancelGa :: PlayerState -> PlayerState
 cancelGa p = p{ga = Nothing, cooldown = gaCooldown}
 
--- | Stands up if there is room: the uncrouch velocity (5.1) and the taller capsule.
+-- | Stands up if there is room (5.1).
 tryUncrouch :: Level -> PlayerState -> PlayerState
 tryUncrouch level p
   | not p.crouched || Set.member Crouch p.held = p
@@ -442,7 +414,6 @@ updateGa level p = case p.ga of
 endGa :: PlayerState -> PlayerState
 endGa p = p{ga = Nothing, cooldown = gaCooldown}
 
--- | One tick of a GA flight toward the crystal at the given position.
 fly :: Level -> Ga -> PlayerState -> Vec -> PlayerState
 fly level g p crystal
   | unseen > sightGrace = endGa p
@@ -464,18 +435,14 @@ fly level g p crystal
     c = level.gaCurve
     dist = norm (crystal - centre p)
     unseen = if lineOfSight level (eyePos p) crystal then 0 else g.gaUnseen + tickDt
-    -- Full speed, easing out near the target (6.1).
     pull = min c.gcSpeed (c.gcEase * dist)
-    -- How far into the end window the flight is, 0 to 1.
     e = clamp01 ((c.gcEndWindow - dist) / max 1e-6 c.gcEndWindow)
-    -- Main phase: straight at the target, whatever the camera does. End
-    -- window: the direction blends toward the camera forward (6.1).
+    -- Straight at the target, blending toward the camera in the end window (6.1).
     toward = normOr g.gaDir (crystal - centre p)
     w = c.gcEndBlend * e
     dir = normOr toward ((1 - w) *^ toward + w *^ lookDir p)
 
--- | Latches GA onto a crystal and uses up a GA. The flight starts from the
--- player's velocity (6.1).
+-- | Latches GA onto a crystal and uses up a GA.
 startGa :: Level -> Int -> PlayerState -> PlayerState
 startGa level i p =
   p
@@ -496,7 +463,6 @@ startGa level i p =
     , launchHeld = False
     }
 
--- | Moves the velocity toward the target by at most maxDelta.
 approach :: Vec -> Vec -> Double -> Vec
 approach v target maxDelta
   | m <= maxDelta = target
@@ -508,9 +474,8 @@ approach v target maxDelta
 integrate :: Level -> PlayerState -> PlayerState
 integrate level p = case p.ga of
   Just g
-    -- Released: GA no longer pulls; it falls like the air, with no steering.
     | g.gaCoast -> p{vel = air 0, ga = Just g{gaVel = air 0}}
-    -- No steering in GA: the movement keys do nothing until a launch or cancel.
+    -- No steering in GA.
     | otherwise ->
         let v = approach g.gaVel (g.gaPull *^ g.gaDir) (level.gaCurve.gcAccel * tickDt)
          in p{vel = v, ga = Just g{gaVel = v}}
@@ -521,7 +486,7 @@ integrate level p = case p.ga of
          in p{vel = withY (p.vel.y - gravity * tickDt) (approach h (speed *^ wishDir p) (groundAccel * tickDt))}
     | otherwise -> p{vel = air (wishDir p)}
   where
-    -- Gravity, glide, the drain above the air speed, and Quake-style air control.
+    -- Gravity, glide, air drain and Quake-style air control.
     air wish =
       let vy = p.vel.y
           fall = vy - gravity * tickDt
@@ -535,11 +500,8 @@ integrate level p = case p.ga of
           h
             | p.launchHeld || s0 <= airMaxSpeed = h0
             | otherwise = ((airMaxSpeed + (s0 - airMaxSpeed) * (1 - airDrain * tickDt)) / s0) *^ h0
-          -- The movement keys steer at 'airAccel': under the air speed they
-          -- push the velocity toward the wished one, never past
-          -- 'airMaxSpeed'; above it they only turn it, so faster flights
-          -- turn slower. [measured: 5.5 m/s held while turning; at 14 m/s
-          -- about 70 deg/s, at 8 m/s about 140 deg/s]
+          -- Under the air speed the keys push toward the wish; above it they
+          -- only turn, so faster flights turn slower.
           s = norm h
           turned = approach h (s *^ wish) (airAccel * tickDt)
           h'
@@ -547,12 +509,9 @@ integrate level p = case p.ga of
             | s > airMaxSpeed = if norm turned < 1e-6 then turned else (s / norm turned) *^ turned
             | otherwise = approach h (airMaxSpeed *^ wish) (airAccel * tickDt)
        in withY vy' h'
-    -- Walking backwards is slower; diagonals in between.
     backpedal = 1 - backpedalSlowdown * max 0 (-(dot (wishDir p) (forwardDir p)))
 
--- | Collide-and-slide in sub-steps short enough that nothing tunnels. Also
--- checks the triggers at every sub-step, so fast movement can't skip them.
--- Returns whether the player died.
+-- | Collide-and-slide in sub-steps, checking triggers at each. Returns whether the player died.
 moveAndCollide :: Level -> PlayerState -> (PlayerState, Bool)
 moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
   where
@@ -569,7 +528,6 @@ moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
           contacts = [(d, nrm, s.material) | s <- level.solids, Just (d, nrm) <- [capsuleContact cap s.poly]]
        in case sortOn (\(d, _, _) -> Down d) contacts of
             [] -> (p, onGround)
-            -- The deepest contact first.
             (d, nrm, mat) : _ ->
               let vn = dot p.vel nrm
                   walkable = nrm.y >= walkableNormalY
@@ -578,12 +536,7 @@ moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
                     (iters - 1)
                     ( if ground
                         then
-                          {- Ground holds you where you stand: it pushes straight
-                          up, and takes away only the vertical velocity that
-                          goes into it. Pushing along the normal instead would
-                          make the slanted normal of an edge (or a slope) nudge
-                          you sideways every tick, under gravity alone, so you
-                          would slowly slide off. -}
+                          {- Push straight up: along a slanted edge normal you'd slide off. -}
                           p
                             { pos = p.pos + V3 0 ((d + 1e-5) / nrm.y) 0
                             , vel = if vn >= 0 then p.vel else withY (p.vel.y - vn / nrm.y) p.vel
@@ -602,22 +555,17 @@ moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
                     )
                     (onGround || ground)
 
--- | Checkpoints, orbs and kill zones (9). Standing on the ground outside the
--- current checkpoint's circle and the ones ahead is a death (old checkpoints
--- count as ground); standing in the next one reaches it. After the finish
--- the run is in free mode: nothing kills.
+-- | Checkpoints, orbs and kill zones (9). After the finish nothing kills.
 triggers :: Level -> Bool -> PlayerState -> (PlayerState, Bool)
 triggers level onGround p
   | isJust p.finishedAt = (withOrbs, False)
   | any (isJust . capsuleContact cap . (.poly)) level.killZones = (p, True)
   | not onGround = (withOrbs, False)
   | reached <- reachCheckpoint withOrbs, reached.checkpoint /= p.checkpoint = (reached{orbNotice = Nothing}, False)
-  -- Landing in the next checkpoint without its required orbs resets you.
   | Just notice <- missingOrbs withOrbs = (withOrbs{orbNotice = Just notice}, True)
   | any (inCircle p.pos) (drop p.checkpoint level.checkpoints) = (withOrbs, False)
-  -- Touching the ground during GA never resets; it only matters once GA is over.
+  -- Ground during GA doesn't reset.
   | isJust p.ga = (withOrbs, False)
-  -- A landing jump leaves the ground on the tick it lands, so it is safe.
   | bhopReady p = (withOrbs, False)
   | otherwise = (withOrbs, True)
   where
@@ -626,7 +574,6 @@ triggers level onGround p
     takeOrb q (i, o)
       | Set.member i q.collected || not (capsuleOverlapsSphere cap o.orbCentre o.orbRadius) = q
       | otherwise = case o.orbKind of
-          -- A refresh orb resets the cooldown and gives a GA use back.
           Refresh -> q{collected = Set.insert i q.collected, cooldown = 0, gaLeft = addUses 1 q.gaLeft}
           RequiredFor _ -> q{collected = Set.insert i q.collected}
     requiredFor q = [i | (i, o) <- zip [0 ..] level.orbs, o.orbKind == RequiredFor (q.checkpoint + 1)]
@@ -644,8 +591,7 @@ triggers level onGround p
       , all (`Set.member` q.collected) (requiredFor q) =
           q
             { checkpoint = next
-            , -- Finishing starts free mode, with unlimited GA.
-              gaLeft = if finishing then Unlimited else cp.cpGa
+            , gaLeft = if finishing then Unlimited else cp.cpGa
             , collected = Set.fromList [i | (i, o) <- zip [0 ..] level.orbs, Set.member i q.collected, laterRequirement o.orbKind]
             , finishedAt = if finishing then Just q.ticks else q.finishedAt
             }
@@ -657,12 +603,10 @@ triggers level onGround p
           RequiredFor m -> m > next
           Refresh -> False
 
--- | Whether the feet are inside a checkpoint's circle.
 inCircle :: Vec -> Checkpoint -> Bool
 inCircle feet cp = norm (horizontal (feet - cp.cpCentre)) <= cp.cpRadius
 
--- | The landing jump (5.2): landing with a bhop stored and jump held jumps
--- at once, keeping the horizontal speed, and uses the bhop up.
+-- | The landing jump (5.2).
 landingJump :: PlayerState -> PlayerState -> PlayerState
 landingJump before after
   | before.grounded || not after.grounded = after
@@ -672,14 +616,11 @@ landingJump before after
         , grounded = False
         , slipping = False
         , bhopStored = False
-        , -- Landing ends a GA that has stopped pulling.
-          ga = Nothing
+        , ga = Nothing
         , cooldown = if isJust after.ga then gaCooldown else after.cooldown
         }
   | otherwise = after
 
--- | Landing now would be a landing jump: a bhop stored, jump held, and not
--- in a GA that is still pulling.
 bhopReady :: PlayerState -> Bool
 bhopReady p = p.bhopStored && Set.member Jump p.held && maybe True (.gaCoast) p.ga
 
@@ -691,7 +632,6 @@ timers level p =
       { ticks = if isJust p.finishedAt then p.ticks else p.ticks + 1
       , cooldown = if isJust p.ga then p.cooldown else max 0 (p.cooldown - tickDt)
       , launchHeld = p.launchHeld && not p.grounded
-      , -- Ending a tick on safe ground stores a bhop (a death respawns first).
-        bhopStored = p.bhopStored || p.grounded || p.slipping
+      , bhopStored = p.bhopStored || p.grounded || p.slipping
       , orbNotice = mfilter ((> 0) . (.noticeLeft)) ((\n -> n{noticeLeft = n.noticeLeft - tickDt}) <$> p.orbNotice)
       }
