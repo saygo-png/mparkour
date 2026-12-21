@@ -48,11 +48,14 @@ instance Applicative V3 where
   pure a = V3 a a a
   V3 f g h <*> V3 x y z = V3 (f x) (g y) (h z)
 
+-- The arithmetic is written out per axis, not with 'liftA2' and 'sum':
+-- collision runs it thousands of times a tick, and the unoptimized build
+-- (`nix run .#dev`) doesn't inline the class methods those go through.
 instance (Num a) => Num (V3 a) where
-  (+) = liftA2 (+)
-  (-) = liftA2 (-)
-  (*) = liftA2 (*)
-  negate = fmap negate
+  V3 a b c + V3 x y z = V3 (a + x) (b + y) (c + z)
+  V3 a b c - V3 x y z = V3 (a - x) (b - y) (c - z)
+  V3 a b c * V3 x y z = V3 (a * x) (b * y) (c * z)
+  negate (V3 x y z) = V3 (negate x) (negate y) (negate z)
   abs = fmap abs
   signum = fmap signum
   fromInteger = pure . fromInteger
@@ -78,7 +81,7 @@ horizontal :: Vec -> Vec
 horizontal (V3 x _ z) = V3 x 0 z
 
 dot :: Vec -> Vec -> Double
-dot a b = sum (a * b)
+dot (V3 a b c) (V3 x y z) = a * x + b * y + c * z
 
 cross :: Vec -> Vec -> Vec
 cross (V3 ax ay az) (V3 bx by bz) = V3 (ay * bz - az * by) (az * bx - ax * bz) (ax * by - ay * bx)
@@ -100,13 +103,13 @@ normOr fallback v
 infixl 7 *^, ^*, ^/
 
 (*^) :: Double -> Vec -> Vec
-k *^ v = fmap (k *) v
+k *^ V3 x y z = V3 (k * x) (k * y) (k * z)
 
 (^*) :: Vec -> Double -> Vec
-v ^* k = fmap (* k) v
+V3 x y z ^* k = V3 (x * k) (y * k) (z * k)
 
 (^/) :: Vec -> Double -> Vec
-v ^/ k = fmap (/ k) v
+V3 x y z ^/ k = V3 (x / k) (y / k) (z / k)
 
 -- | A unit quaternion: scalar part, then vector part.
 data Quaternion = Quaternion Double Vec
