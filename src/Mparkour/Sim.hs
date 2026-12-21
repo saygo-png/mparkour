@@ -547,20 +547,36 @@ integrate level p = case p.ga of
             | otherwise = fall
           h0 = horizontal p.vel
           s0 = norm h0
+          ac = level.airControl
           h
-            | p.launchHeld || s0 <= airMaxSpeed = h0
-            | otherwise = ((airMaxSpeed + (s0 - airMaxSpeed) * (1 - airDrain * tickDt)) / s0) *^ h0
-          -- The movement keys steer at 'airAccel': under the air speed they
-          -- push the velocity toward the wished one, never past
-          -- 'airMaxSpeed'; above it they only turn it, so faster flights
-          -- turn slower. [measured: 5.5 m/s held while turning; at 14 m/s
-          -- about 70 deg/s, at 8 m/s about 140 deg/s]
+            | p.launchHeld || s0 <= ac.acMaxSpeed = h0
+            | otherwise = ((ac.acMaxSpeed + (s0 - ac.acMaxSpeed) * (1 - ac.acDrain * tickDt)) / s0) *^ h0
           s = norm h
-          turned = approach h (s *^ wish) (airAccel * tickDt)
           h'
             | wish == 0 = h
-            | s > airMaxSpeed = if norm turned < 1e-6 then turned else (s / norm turned) *^ turned
-            | otherwise = approach h (airMaxSpeed *^ wish) (airAccel * tickDt)
+            | otherwise = case ac.acMode of
+                Accelerate -> accelerate
+                Rotate -> rotateToward (ac.acTurnRate * pi / 180)
+                Hybrid -> rotateToward (max (ac.acTurnRate * pi / 180) (ac.acAccel / max 1e-6 s))
+          -- The keys steer at 'acAccel': under the air speed they push the
+          -- velocity toward the wished one, never past 'acMaxSpeed'; above it
+          -- they only turn it, so faster flights turn slower. [measured: 5.5
+          -- m/s held while turning; at 14 m/s about 70 deg/s, at 8 m/s about
+          -- 140 deg/s]
+          accelerate
+            | s > ac.acMaxSpeed = let turned = approach h (s *^ wish) (ac.acAccel * tickDt) in if norm turned < 1e-6 then turned else (s / norm turned) *^ turned
+            | otherwise = approach h (ac.acMaxSpeed *^ wish) (ac.acAccel * tickDt)
+          -- Turns the heading toward the wish at a rate (rad/s) and builds
+          -- the speed up to the air speed.
+          rotateToward rate =
+            let heading = if s < 1e-6 then wish else (1 / s) *^ h
+                side = heading.x * wish.z - heading.z * wish.x
+                angle = atan2 (abs side) (dot heading wish)
+                turn = signum' side * min angle (rate * tickDt)
+                dir = V3 (heading.x * cos turn - heading.z * sin turn) 0 (heading.x * sin turn + heading.z * cos turn)
+                s' = if s < ac.acMaxSpeed then min ac.acMaxSpeed (s + ac.acAccel * tickDt) else s
+             in s' *^ dir
+          signum' x = if x < 0 then -1 else 1
        in withY vy' h'
     -- Walking backwards is slower; diagonals in between.
     backpedal = 1 - backpedalSlowdown * max 0 (-(dot (wishDir p) (forwardDir p)))

@@ -73,6 +73,8 @@ data Model = Model
   -- ^ The sounds of the ticks run this frame, oldest first.
   , curve :: GaCurve
   -- ^ The GA curve, from the tuning panel.
+  , air :: AirControl
+  -- ^ The air control, from the tuning panel.
   , course :: Course
   , mapError :: Maybe MisoString
   -- ^ Why the map's latest version didn't load; the course before it stays.
@@ -94,6 +96,9 @@ data Msg
   | SetSensitivity MisoString
   | SetCurve Knob MisoString
   | ResetCurve
+  | SetAir AirKnob MisoString
+  | SetAirMode AirMode
+  | ResetAir
   | Restart
   | MapChanged MisoString
 
@@ -118,6 +123,7 @@ initialModel level =
     , best = Nothing
     , sounds = []
     , curve = defaultGaCurve
+    , air = defaultAirControl
     , course = Course 0 level
     , mapError = Nothing
     }
@@ -151,6 +157,9 @@ updateModel input audio = \case
     sync_ (Input.setSensitivity input (v / 1000))
   SetCurve k s -> modify (\m -> m{curve = k.knobSet (fromMisoString s) m.curve})
   ResetCurve -> modify (\m -> m{curve = defaultGaCurve})
+  SetAir k s -> modify (\m -> m{air = k.airSet (fromMisoString s) m.air})
+  SetAirMode md -> modify (\m -> m{air = m.air{acMode = md}})
+  ResetAir -> modify (\m -> m{air = defaultAirControl})
   Restart -> modify restart
   MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
     Left err -> m{mapError = Just (ms err)}
@@ -214,9 +223,9 @@ runTicks m0 = finish (go m0 (0 :: Int))
                   else m.best
             }
 
--- | The course, with the GA curve from the tuning panel.
+-- | The course, with the GA curve and air control from the tuning panel.
 levelOf :: Model -> Level
-levelOf m = m.course.level{gaCurve = m.curve}
+levelOf m = m.course.level{gaCurve = m.curve, airControl = m.air}
 
 data Knob = Knob {knobLabel :: MisoString, lo :: Double, hi :: Double, stepBy :: Double, knobGet :: GaCurve -> Double, knobSet :: Double -> GaCurve -> GaCurve}
 
@@ -229,6 +238,17 @@ curveKnobs =
   , ("endWindowMaxBlend", Knob "End blend toward camera" 0 1 0.01 (.gcEndBlend) (\v c -> c{gcEndBlend = v}))
   , ("gaEase", Knob "Ease-out rate (1/s)" 0.5 8 0.05 (.gcEase) (\v c -> c{gcEase = v}))
   , ("gaRelease", Knob "Release below speed (m/s)" 0 15 0.1 (.gcRelease) (\v c -> c{gcRelease = v}))
+  ]
+
+data AirKnob = AirKnob {airLabel :: MisoString, airLo :: Double, airHi :: Double, airStep :: Double, airGet :: AirControl -> Double, airSet :: Double -> AirControl -> AirControl}
+
+-- | The air control sliders, by the name of their default in "Mparkour.Config".
+airKnobs :: [(String, AirKnob)]
+airKnobs =
+  [ ("airAccel", AirKnob "Sideways acceleration (m/s²)" 5 80 0.5 (.acAccel) (\v c -> c{acAccel = v}))
+  , ("airMaxSpeed", AirKnob "Air speed (m/s)" 3 12 0.1 (.acMaxSpeed) (\v c -> c{acMaxSpeed = v}))
+  , ("airDrain", AirKnob "Drain above air speed (1/s)" 0 6 0.1 (.acDrain) (\v c -> c{acDrain = v}))
+  , ("airTurnRate", AirKnob "Turn rate, Rotate and Hybrid (deg/s)" 30 720 5 (.acTurnRate) (\v c -> c{acTurnRate = v}))
   ]
 
 -- | What a tick sounds like.
@@ -361,6 +381,7 @@ menu m =
             ]
         ]
     , p_ [] [text (maybe "" (\b -> "Best: " <> ms (clock b)) m.best)]
+    , airTuning m
     , tuning m
     ]
 
@@ -389,6 +410,35 @@ tuning m =
         )
     , button_ [onClick ResetCurve] [text "Reset"]
     , pre_ [] [text (ms (unlines [name <> " = " <> show (k.knobGet m.curve) | (name, k) <- curveKnobs]))]
+    ]
+
+-- | The air control panel: the mode and its constants, live.
+airTuning :: Model -> View () () Model Msg
+airTuning m =
+  details_
+    [class_ "tuning"]
+    [ summary_ [] [text "Air control tuning"]
+    , div_
+        [class_ "settings"]
+        ( [ button_ [onClick (SetAirMode md)] [text ((if m.air.acMode == md then "● " else "○ ") <> ms (show md))]
+          | md <- [minBound .. maxBound]
+          ]
+            ++ concat
+              [ [ Html.label_ [] [text (k.airLabel <> ": " <> ms (show (k.airGet m.air)))]
+                , input_
+                    [ type_ "range"
+                    , min_ (ms (show k.airLo))
+                    , max_ (ms (show k.airHi))
+                    , step_ (ms (show k.airStep))
+                    , value_ (ms (show (k.airGet m.air)))
+                    , onInput (SetAir k)
+                    ]
+                ]
+              | (_, k) <- airKnobs
+              ]
+        )
+    , button_ [onClick ResetAir] [text "Reset"]
+    , pre_ [] [text (ms (unlines (("mode = " <> show m.air.acMode) : [name <> " = " <> show (k.airGet m.air) | (name, k) <- airKnobs])))]
     ]
 
 main :: IO ()

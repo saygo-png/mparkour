@@ -61,6 +61,7 @@ scenes course =
   , testCase "no_slide_on_a_slope" noSlideOnSlope
   , testCase "slippery_is_safe" slipperyIsSafe
   , testCase "slippery_keeps_sideways_speed" slipperyKeepsSpeed
+  , testCase "air_modes_turn_differently" airModes
   , testCase "no_crouch_in_the_air" noCrouchInAir
   , testCase "superjump_vs_upward_sling" superjumpBeatsSling
   , testCase "ga_limit" gaLimit
@@ -108,6 +109,7 @@ scene solids crystalList cps =
     , orbs = []
     , killZones = []
     , gaCurve = defaultGaCurve
+    , airControl = defaultAirControl
     }
 
 -- | A scene where the whole floor is one big checkpoint circle, so standing
@@ -580,6 +582,24 @@ fastAirTurn = do
   printf "    turned %.1f deg in 0.5 s at %.2f m/s\n" turnedDeg (norm final)
   assertBool "speed kept" (abs (norm final - 14.3) < 1e-6)
   assertBool "about 70 deg/s" (turnedDeg > 25 && turnedDeg < 50)
+
+-- | At 14.3 m/s the Rotate mode turns at its fixed rate (180 deg/s: 90 deg in
+-- 0.5 s) and keeps the speed; Hybrid is never slower than Accelerate.
+airModes :: Assertion
+airModes = do
+  let base = scene [] [] [0]
+      start = (newPlayer base PreferBeam){pos = V3 0 50 0, vel = V3 0 0 (-14.3), launchHeld = True}
+      turned mode =
+        let level = base{airControl = defaultAirControl{acMode = mode}}
+            final = horizontal (last (runFrom level start [at 0 (Press StrafeLeft)] 0.5)).vel
+         in (atan2 (-final.x) (-final.z) * 180 / pi, norm final)
+      (rot, rotSpeed) = turned Rotate
+      (acc, _) = turned Accelerate
+      (hyb, _) = turned Hybrid
+  printf "    turned in 0.5 s: accelerate %.1f, rotate %.1f, hybrid %.1f deg\n" acc rot hyb
+  assertBool "rotate turns at its rate" (rot > 80 && rot < 91)
+  assertBool "rotate keeps the speed" (abs (rotSpeed - 14.3) < 1e-6)
+  assertBool "hybrid is at least as quick as accelerate" (hyb >= acc - 1e-6)
 
 -- | Respawn (R) goes back to the last checkpoint reached, not the start.
 respawnKey :: Assertion

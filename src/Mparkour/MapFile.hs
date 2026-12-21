@@ -230,6 +230,7 @@ toLevel es = do
       , orbs
       , killZones = concat [s | Kills s <- parts]
       , gaCurve = defaultGaCurve
+      , airControl = defaultAirControl
       }
 
 part :: Entity -> Either String Part

@@ -10,6 +10,9 @@ module Mparkour.Level (
   addUses,
   GaCurve (..),
   defaultGaCurve,
+  AirMode (..),
+  AirControl (..),
+  defaultAirControl,
   OrbKind (..),
   Orb (..),
   Level (..),
@@ -104,6 +107,44 @@ defaultGaCurve =
     , gcRelease = gaRelease
     }
 
+-- | How the movement keys steer in the air.
+data AirMode
+  = -- | Push the velocity toward the wished one at 'acAccel' (measured from
+    -- Overwatch): under the air speed it never passes it, above it the keys
+    -- only turn the velocity, so fast flights turn slowly.
+    Accelerate
+  | -- | Turn the velocity toward the wished direction at a fixed angle per
+    -- second ('acTurnRate'), at any speed. Fast flights turn as quickly as slow ones.
+    Rotate
+  | -- | 'Accelerate', but never turning slower than 'acTurnRate': snappy at low
+    -- speed like 'Rotate', heavier at high speed like the measurements.
+    Hybrid
+  deriving stock (Show, Read, Eq, Enum, Bounded)
+
+-- | The air control tuning. Part of the level for the same reason as 'GaCurve'.
+data AirControl = AirControl
+  { acMode :: AirMode
+  , acAccel :: Double
+  -- ^ Sideways acceleration of the velocity (m/s²).
+  , acMaxSpeed :: Double
+  -- ^ The air speed the keys build up to (m/s).
+  , acDrain :: Double
+  -- ^ Rate (1/s) at which a faster flight drains back to 'acMaxSpeed'.
+  , acTurnRate :: Double
+  -- ^ Turn rate for 'Rotate' and the floor for 'Hybrid' (degrees/s).
+  }
+  deriving stock (Show, Read, Eq)
+
+defaultAirControl :: AirControl
+defaultAirControl =
+  AirControl
+    { acMode = Accelerate
+    , acAccel = airAccel
+    , acMaxSpeed = airMaxSpeed
+    , acDrain = airDrain
+    , acTurnRate = 180
+    }
+
 data OrbKind
   = -- | Resets the GA cooldown.
     Refresh
@@ -126,4 +167,5 @@ data Level = Level
   , orbs :: [Orb]
   , killZones :: [Solid]
   , gaCurve :: GaCurve
+  , airControl :: AirControl
   }
