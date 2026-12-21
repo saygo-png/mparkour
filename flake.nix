@@ -171,13 +171,13 @@
       };
 
       # Only the wasm toolchain, for building the site with wasm32-wasi-cabal
-      # and web/build-site.sh. CI uses it (.github/workflows/deploy.yaml): it
-      # needs no native GHC, unlike the Nix build, where nixpkgs compiles every
-      # package's Setup.hs natively.
+      # and web/build-site.sh, and esbuild for web/single-file.mjs. CI uses it
+      # (.github/workflows/deploy.yaml): it needs no native GHC, unlike the Nix
+      # build, where nixpkgs compiles every package's Setup.hs natively.
       wasm = pkgs.mkShellNoCC {
         # The node wasm32-wasi-ghc runs, for post-link.mjs: a second one would
         # only grow the Nix store CI restores.
-        packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs_latest];
+        packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs_latest pkgs.esbuild];
         THREE = inputs.three;
         BROWSER_WASI_SHIM = inputs.browser-wasi-shim;
       };

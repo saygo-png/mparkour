@@ -133,6 +133,27 @@ jobs:
         shell: nix develop .#e2e --command bash --noprofile --norc -eo pipefail {0}
         run: node test/e2e/play.mjs publish
 
+      # A pull request gets the game as one HTML file, to download from the
+      # run's summary and open in a browser, with no server.
+      - name: Single-file build
+        if: github.event_name == 'pull_request'
+        shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
+        run: node web/single-file.mjs publish "mparkour-pr${{ github.event.number }}.html"
+
+      - name: Upload single-file build
+        id: single-file
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          path: mparkour-pr${{ github.event.number }}.html
+          archive: false
+
+      - name: Link the single-file build
+        if: github.event_name == 'pull_request'
+        run: |
+          echo "### [Play this pull request](${{ steps.single-file.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download the HTML file and open it in a browser." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
