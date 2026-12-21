@@ -38,11 +38,15 @@ import Miso.String (MisoString)
 import THREE.CanvasTexture (CanvasTexture (..))
 import THREE.Internal qualified as THREE
 
-{- | A global, such as @window@ or @document@. Unlike miso's 'DSL.jsg', this
-doesn't go through miso's top-level handle for @globalThis@: in the -O2
-build the garbage collector frees that handle while the game still uses
-it, and every later lookup then reads garbage (the game froze right after
-Play).
+{- | A global, such as @window@ or @document@. Not miso's 'DSL.jsg', which
+looks it up on miso's top-level @global :: JSVal@. GHC's wasm FFI reads a
+'JSVal' argument straight out of the closure it is given, as if it were the
+evaluated 'JSVal' constructor. At -O2, where GHC already knows @global@ is
+evaluated, it can pass the top-level @global@ closure itself, which after
+evaluation is only an indirection to the value. Once the garbage collector
+has moved the value, the FFI reads a garbage handle from it (the game froze
+right after Play). A handle from an @IO@ import is never a top-level
+closure.
 -}
 jsg :: MisoString -> IO JSVal
 jsg name = do
