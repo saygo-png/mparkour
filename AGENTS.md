@@ -9,8 +9,8 @@ with the game's custom-game scripting tools and shared as codes.
 - The course is a series of checkpoints on flat ground. Standing on the ground anywhere except inside the
   current or next checkpoint circle returns you to the last checkpoint (section 10). Kill zones do the
   same.
-- GA locks onto a target and flies you to it. In a real match the target is an ally. In parkour the targets
-  are stationary "crystals" placed around the course.
+- GA locks onto a target and flies you to it. In a real match the target is an ally. In parkour the target
+  is a "crystal" that moves to the next spot on the course as you progress (section 10).
 - The skill is chaining techniques around GA. The community has named dozens of them (slingshot,
   superjump, bunnyhop, propjump and others), and each checkpoint is designed around one or more of them.
 - Each checkpoint section allows a limited number of GAs, usually one (section 10). Refresh orbs give one
@@ -222,8 +222,8 @@ second event simply sees the state the first one left behind.
 
 ### 6.4 Targeting and beam
 
-- Valid target: anchor in range with line of sight, ranked by the "GA Target Priority" setting (Prefer
-  Facing, Prefer Beam, or Facing Only). Propjump and Instant Superjump are impossible with Facing Only. [SITE]
+- Valid target: anchor in range with line of sight, always ranked as Overwatch's "GA Target Priority"
+  setting does with Prefer Facing: the faced crystal, or else the beamed one. There is no setting. [USER, Dec 2026]
 - A beam-attached target stays valid without line of sight until the beam breaks, 1.5 s after losing sight
   or range. [SITE]
 - A target latched at GA start stays valid for the same grace period, which is what Beamless Propjump
@@ -323,11 +323,18 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   cylinder wall whose colour fades upward to 10% opacity. [USER]
 - GA limit per section: each checkpoint sets how many GAs the section after it allows: a number (1 by
   default, which about 95% of levels use) or unlimited. Respawning refills it. [USER]
+- One crystal per player, the only GA target. The level lists the places it can be, each with the checkpoint
+  and the number of refresh orbs picked up since that bring it there. It moves when the player reaches a
+  checkpoint or picks up a refresh orb, stays where it is if no place matches, and goes back when a respawn
+  puts the orbs back. An attached beam stays on it when it moves (range and line of sight then count from the
+  new place, but the move doesn't restart the 1.5 s timer, 6.4). A GA in progress doesn't change: it keeps
+  flying to the place it targeted. The other places are drawn as gray crystals and can't be targeted or
+  beamed. [USER, Dec 2026]
 - Refresh orbs give one GA use back and reset the GA cooldown mid-air. Required orbs must be collected
   before the next checkpoint counts: landing in it without them resets you, and the top half of the screen
   says "Pick up the orb. 0/1" (collected / needed) for 3 s. [USER]
 - Free mode: after the last checkpoint, the ground no longer returns you, deaths stop counting and GA is
-  unlimited until the run is restarted. [USER]
+  unlimited until the run is restarted. All crystals are active: yellow, and usable for GA and beam. [USER]
 - A checkpoint stores: position, radius, GA limit, respawn pose, required orbs, intended techs (for hints).
   Respawn is instant, with GA state, charge and cooldown reset.
 - A level is valid when the intended tech script from section 8 passes and no cheaper script does.

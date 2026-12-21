@@ -236,31 +236,38 @@
 {
 "classname" "crystal"
 "origin" "64 512 128"
+"checkpoint" "1"
 }
 // entity 8
 {
 "classname" "crystal"
 "origin" "0 1408 144"
+"checkpoint" "2"
 }
 // entity 9
 {
 "classname" "crystal"
 "origin" "0 2400 160"
+"checkpoint" "3"
 }
 // entity 10
 {
 "classname" "crystal"
 "origin" "0 3456 192"
+"checkpoint" "3"
+"orbs" "1"
 }
 // entity 11
 {
 "classname" "crystal"
 "origin" "192 4480 160"
+"checkpoint" "4"
 }
 // entity 12
 {
 "classname" "crystal"
 "origin" "0 5760 144"
+"checkpoint" "5"
 }
 // entity 13
 {

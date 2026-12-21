@@ -5,6 +5,7 @@ module Mparkour.Level (
   Solid (..),
   solid,
   Crystal (..),
+  Turn (..),
   Checkpoint (..),
   GaLimit (..),
   addUses,
@@ -37,11 +38,26 @@ data Solid = Solid
 solid :: Material -> Shape -> Solid
 solid m s = Solid{shape = s, material = m, poly = shapePoly s}
 
--- | A GA target. It has no collision and never blocks sight.
-newtype Crystal = Crystal {crystalPos :: Vec}
+-- | A place where the crystal can be. Each player has one crystal, the only GA
+-- target, which moves between these ('Mparkour.Sim.activeCrystals'). It has no
+-- collision and never blocks sight.
+data Crystal = Crystal
+  { crystalPos :: Vec
+  , crystalTurn :: Turn
+  -- ^ When the crystal comes here.
+  }
 
-crystalShape :: Crystal -> Shape
-crystalShape b = Diamond b.crystalPos 0.45 0.75
+-- | A moment in a run. Later moments compare greater.
+data Turn = Turn
+  { turnCheckpoint :: Int
+  -- ^ The last checkpoint reached.
+  , turnOrbs :: Int
+  -- ^ Refresh orbs picked up since.
+  }
+  deriving stock (Show, Eq, Ord)
+
+crystalShape :: Vec -> Shape
+crystalShape centre = Diamond centre 0.45 0.75
 
 -- | A flat circle on the ground: safe to stand in; the next one is reached by standing in it.
 data Checkpoint = Checkpoint

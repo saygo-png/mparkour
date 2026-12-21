@@ -52,9 +52,16 @@ around the brush. A cylinder looks most like them (copy one from
 | `checkpoint` (brush) | A flat circle on the brush's bottom, as wide as the brush. Texture it `mparkour/checkpoint`. | `number`: 1 is the start, then 2, 3 and so on. `ga`: GAs allowed until the next checkpoint, a number or `unlimited` (1). `hint`: shown in the section. |
 | `orb_refresh` (brush) | A sphere in the middle of the brush, as wide as it. Gives a GA back and resets the cooldown. Texture it `mparkour/orb`. | |
 | `orb_required` (brush) | The same, but it must be collected before a checkpoint counts. | `checkpoint`: the number of the checkpoint it opens. |
-| `crystal` (point) | A GA target, with no collision. Its origin is its centre. | |
+| `crystal` (point) | A place for the crystal, the GA target, with no collision. Its origin is its centre. | `checkpoint` (needed): the number of the checkpoint the section starts at. `orbs`: how many refresh orbs to pick up in that section first (0). |
 | `trigger_kill` (brush) | A kill zone: touching it sends you back. Texture it `mparkour/kill`. | |
 | `worldspawn` | The map itself. | `name`: the course's name. |
+
+There is only one crystal. It moves to the place for the current checkpoint and
+the refresh orbs picked up since, or stays where it was if there is none; the
+other places show in gray and can't be used. In free mode, after the last
+checkpoint, all of them can be used; give a crystal the last checkpoint's
+number to have it only there. Two crystals can't have the same `checkpoint` and
+`orbs`.
 
 To turn a brush into a checkpoint or an orb, select it and pick the entity
 from the right-click menu (*Create Brush Entity*).

@@ -59,7 +59,6 @@ data Model = Model
   , camPitch :: Double
   , alpha :: Double
   , fps :: Double
-  , prio :: TargetPriority
   , sensitivity :: Double
   , best :: Maybe Double
   , mapName :: MisoString
@@ -81,7 +80,6 @@ data Msg
   = Frame Double
   | Stepped Double [Raw] (Double, Double)
   | Play
-  | SetPriority TargetPriority
   | SetSensitivity MisoString
   | SetCurve Knob MisoString
   | ResetCurve
@@ -104,7 +102,6 @@ initialModel level name saved bestTime =
     , camPitch = 0
     , alpha = 0
     , fps = 0
-    , prio = maybe PreferBeam (.priority) saved
     , sensitivity = maybe 2.2 (.sensitivity) saved
     , best = bestTime
     , mapName = name
@@ -114,13 +111,13 @@ initialModel level name saved bestTime =
     , mapError = Nothing
     }
   where
-    p0 = newPlayer level (maybe PreferBeam (.priority) saved)
+    p0 = newPlayer level
 
 restart :: Model -> Model
 restart m =
   m{prev = p, cur = p, simTick = 0, simClock = 0, pending = [], inputLog = []}
   where
-    p = newPlayer m.course.level m.prio
+    p = newPlayer m.course.level
 
 -- | The most ticks run in one frame; after a longer stall the run time skips ahead.
 maxTicksPerFrame :: Int
@@ -138,7 +135,6 @@ updateModel input audio = \case
       mapM_ (Sound.play audio) m.sounds
       Sound.setGlide audio (m.playing && gliding m.cur)
   Play -> sync_ (Sound.resume audio >> Input.requestLock input)
-  SetPriority pr -> modify (\m -> restart m{prio = pr}) >> saveSettings
   SetSensitivity s -> do
     let v = fromMisoString s
     modify (\m -> m{sensitivity = v})
@@ -157,7 +153,7 @@ updateModel input audio = \case
 saveSettings :: Effect () () Model Msg
 saveSettings = do
   m <- get
-  sync_ (Storage.saveSettings (Storage.Settings m.sensitivity m.prio m.curve))
+  sync_ (Storage.saveSettings (Storage.Settings m.sensitivity m.curve))
 
 stepFrame :: Double -> [Raw] -> Model -> Model
 stepFrame t raws m0 =
@@ -263,7 +259,8 @@ frame m =
       eye = if norm (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
     , yaw = if m.playing then m.camYaw else m.cur.yaw
     , pitch = if m.playing then m.camPitch else m.cur.pitch
-    , target = if isJust m.cur.ga then (.gaCrystal) <$> m.cur.ga else gaTarget (levelOf m) m.cur
+    , crystals = activeCrystals (levelOf m) m.cur
+    , target = maybe (gaTarget (levelOf m) m.cur) (Just . (.gaGoal)) m.cur.ga
     , beamed = fst <$> m.cur.beam
     , checkpoint = m.cur.checkpoint
     , collected = m.cur.collected
@@ -322,10 +319,10 @@ menu m =
             | (k, v) <-
                 [ ("Mouse", "Look")
                 , ("W A S D", "Move")
-                , ("Shift (hold)", "fly to the targeted crystal. This is called GA")
+                , ("Shift (hold)", "fly to the crystal. This is called GA")
                 , ("Space", "Jump. Hold in the air to glide. in GA: slingshot where you are looking. ")
                 , ("C", "Crouch. in GA: superjump")
-                , ("Left click", "Beam a crystal to keep it targeted without sight for 1.5s")
+                , ("Left click", "Beam the crystal to keep it targeted without sight for 1.5s")
                 , ("R", "Reset to the last checkpoint")
                 , ("Shift + F + E", "Restart the whole run")
                 , ("Esc", "Pause")
@@ -334,13 +331,7 @@ menu m =
         ]
     , div_
         [class_ "settings"]
-        [ Html.label_ [] [text "GA target priority "]
-        , div_
-            [class_ "choices"]
-            [ button_ [class_ (if m.prio == pr then "on" else ""), onClick (SetPriority pr)] [text name]
-            | (pr, name) <- [(PreferBeam, "Prefer beam"), (PreferFacing, "Prefer facing"), (FacingOnly, "Facing only")]
-            ]
-        , Html.label_ [] [text ("Mouse sensitivity " <> ms m.sensitivity)]
+        [ Html.label_ [] [text ("Mouse sensitivity " <> ms m.sensitivity)]
         , input_
             [ type_ "range"
             , min_ "0.5"

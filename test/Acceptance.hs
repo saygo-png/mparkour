@@ -3,7 +3,7 @@ module Main (main) where
 
 import Control.Monad (void)
 import CourseRuns (sectionRuns)
-import Data.List (isInfixOf, isSuffixOf, maximumBy, minimumBy)
+import Data.List (group, isInfixOf, isSuffixOf, maximumBy, minimumBy)
 import Data.Maybe (isJust, isNothing, listToMaybe)
 import Data.Ord (comparing)
 import Mparkour.Config
@@ -63,6 +63,7 @@ scenes course =
   , testCase "ga_limit" gaLimit
   , testCase "respawn_key" respawnKey
   , testCase "free_mode_after_finish" freeMode
+  , testCase "free_mode_crystals" freeModeCrystals
   , testCase "required_orb_resets" requiredOrbResets
   , testCase "ga_cancel_bhop" gaCancelBhop
   , testCase "one_bhop_only" oneBhopOnly
@@ -74,6 +75,11 @@ scenes course =
   , testCase "ga_buffer" gaBuffer
   , testCase "ga_stops_short_with_a_dip" gaStopsShort
   , testCase "crystals_have_no_collision" crystalsNoCollision
+  , testCase "one_crystal_moves" oneCrystalMoves
+  , testCase "each_player_has_a_crystal" eachPlayerHasACrystal
+  , testCase "ga_keeps_its_goal" gaKeepsItsGoal
+  , testCase "beam_follows_crystal" beamFollowsCrystal
+  , testCase "beam_timer_runs_on" beamTimerRunsOn
   , testCase "no_steering_in_ga" noSteeringInGa
   , testCase "air_control_after_launch" airControlAfterLaunch
   , testCase "replay_is_deterministic" (replayDeterministic course)
@@ -95,13 +101,14 @@ scenes course =
 
 -- * Scenes and scripts
 
--- | A scene: solids, crystals, and checkpoint circles given by their centres.
+-- | A scene: solids, the crystal's places in the first section (it moves to the
+-- next at every refresh orb), and checkpoint circles given by their centres.
 scene :: [(Material, Shape)] -> [Vec] -> [Vec] -> Level
 scene solids crystalList cps =
   Level
     { levelName = "test"
     , solids = map (uncurry solid) solids
-    , crystals = map Crystal crystalList
+    , crystals = [Crystal c (Turn 0 i) | (i, c) <- zip [0 ..] crystalList]
     , checkpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpGa = Unlimited, cpHint = ""} | c <- cps]
     , orbs = []
     , killZones = []
@@ -126,7 +133,7 @@ ticksMs :: Int -> Double
 ticksMs n = fromIntegral n * tickMs
 
 run :: Level -> [Event] -> Double -> [PlayerState]
-run level = runFrom level (newPlayer level PreferBeam)
+run level = runFrom level (newPlayer level)
 
 runFrom :: Level -> PlayerState -> [Event] -> Double -> [PlayerState]
 runFrom level p events seconds = runLog level p events (round (seconds * simRate))
@@ -289,7 +296,7 @@ wallBounceSpeed = do
   let level = scene [(Ground, Box (V3 0 5 (-5)) (V3 50 50 0.5) 0)] [] [V3 0 0 10]
       speed = 20
       v = V3 (speed * cos (pi / 6)) 0 (-(speed * sin (pi / 6)))
-      start = (newPlayer level PreferBeam){pos = V3 0 0 (-3), vel = v, launchHeld = True}
+      start = (newPlayer level){pos = V3 0 0 (-3), vel = v, launchHeld = True}
       states = runFrom level start [at 0 (Press Jump)] 0.25
       final = last states
   printf "    speed after the wall %.1f of %.1f\n" (norm (horizontal final.vel)) speed
@@ -342,7 +349,7 @@ oldCheckpointsAreGround = do
 obstaclesAreGround :: Assertion
 obstaclesAreGround = do
   let level = scene [floorAt Ground 0, (Ground, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
-      start = (newPlayer level PreferBeam){pos = V3 0 2.5 (-10)}
+      start = (newPlayer level){pos = V3 0 2.5 (-10)}
       states = runFrom level start [] 1
   assertEqual "died on the obstacle" 1 (last states).deaths
 
@@ -351,7 +358,7 @@ noSlideOnEdge :: Assertion
 noSlideOnEdge = do
   let level = safeScene [floorAt Ground 0, (Ground, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
       -- Edge at x = 2; the feet are 0.3 m past it.
-      start = (newPlayer level PreferBeam){pos = V3 2.3 2.5 (-10)}
+      start = (newPlayer level){pos = V3 2.3 2.5 (-10)}
       states = runFrom level start [] 10
       settled = states !! 120
       final = last states
@@ -363,7 +370,7 @@ noSlideOnEdge = do
 noSlideOnSlope :: Assertion
 noSlideOnSlope = do
   let level = safeScene [floorAt Ground 0, (Ground, Ramp (V3 0 0.75 (-10)) (V3 3 0.75 2) 0)] [] [0]
-      start = (newPlayer level PreferBeam){pos = V3 0 2 (-10)}
+      start = (newPlayer level){pos = V3 0 2 (-10)}
       states = runFrom level start [] 10
       settled = states !! 120
       final = last states
@@ -375,7 +382,7 @@ noSlideOnSlope = do
 slipperyIsSafe :: Assertion
 slipperyIsSafe = do
   let level = scene [floorAt Ground 0, (Slippery, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
-      start = (newPlayer level PreferBeam){pos = V3 0 2.5 (-10)}
+      start = (newPlayer level){pos = V3 0 2.5 (-10)}
       states = runFrom level start [at 1000 (Press Jump), at 1100 (Release Jump), at 1500 (Press Crouch)] 3
       final = last states
   assertEqual "no death" 0 final.deaths
@@ -390,7 +397,7 @@ slipperyKeepsSpeed = do
   let top m = safeScene [floorAt Ground 0, (m, Box (V3 0 1 (-10)) (V3 0.6 1 3) 0)] [] [0]
       ride m =
         let level = top m
-         in last (runFrom level (newPlayer level PreferBeam){pos = V3 0 2 (-10), vel = V3 1 0 0} [] 3)
+         in last (runFrom level (newPlayer level){pos = V3 0 2 (-10), vel = V3 1 0 0} [] 3)
       slipped = ride Slippery
       stuck = ride Ground
   printf "    after 3 s: slippery x %.2f, y %.2f; ground x %.2f\n" slipped.pos.x slipped.pos.y stuck.pos.x
@@ -484,6 +491,20 @@ freeMode = do
   assertEqual "no deaths" 0 final.deaths
   assertEqual "unlimited GA, also after R" Unlimited final.gaLeft
 
+-- | In free mode every crystal can be targeted and beamed, whatever its turn,
+-- and a beam stays on the crystal it is on.
+freeModeCrystals :: Assertion
+freeModeCrystals = do
+  let first = V3 0 4 (-16)
+      second = V3 10 4 (-6)
+      level = scene [floorAt Ground 0] [first, second] [0, V3 0 0 (-6)]
+      states = run level [at 0 (Press Forward), at 1000 (Release Forward), lookAt 1100 (-90) 12 (Press Beam), lookAt 1200 0 12 Look, lookAt 1300 0 12 (Press GA)] 1.5
+      final = last states
+  assertEqual "one before the finish" [first] (activeCrystals level (head states))
+  assertEqual "all after it" [first, second] (activeCrystals level final)
+  assertEqual "beam on the second" (Just second) (fst <$> final.beam)
+  assertEqual "GA to the first" (Just first) ((.gaGoal) <$> final.ga)
+
 bhopScene :: [(Material, Shape)] -> Level
 bhopScene extra = scene (floorAt Ground 0 : extra) [V3 0 3 (-16)] [0, V3 0 0 (-80)]
 
@@ -531,7 +552,7 @@ bhopReset = do
 -- | Turning in the air at air speed keeps the speed (no Quake air-strafe gain).
 airTurnKeepsSpeed :: Assertion
 airTurnKeepsSpeed = do
-  let start = (newPlayer level PreferBeam){pos = V3 0 50 0, vel = V3 0 0 (-airMaxSpeed)}
+  let start = (newPlayer level){pos = V3 0 50 0, vel = V3 0 0 (-airMaxSpeed)}
       level = scene [] [] [0]
       events = at 0 (Press Forward) : [lookAt t (t / 500 * 90) 0 Look | t <- [10, 20 .. 500]]
       states = runFrom level start events 0.8
@@ -545,7 +566,7 @@ airTurnKeepsSpeed = do
 fastAirTurn :: Assertion
 fastAirTurn = do
   let level = scene [] [] [0]
-      start = (newPlayer level PreferBeam){pos = V3 0 50 0, vel = V3 0 0 (-14.3), launchHeld = True}
+      start = (newPlayer level){pos = V3 0 50 0, vel = V3 0 0 (-14.3), launchHeld = True}
       final = horizontal (last (runFrom level start [at 0 (Press StrafeLeft)] 0.5)).vel
       turnedDeg = atan2 (-final.x) (-final.z) * 180 / pi
   printf "    turned %.1f deg in 0.5 s at %.2f m/s\n" turnedDeg (norm final)
@@ -598,11 +619,87 @@ gaStopsShort = do
   assertBool "close to it" (closest < 3)
   assertBool "ends below the crystal (the dip)" (lowAtEnd < crystal.y - 0.5)
 
+-- | The crystal is where the checkpoint and the refresh orbs say, stays put
+-- where nothing is given, and goes back when a respawn puts the orbs back.
+oneCrystalMoves :: Assertion
+oneCrystalMoves = do
+  let place x k n = Crystal (V3 x 4 0) (Turn k n)
+      level =
+        (scene [floorAt Ground 0] [] [0, V3 0 0 (-6), V3 0 0 (-12), V3 0 0 (-60)])
+          { crystals = [place 1 0 0, place 2 1 0, place 3 1 1]
+          , orbs = [Orb{orbCentre = V3 0 1 (-8), orbRadius = 0.5, orbKind = Refresh}]
+          }
+      states = run level [at 0 (Press Forward), at 1450 Respawn] 3
+      places = map head (group [round c.x :: Int | [c] <- map (activeCrystals level) states])
+  -- Start, checkpoint 2, its orb, R, the orb again; checkpoint 3 has no place of its own.
+  assertEqual "places in order" [1, 2, 3, 2, 3] places
+  assertEqual "went on to checkpoint 3" 2 (last states).checkpoint
+
+-- | One player's progress moves only their own crystal.
+eachPlayerHasACrystal :: Assertion
+eachPlayerHasACrystal = do
+  let level = (scene [floorAt Ground 0] [] [0, V3 0 0 (-6), V3 0 0 (-60)]){crystals = [Crystal first (Turn 0 0), Crystal second (Turn 1 0)]}
+      first = V3 0 4 (-8)
+      second = V3 0 4 (-20)
+      -- The first player walks to the next checkpoint; the second beams and waits.
+      inputs = [[at 0 (Press Forward)], [lookAt 0 0 15 (Press Beam)]]
+      game = iterate (step level []) (step level inputs (newGame level 2)) !! 120
+  assertEqual "crystals" [[second], [first]] (map (activeCrystals level) game.players)
+  assertEqual "the waiting player's beam" [False, True] (map (isJust . (.beam)) game.players)
+
+-- | A GA flies to the place it targeted, exactly as if the crystal hadn't
+-- moved, when it goes through an orb that moves the crystal.
+gaKeepsItsGoal :: Assertion
+gaKeepsItsGoal = do
+  let level places =
+        (safeScene [floorAt Ground 0] places [0])
+          { orbs = [Orb{orbCentre = V3 0 2 (-6), orbRadius = 1, orbKind = Refresh}]
+          }
+      goal = V3 0 4 (-20)
+      other = V3 15 4 0
+      fly places = run (level places) [lookAt 0 0 8 (Press GA)] 1
+      moving = fly [goal, other]
+      flying = [p | p <- moving, isJust p.ga]
+  assertBool "the crystal moved in flight" (any (\p -> activeCrystals (level [goal, other]) p == [other]) flying)
+  assertEqual "same path as without the move" (map (.pos) (fly [goal])) (map (.pos) moving)
+
+-- | The beam stays attached when an orb moves the crystal, and GA goes to its
+-- new place while facing away from it.
+beamFollowsCrystal :: Assertion
+beamFollowsCrystal = do
+  let far = V3 12 4 0
+      level =
+        (safeScene [floorAt Ground 0] [V3 0 4 (-12), far] [0])
+          { orbs = [Orb{orbCentre = V3 0 1 (-3), orbRadius = 0.5, orbKind = Refresh}]
+          }
+      states = run level [lookAt 0 0 10 (Press Beam), lookAt 10 0 10 (Press Forward), lookAt 1200 0 10 (Press GA)] 1.7
+      moved = dropWhile (\p -> activeCrystals level p /= [far]) states
+  assertBool "beam attached" (isJust (head states).beam)
+  assertBool "the crystal moved" (not (null moved))
+  assertBool "the beam never broke" (all (isJust . (.beam)) states)
+  assertBool "GA flew toward the new place" (isJust (last states).ga && (last states).vel.x > 5)
+
+-- | A beam already out of range for 1 s breaks 0.5 s later, though an orb moves
+-- the crystal (to another place out of range) in between.
+beamTimerRunsOn :: Assertion
+beamTimerRunsOn = do
+  let start = V3 0 4 (-40)
+      far = V3 40 4 0
+      level =
+        (safeScene [floorAt Ground 0] [start, far] [0])
+          { orbs = [Orb{orbCentre = V3 0 1 (-1.5), orbRadius = 0.5, orbKind = Refresh}]
+          }
+      states = runFrom level (newPlayer level){beam = Just (start, 1)} [at 0 (Press Forward)] 1
+      beamed = takeWhile (isJust . (.beam)) states
+      seconds = fromIntegral (length beamed) / simRate :: Double
+  assertBool "the crystal moved while beamed" (activeCrystals level (head beamed) /= [far] && activeCrystals level (last beamed) == [far])
+  assertBool ("broke after " <> show seconds <> " s") (abs (seconds - 0.5) < 0.02)
+
 -- | Crystals don't block movement or sight: a fast run goes straight through one.
 crystalsNoCollision :: Assertion
 crystalsNoCollision = do
   let level = scene [] [V3 0 1 (-6)] [0]
-      start = (newPlayer level PreferBeam){pos = 0, vel = V3 0 5 (-15), launchHeld = True}
+      start = (newPlayer level){pos = 0, vel = V3 0 5 (-15), launchHeld = True}
       states = runFrom level start [] 0.8
   assertBool "the level has no crystal solids" (null level.solids)
   assertBool "flew through the crystal" (all (\p -> p.vel.z == -15) states && any (\p -> p.pos.z < -8) states)
@@ -649,7 +746,7 @@ cameraMatchesSim course =
     [ assertBool (printf "yaw %.1f pitch %.1f" yaw pitch) (near (rotate (look yaw pitch) (V3 0 0 (-1))) (lookDir p))
     | yaw <- [-3, -1.2, 0, 0.4, 2.5]
     , pitch <- [-1.5, -0.3, 0, 0.8, 1.5]
-    , let p = (newPlayer course PreferBeam){yaw, pitch}
+    , let p = (newPlayer course){yaw, pitch}
     ]
 
 fromUnitVectorsTurns :: Assertion
@@ -665,7 +762,7 @@ fromUnitVectorsTurns =
 -- | A recorded run from a checkpoint reaches the next one without dying.
 sectionClears :: Level -> Int -> [Event] -> Assertion
 sectionClears course i events = do
-  let start = (newPlayer course PreferBeam){checkpoint = i, pos = (course.checkpoints !! i).cpCentre}
+  let start = (newPlayer course){checkpoint = i, pos = (course.checkpoints !! i).cpCentre}
       states = runFrom course start events 8
   assertBool "reached the next checkpoint" (any (\p -> p.checkpoint == i + 1 && p.deaths == 0) states)
 
@@ -729,7 +826,7 @@ mapEntities = do
       ( testMap
           [defaultBrush "mparkour/slippery"]
           [ entityWith [("classname", "checkpoint"), ("number", "2"), ("ga", "unlimited"), ("hint", "Go")] [boxBrush "mparkour/checkpoint" (-128, -448, 0) (128, -192, 8)]
-          , entity [("classname", "crystal"), ("origin", "32 -160 128")]
+          , entity [("classname", "crystal"), ("origin", "32 -160 128"), ("checkpoint", "2"), ("orbs", "1")]
           , entityWith [("classname", "orb_required"), ("checkpoint", "2")] [boxBrush "mparkour/orb" (-48, -208, 208) (48, -112, 304)]
           , entityWith [("classname", "orb_refresh")] [boxBrush "mparkour/orb" (-16, -176, 240) (16, -144, 272)]
           , entityWith [("classname", "trigger_kill")] [defaultBrush "mparkour/kill"]
@@ -738,7 +835,7 @@ mapEntities = do
   assertEqual "material" [Slippery] (map (.material) level.solids)
   -- A checkpoint's circle is on its brush's bottom, as wide as the brush.
   assertEqual "checkpoints" [(V3 0 0 0, 1, Uses 1, ""), (V3 0 0 10, 4, Unlimited, "Go")] [(c.cpCentre, c.cpRadius, c.cpGa, c.cpHint) | c <- level.checkpoints]
-  assertEqual "crystals" [V3 1 4 5] (map (.crystalPos) level.crystals)
+  assertEqual "crystals" [(V3 1 4 5, Turn 1 1)] [(c.crystalPos, c.crystalTurn) | c <- level.crystals]
   -- An orb is the sphere in the middle of its brush.
   assertEqual "orbs" [(RequiredFor 1, V3 0 8 5, 1.5), (Refresh, V3 0 8 5, 0.5)] [(o.orbKind, o.orbCentre, o.orbRadius) | o <- level.orbs]
   assertEqual "kill zones" 1 (length level.killZones)
@@ -758,6 +855,10 @@ mapErrors = do
   fails "a gap in the numbers" (testMap [] [entityWith [("classname", "checkpoint"), ("number", "3")] [defaultBrush "x"]]) "line 20: checkpoints must be numbered"
   fails "a checkpoint without a brush" (testMap [] [entity [("classname", "checkpoint"), ("number", "2")]]) "needs a brush"
   fails "an unknown entity" (testMap [] [entity [("classname", "monster_ogre"), ("origin", "0 0 0")]]) "monster_ogre"
+  fails "a crystal without a checkpoint" (testMap [] [entity [("classname", "crystal"), ("origin", "0 0 0")]]) "needs a checkpoint"
+  let crystalAt k = entity [("classname", "crystal"), ("origin", "0 0 0"), ("checkpoint", k)]
+  fails "a crystal for a missing checkpoint" (testMap [] [crystalAt "2"]) "must be one of 1 to 1"
+  fails "two crystals at once" (testMap [] [crystalAt "1", crystalAt "1"]) "only one can be active"
   fails "an open brush" (testMap [unlines (take 4 (lines (defaultBrush "x"))) <> "}"] []) "line 5"
   fails "a missing brace" "{\n\"classname\" \"worldspawn\"\n" "doesn't end"
 

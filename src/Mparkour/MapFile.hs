@@ -5,7 +5,8 @@
 --   'Slippery' if any face has the @slippery@ texture.
 -- * @trigger_kill@ brushes are kill zones.
 -- * @checkpoint@, @orb_refresh@ and @orb_required@ are brushes sized like
---   their circle or sphere; @crystal@ is a point.
+--   their circle or sphere; @crystal@ is a point
+--   the crystal moves between; @checkpoint@ and @orbs@ say when it is there.
 -- * @worldspawn@'s @name@ is the course's name.
 --
 -- Map units are 32 to a metre, z up; the map's +y is the game's -z.
@@ -173,7 +174,9 @@ data Part
   = Solids [Solid]
   | Kills [Solid]
   | CheckpointPart Int Int Checkpoint
-  | CrystalPart Crystal
+  | -- | A crystal place's line, position, and checkpoint number (1 is the
+    --     first) and refresh orbs.
+    CrystalPart Int Vec (Int, Int)
   | -- | An orb; a required orb carries its checkpoint number (1 is the first).
     OrbPart Int (Maybe Int) Orb
 
@@ -199,11 +202,27 @@ toLevel es = do
             | otherwise -> Left (at n ("orb_required's checkpoint must be one of 2 to " <> show count <> ", not " <> show k))
       | OrbPart n for o <- parts
       ]
+  crystals <-
+    sequence
+      [ if
+          | k < 1 || k > count -> Left (at n ("crystal's checkpoint must be one of 1 to " <> show count <> ", not " <> show k))
+          | picked < 0 -> Left (at n ("crystal's orbs can't be negative, but it is " <> show picked))
+          | otherwise -> Right (Crystal pos (Turn (k - 1) picked))
+      | CrystalPart n pos (k, picked) <- parts
+      ]
+  -- The crystal can't be in two places at once.
+  let turns = sortOn fst [(w, n) | CrystalPart n _ w <- parts]
+  zipWithM_
+    ( \(w, n) (w', n') ->
+        when (w == w') (Left (at (max n n') ("another crystal, on line " <> show (min n n') <> ", has the same checkpoint and orbs (" <> show (fst w) <> " and " <> show (snd w) <> "), and only one can be active at a time")))
+    )
+    turns
+    (drop 1 turns)
   Right
     Level
       { levelName = fromMaybe "Untitled" (lookup "name" world.keys)
       , solids = concat [s | Solids s <- parts]
-      , crystals = [c | CrystalPart c <- parts]
+      , crystals
       , checkpoints = map (snd . snd) numbered
       , orbs
       , killZones = concat [s | Kills s <- parts]
@@ -222,7 +241,11 @@ part e = case lookup "classname" e.keys of
         ga <- optional "ga" (Uses 1) gaLimit
         let centre = withY lo.y (0.5 *^ (lo + hi))
         Right (CheckpointPart e.entLine k Checkpoint{cpCentre = centre, cpRadius = radiusOf lo hi, cpGa = ga, cpHint = fromMaybe "" (lookup "hint" e.keys)})
-    | cls == "crystal" -> CrystalPart . Crystal <$> origin
+    | cls == "crystal" -> do
+        pos <- origin
+        k <- required "checkpoint" readMaybe
+        picked <- optional "orbs" 0 readMaybe
+        Right (CrystalPart e.entLine pos (k, picked))
     | cls == "orb_refresh" -> do
         o <- orb
         Right (OrbPart e.entLine Nothing o)
