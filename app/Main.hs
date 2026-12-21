@@ -277,6 +277,7 @@ frame m =
     , collected = m.cur.collected
     , sinceGa = (.gaTime) <$> m.cur.ga
     , gaReady = isNothing m.cur.ga && m.cur.cooldown <= 0 && hasUse m.cur
+    , speed = norm m.cur.vel
     }
   where
     lerpV a b t = a + t *^ (b - a)

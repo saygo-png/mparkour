@@ -84,6 +84,8 @@ data Scene3D = Scene3D
   , size :: IORef (Int, Int)
   , levelView :: IORef (Maybe LevelView)
   -- ^ The level's meshes, built when a frame first shows it.
+  , fov :: IORef Double
+  -- ^ The field of view now, in degrees: it widens with speed.
   }
 
 -- | The meshes of one level, in one group, so a reloaded level can replace them.
@@ -123,7 +125,25 @@ data Frame = Frame
   -- ^ Seconds since the current GA started: the wand wiggles.
   , gaReady :: Bool
   -- ^ GA is off cooldown and has a use left: the wand's tip glows.
+  , speed :: Double
+  -- ^ How fast the player moves (m/s): the field of view widens with it.
   }
+
+-- | The field of view when standing still, and the most it widens (degrees).
+baseFov, maxFovGain :: Double
+baseFov = 80
+maxFovGain = 10
+
+-- | The speeds (m/s) where the widening starts (running) and is complete (GA flight).
+fovSpeedFrom, fovSpeedTo :: Double
+fovSpeedFrom = 5.5
+fovSpeedTo = 17
+
+-- | The field of view that goes with a speed: running is the base, GA speed the base plus 10 degrees.
+fovFor :: Double -> Double
+fovFor v = baseFov + maxFovGain * t * t * (3 - 2 * t)
+  where
+    t = max 0 (min 1 ((v - fovSpeedFrom) / (fovSpeedTo - fovSpeedFrom)))
 
 -- | Sets up the renderer on the canvas. The level's meshes come with the first frame.
 setup :: JSVal -> IO Scene3D
@@ -146,7 +166,7 @@ setup canvas = do
   add scene hemi
   add scene sun
 
-  camera <- PerspectiveCamera.new (80, 16 / 9, 0.05, 1000)
+  camera <- PerspectiveCamera.new (baseFov, 16 / 9, 0.05, 1000)
 
   -- The wand is a child of the camera, so the camera joins the scene.
   add scene camera
@@ -157,7 +177,8 @@ setup canvas = do
 
   size <- newIORef (0, 0)
   levelView <- newIORef Nothing
-  pure Scene3D{renderer, scene, camera, wand, beam, size, levelView}
+  fov <- newIORef baseFov
+  pure Scene3D{renderer, scene, camera, wand, beam, size, levelView, fov}
 
 -- | Builds the level's meshes into one group.
 buildLevel :: Int -> Level -> IO LevelView
@@ -538,6 +559,14 @@ draw s f = do
     writeIORef s.size (w, h)
     WebGLRenderer.setSize (w, h, True) s.renderer
     setField s.camera "aspect" (fromIntegral w / fromIntegral h :: Double)
+    call_ s.camera "updateProjectionMatrix" ()
+
+  -- The field of view follows the speed, a little late so it does not jitter.
+  oldFov <- readIORef s.fov
+  let newFov = oldFov + (fovFor f.speed - oldFov) * 0.1
+  when (abs (newFov - oldFov) > 1e-3) $ do
+    writeIORef s.fov newFov
+    setField s.camera "fov" newFov
     call_ s.camera "updateProjectionMatrix" ()
 
   lv <- levelFor s f
