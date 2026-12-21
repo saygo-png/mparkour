@@ -48,6 +48,7 @@ executable mparkour
     Input
     Render
     Sound
+    Storage
     Web
 
   build-depends:
