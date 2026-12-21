@@ -466,9 +466,8 @@ groundRespawns = do
   assertBool "died" ((last states).deaths >= 1)
   assertBool "never stood outside the circle" (all (\p -> not p.grounded || hdist p.pos 0 <= 3.5) states)
 
-{- | Landing in the next checkpoint without its required orb resets you and
-shows how many you have; with the orb it counts.
--}
+-- | Landing in the next checkpoint without its required orb resets you and
+-- shows how many you have; with the orb it counts.
 requiredOrbResets :: Assertion
 requiredOrbResets = do
   let level orbAt =

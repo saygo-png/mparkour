@@ -144,16 +144,14 @@ data PlayerState = PlayerState
   , finishedAt :: Maybe Int
   , deaths :: Int
   , orbNotice :: Maybe OrbNotice
-  {- ^ Shown after landing in the next checkpoint without its required orbs,
-  which resets you.
-  -}
+  -- ^ Shown after landing in the next checkpoint without its required orbs,
+  --   which resets you.
   , priority :: TargetPriority
   }
   deriving stock (Show, Eq)
 
-{- | Landed in the next checkpoint with only some of the orbs it requires:
-how many were collected, how many it needs, and how much longer to show it.
--}
+-- | Landed in the next checkpoint with only some of the orbs it requires:
+-- how many were collected, how many it needs, and how much longer to show it.
 data OrbNotice = OrbNotice
   { orbsHave :: Int
   , orbsNeed :: Int
