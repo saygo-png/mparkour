@@ -98,6 +98,11 @@ jobs:
               "$(nix eval --impure --raw --expr "(builtins.getFlake \"git+file://$PWD\").inputs.$input.outPath")" > /dev/null
           done
 
+      # The end-to-end test's Node and Chromium (~10 s from cache.nixos.org),
+      # fetched in the background while the game builds. Not kept in the cache.
+      - name: Fetch the end-to-end test's browser
+        run: nix build --no-link .#devShells.x86_64-linux.e2e &> "$RUNNER_TEMP/e2e-shell.log" &
+
       - name: Build dependencies
         shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
         run: |

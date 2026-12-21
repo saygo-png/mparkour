@@ -15,9 +15,9 @@ concurrency:
 
 jobs:
   # The native flake checks: the acceptance tests (test/Acceptance.hs), hlint
-  # and stan. Their dependencies come from cache.nixos.org, so they need no
-  # cache of their own (~3 min). The end-to-end test runs in deploy.yaml, on
-  # the site it builds.
+  # and stan. Their dependencies come from cache.nixos.org, but for miso and
+  # three.hs, which are cached here (~1 min). The end-to-end test runs in
+  # deploy.yaml, on the site it builds.
   checks:
     runs-on: ubuntu-latest
     steps:
@@ -28,9 +28,34 @@ jobs:
         with:
           nix_conf: max-jobs = auto
 
+      # The flake.nix and wasm-haskell.nix they're built with: any change there
+      # can change miso and three.hs. An older cache still has what didn't change.
+      - name: Restore miso and three.hs
+        id: local-builds
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/local-builds
+          key: nix-local-builds-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/wasm-haskell.nix') }}
+          restore-keys: nix-local-builds-${{ runner.os }}-
+
+      - name: Import miso and three.hs
+        run: .github/nix-local-builds.sh restore "$RUNNER_TEMP/local-builds"
+
       - name: Acceptance tests, hlint and stan
         run: |
           nix build --no-link --print-build-logs \
             .#checks.x86_64-linux.acceptance \
             .#checks.x86_64-linux.hlint \
             .#checks.x86_64-linux.stan
+
+      # Only main saves: pull requests' caches would crowd out main's.
+      - name: Export miso and three.hs
+        if: steps.local-builds.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        run: .github/nix-local-builds.sh save "$RUNNER_TEMP/local-builds" acceptance hlint stan
+
+      - name: Save miso and three.hs
+        if: steps.local-builds.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/local-builds
+          key: ${{ steps.local-builds.outputs.cache-primary-key }}
