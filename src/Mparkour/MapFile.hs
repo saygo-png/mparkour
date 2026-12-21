@@ -1,28 +1,27 @@
-{- | Courses made in TrenchBroom: reads a Quake @.map@ file into a 'Level'.
-
-A map is a list of entities, each with key/value pairs and, for some, brushes
-(convex solids given by their planes). editor/README.md says how to set up
-TrenchBroom; editor/mparkour.fgd defines the entities:
-
-* Brushes of @worldspawn@ (and of @func_group@ and @func_detail@, which
-  TrenchBroom uses for groups and layers) are the course's solids. A brush
-  is 'Slippery' if any of its faces has the @slippery@ texture, otherwise
-  'Ground'.
-* Brushes of @trigger_kill@ are kill zones.
-* @checkpoint@ (keys @number@, @ga@, @hint@), @orb_refresh@ and
-  @orb_required@ (key @checkpoint@) are brushes, so the editor shows their
-  real size: a checkpoint's circle lies on its brush's bottom, as wide as
-  the brush, and an orb is the sphere in the middle of its brush, as wide as
-  the brush.
-* @crystal@ is a point.
-* @worldspawn@'s @name@ is the course's name.
-
-Map units are Quake's, 32 to a metre, with z up; the game's y is up and the
-map's +y is the game's -z, so a course built going north runs along -z.
-
-Both the standard Quake face format and Valve 220 are read: only the three
-points and the texture name of a face matter.
--}
+-- | Courses made in TrenchBroom: reads a Quake @.map@ file into a 'Level'.
+--
+-- A map is a list of entities, each with key/value pairs and, for some, brushes
+-- (convex solids given by their planes). editor/README.md says how to set up
+-- TrenchBroom; editor/mparkour.fgd defines the entities:
+--
+-- * Brushes of @worldspawn@ (and of @func_group@ and @func_detail@, which
+--   TrenchBroom uses for groups and layers) are the course's solids. A brush
+--   is 'Slippery' if any of its faces has the @slippery@ texture, otherwise
+--   'Ground'.
+-- * Brushes of @trigger_kill@ are kill zones.
+-- * @checkpoint@ (keys @number@, @ga@, @hint@), @orb_refresh@ and
+--   @orb_required@ (key @checkpoint@) are brushes, so the editor shows their
+--   real size: a checkpoint's circle lies on its brush's bottom, as wide as
+--   the brush, and an orb is the sphere in the middle of its brush, as wide as
+--   the brush.
+-- * @crystal@ is a point.
+-- * @worldspawn@'s @name@ is the course's name.
+--
+-- Map units are Quake's, 32 to a metre, with z up; the game's y is up and the
+-- map's +y is the game's -z, so a course built going north runs along -z.
+--
+-- Both the standard Quake face format and Valve 220 are read: only the three
+-- points and the texture name of a face matter.
 module Mparkour.MapFile (
   parseMap,
   unitsPerMetre,
@@ -133,10 +132,9 @@ brush n = go []
       (m, t) : _ -> Left (at m ("expected a face or }, found " <> showTok t))
       [] -> Left (at n "this brush doesn't end")
 
-{- | A face: three points on its plane, clockwise seen from outside (as
-TrenchBroom writes them), the texture, then texture alignment, which is
-skipped up to the next face.
--}
+-- | A face: three points on its plane, clockwise seen from outside (as
+-- TrenchBroom writes them), the texture, then texture alignment, which is
+-- skipped up to the next face.
 face :: Parser (Plane, String)
 face ts0 = do
   let n0 = maybe 0 fst (listToMaybe ts0)
@@ -197,9 +195,8 @@ data Part
   | Kills [Solid]
   | CheckpointPart Int Int Checkpoint
   | CrystalPart Crystal
-  | {- | An orb, and for a required orb the checkpoint number it is for
-    (1 is the first).
-    -}
+  | -- | An orb, and for a required orb the checkpoint number it is for
+    --     (1 is the first).
     OrbPart Int (Maybe Int) Orb
 
 toLevel :: [Entity] -> Either String Level
