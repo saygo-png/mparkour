@@ -99,6 +99,11 @@
       default = game (wasmHaskellPackages pkgs);
       # `nix run .#optimized`: optimized like the build CI deploys.
       optimized = game (optimizedWasmHaskellPackages pkgs);
+      # `nix run .#single-file -- SITE_DIR OUT.html`: the site as one HTML file
+      # that runs from disk (web/SingleFile.hs).
+      single-file = pkgs.callPackage ./nix/single-file.nix {
+        haskellPackages = (wasmHaskellPackages pkgs).buildHaskellPackages;
+      };
     });
 
     # `nix flake check` runs the acceptance tests (test/Acceptance.hs)
@@ -121,9 +126,9 @@
       hlint = pkgs.runCommand "mparkour-hlint" {nativeBuildInputs = [pkgs.hlint];} ''
         cd ${lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [./.hlint.yaml ./src ./app ./test];
+          fileset = lib.fileset.unions [./.hlint.yaml ./src ./app ./test ./web/SingleFile.hs];
         }}
-        hlint src app test
+        hlint src app test web
         touch $out
       '';
 
@@ -171,13 +176,13 @@
       };
 
       # Only the wasm toolchain, for building the site with wasm32-wasi-cabal
-      # and web/build-site.sh, and esbuild for web/single-file.mjs. CI uses it
+      # and web/build-site.sh. CI uses it
       # (.github/workflows/deploy.yaml): it needs no native GHC, unlike the Nix
       # build, where nixpkgs compiles every package's Setup.hs natively.
       wasm = pkgs.mkShellNoCC {
         # The node wasm32-wasi-ghc runs, for post-link.mjs: a second one would
         # only grow the Nix store CI restores.
-        packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs_latest pkgs.esbuild];
+        packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs_latest];
         THREE = inputs.three;
         BROWSER_WASI_SHIM = inputs.browser-wasi-shim;
       };

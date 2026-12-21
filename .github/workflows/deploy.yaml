@@ -137,8 +137,7 @@ jobs:
       # run's summary and open in a browser, with no server.
       - name: Single-file build
         if: github.event_name == 'pull_request'
-        shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
-        run: node web/single-file.mjs publish "mparkour-pr${{ github.event.number }}.html"
+        run: nix run .#single-file -- publish "mparkour-pr${{ github.event.number }}.html"
 
       - name: Upload single-file build
         id: single-file
