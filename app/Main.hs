@@ -17,6 +17,7 @@
 module Main (main) where
 
 import Control.Concurrent (threadDelay)
+import Control.Monad (forM_, when)
 import Data.Char (isAlphaNum)
 import Data.Fixed (divMod')
 import Data.IORef
@@ -44,6 +45,7 @@ import Mparkour.Sim
 import Render qualified
 import Sound (Sound (..))
 import Sound qualified
+import Storage qualified
 import Text.Printf (printf)
 import Web qualified
 
@@ -60,7 +62,7 @@ data Model = Model
   -- ^ Events for ticks not run yet.
   , inputLog :: [Event]
   -- ^ The run's input log, newest first: with the level and sim rate, it
-  --   replays the run.
+  --     replays the run.
   , lastFrame :: Maybe Double
   , camYaw :: Double
   , camPitch :: Double
@@ -69,6 +71,9 @@ data Model = Model
   , prio :: TargetPriority
   , sensitivity :: Double
   , best :: Maybe Double
+  -- ^ The best time on this map, kept between visits.
+  , mapName :: MisoString
+  -- ^ What the best time is stored under.
   , sounds :: [Sound]
   -- ^ The sounds of the ticks run this frame, oldest first.
   , curve :: GaCurve
@@ -97,8 +102,8 @@ data Msg
   | Restart
   | MapChanged MisoString
 
-initialModel :: Level -> Model
-initialModel level =
+initialModel :: Level -> MisoString -> Maybe Storage.Settings -> Maybe Double -> Model
+initialModel level name saved bestTime =
   Model
     { playing = False
     , started = False
@@ -113,16 +118,17 @@ initialModel level =
     , camPitch = 0
     , alpha = 0
     , fps = 0
-    , prio = PreferBeam
-    , sensitivity = 2.2
-    , best = Nothing
+    , prio = maybe PreferBeam (.priority) saved
+    , sensitivity = maybe 2.2 (.sensitivity) saved
+    , best = bestTime
+    , mapName = name
     , sounds = []
-    , curve = defaultGaCurve
+    , curve = maybe defaultGaCurve (.curve) saved
     , course = Course 0 level
     , mapError = Nothing
     }
   where
-    p0 = newPlayer level PreferBeam
+    p0 = newPlayer level (maybe PreferBeam (.priority) saved)
 
 restart :: Model -> Model
 restart m =
@@ -138,19 +144,22 @@ updateModel :: Input -> Sound.Audio -> Msg -> Effect () () Model Msg
 updateModel input audio = \case
   Frame t -> sync (Stepped t <$> Input.drain input t <*> Input.currentLook input)
   Stepped t raws (y, p) -> do
+    before <- get
     modify (\m -> stepFrame t raws m{camYaw = y, camPitch = p, sounds = []})
     m <- get
     sync_ $ do
+      forM_ m.best $ \b -> when (m.best /= before.best) (Storage.saveBest m.mapName b)
       mapM_ (Sound.play audio) m.sounds
       Sound.setGlide audio (m.playing && gliding m.cur)
   Play -> sync_ (Sound.resume audio >> Input.requestLock input)
-  SetPriority pr -> modify (\m -> restart m{prio = pr})
+  SetPriority pr -> modify (\m -> restart m{prio = pr}) >> saveSettings
   SetSensitivity s -> do
     let v = fromMisoString s
     modify (\m -> m{sensitivity = v})
     sync_ (Input.setSensitivity input (v / 1000))
-  SetCurve k s -> modify (\m -> m{curve = k.knobSet (fromMisoString s) m.curve})
-  ResetCurve -> modify (\m -> m{curve = defaultGaCurve})
+    saveSettings
+  SetCurve k s -> modify (\m -> m{curve = k.knobSet (fromMisoString s) m.curve}) >> saveSettings
+  ResetCurve -> modify (\m -> m{curve = defaultGaCurve}) >> saveSettings
   Restart -> modify restart
   MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
     Left err -> m{mapError = Just (ms err)}
@@ -158,6 +167,12 @@ updateModel input audio = \case
       let m' = m{course = Course (m.course.number + 1) level, mapError = Nothing}
        in -- Carry on where you are, unless your checkpoint is gone.
           if m.cur.checkpoint < length level.checkpoints then m' else restart m'
+
+-- | Remembers the settings for the next visit.
+saveSettings :: Effect () () Model Msg
+saveSettings = do
+  m <- get
+  sync_ (Storage.saveSettings (Storage.Settings m.sensitivity m.prio m.curve))
 
 stepFrame :: Double -> [Raw] -> Model -> Model
 stepFrame t raws m0 =
@@ -402,16 +417,23 @@ main = do
       Right level -> do
         input <- Input.install
         audio <- Sound.new
+        saved <- Storage.loadSettings
+        forM_ saved $ \s -> Input.setSensitivity input (s.sensitivity / 1000)
+        bestTime <- Storage.loadBest (mapNameOf url)
         sceneRef <- newIORef Nothing
         startApp
           (Map.insert "input" BUBBLE defaultEvents)
-          (component (initialModel level) (updateModel input audio) (viewModel sceneRef))
+          (component (initialModel level (mapNameOf url) saved bestTime) (updateModel input audio) (viewModel sceneRef))
             { Miso.subs = rAFSub Frame : [watchMap url src | dev]
             }
   where
     failure msg = do
       body <- jsg "document" ! ("body" :: MisoString)
       setField body "textContent" msg
+
+-- | The map's name, as its url has it.
+mapNameOf :: MisoString -> MisoString
+mapNameOf = ms . reverse . takeWhile (/= '/') . reverse . fromMisoString
 
 -- | Where the course's map is: @maps/NAME.map@ for @?map=NAME@, else Ground Run.
 mapUrl :: IO MisoString
