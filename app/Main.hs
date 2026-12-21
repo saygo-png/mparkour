@@ -267,6 +267,9 @@ hud m =
   ]
     ++ [div_ [class_ "gaunlimited"] [text "∞"] | p.gaLeft == Unlimited]
     ++ [div_ [class_ "hint"] [text (ms hintText)] | not (null hintText)]
+    ++ [ div_ [class_ "orbnotice"] [text ("Pick up the " <> (if n.orbsNeed == 1 then "orb" else "orbs") <> ". " <> ms n.orbsHave <> "/" <> ms n.orbsNeed)]
+       | Just n <- [p.orbNotice]
+       ]
     ++ [div_ [class_ "finished"] [text ("Finished in " <> ms (clock (runSeconds p)) <> ". Free mode: the ground is safe and GA is unlimited. Shift + F + E to run again")] | isJust p.finishedAt]
   where
     p = m.cur

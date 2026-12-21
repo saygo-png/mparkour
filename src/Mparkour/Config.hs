@@ -144,3 +144,9 @@ beamRange = 15
 
 -- | A beam or latched GA target stays valid this long without line of sight (or, for the beam, range).
 sightGrace = 1.5
+
+-- * HUD
+
+-- | How long the "Pick up the orb" notice stays up after it resets you.
+orbNoticeTime :: Double
+orbNoticeTime = 3

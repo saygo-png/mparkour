@@ -12,6 +12,7 @@ module Mparkour.Sim (
   -- * State
   Ga (..),
   PlayerState (..),
+  OrbNotice (..),
   GameState (..),
   newPlayer,
   newGame,
@@ -33,7 +34,7 @@ module Mparkour.Sim (
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Monad (guard)
+import Control.Monad (guard, mfilter)
 import Data.List (sortOn, (!?))
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Ord (Down (..))
@@ -134,7 +135,21 @@ data PlayerState = PlayerState
   -- ^ The run timer, in ticks.
   , finishedAt :: Maybe Int
   , deaths :: Int
+  , orbNotice :: Maybe OrbNotice
+  {- ^ Shown after landing in the next checkpoint without its required orbs,
+  which resets you.
+  -}
   , priority :: TargetPriority
+  }
+  deriving stock (Show, Eq)
+
+{- | Landed in the next checkpoint with only some of the orbs it requires:
+how many were collected, how many it needs, and how much longer to show it.
+-}
+data OrbNotice = OrbNotice
+  { orbsHave :: Int
+  , orbsNeed :: Int
+  , noticeLeft :: Double
   }
   deriving stock (Show, Eq)
 
@@ -171,6 +186,7 @@ newPlayer level prio =
       , ticks = 0
       , finishedAt = Nothing
       , deaths = 0
+      , orbNotice = Nothing
       , priority = prio
       }
 
@@ -612,7 +628,9 @@ triggers level onGround p
   | isJust p.finishedAt = (withOrbs, False)
   | any (isJust . capsuleContact cap . (.poly)) level.killZones = (p, True)
   | not onGround = (withOrbs, False)
-  | reached <- reachCheckpoint withOrbs, reached.checkpoint /= p.checkpoint = (reached, False)
+  | reached <- reachCheckpoint withOrbs, reached.checkpoint /= p.checkpoint = (reached{orbNotice = Nothing}, False)
+  -- Landing in the next checkpoint without its required orbs resets you.
+  | Just notice <- missingOrbs withOrbs = (withOrbs{orbNotice = Just notice}, True)
   | any (inCircle p.pos) (drop p.checkpoint level.checkpoints) = (withOrbs, False)
   -- A landing jump leaves the ground on the tick it lands, so it is safe.
   | bhopReady p = (withOrbs, False)
@@ -626,10 +644,19 @@ triggers level onGround p
           -- A refresh orb resets the cooldown and gives a GA use back.
           Refresh -> q{collected = Set.insert i q.collected, cooldown = 0, gaLeft = addUses 1 q.gaLeft}
           RequiredFor _ -> q{collected = Set.insert i q.collected}
+    requiredFor q = [i | (i, o) <- zip [0 ..] level.orbs, o.orbKind == RequiredFor (q.checkpoint + 1)]
+    missingOrbs q
+      | Just cp <- level.checkpoints !? (q.checkpoint + 1)
+      , inCircle q.pos cp
+      , need <- requiredFor q
+      , have <- length (filter (`Set.member` q.collected) need)
+      , have < length need =
+          Just OrbNotice{orbsHave = have, orbsNeed = length need, noticeLeft = orbNoticeTime}
+      | otherwise = Nothing
     reachCheckpoint q
       | Just cp <- level.checkpoints !? next
       , inCircle q.pos cp
-      , and [Set.member i q.collected | (i, o) <- zip [0 ..] level.orbs, o.orbKind == RequiredFor next] =
+      , all (`Set.member` q.collected) (requiredFor q) =
           q
             { checkpoint = next
             , -- Finishing starts free mode, with unlimited GA.
@@ -682,4 +709,5 @@ timers level p =
       , -- Ending a tick on safe ground stores a bhop (a death respawns first).
         bhopStored = p.bhopStored || p.grounded || p.slipping
       , grace = max 0 (p.grace - tickDt)
+      , orbNotice = mfilter ((> 0) . (.noticeLeft)) ((\n -> n{noticeLeft = n.noticeLeft - tickDt}) <$> p.orbNotice)
       }
