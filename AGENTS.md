@@ -105,6 +105,9 @@ Keep all of these in one config file.
 - **Collision response** keeps the tangent velocity and reflects a fraction of the normal velocity when the
   normal speed is above a threshold (otherwise zeroes it). Capsule contacts with corners and edges give
   slanted normals, so bounces go up and sideways without extra rules.
+  Ground contacts are the exception: they push straight up and only remove vertical velocity, so standing
+  still on an edge or a slope never slides you (a slanted edge normal would otherwise nudge you outward
+  every tick under gravity alone).
 - **Fast movement:** GA and slingshots are fast, so use swept capsule tests or sub-steps to avoid
   tunnelling.
 - **Angelic Descent:** holding jump in the air clamps downward velocity to 2 m/s. Horizontal motion is
@@ -173,7 +176,7 @@ second event simply sees the state the first one left behind.
   Horizontal speed carries over, and the landing does not kill. [SITE]
 - Only one per stored bhop: the next landing with jump still held is a normal landing (a death on kill
   ground). A landing during GA flight never bhops; a landing while GA coasts does.
-- Bhop Reset comes out of this with no extra rule: touch a safe surface (a prop, a slab) between two
+- Bhop Reset comes out of this with no extra rule: touch a safe surface (a slippery prop or slab) between two
   landings and the bhop is stored again. [USER, Dec 2026]
 
 ---
@@ -304,9 +307,15 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 - A level is a list of solid records (section 4, "Exact colliders") plus trigger records. The renderer and
   the physics are both generated from this one list.
-- Ground: the course sits on flat ground (material Ground). Standing on Ground outside the current or next
-  checkpoint circle returns you to the last checkpoint. Other solids (Stone and so on) are safe. Old,
-  completed checkpoints count as ground. Kill zones also return you, anywhere. [USER]
+- Surfaces come in two kinds. [USER, Dec 2026]
+  - Ground: the floor and most obstacles (walls, pillars, roofs). Standing on Ground outside the current or
+    next checkpoint circle returns you to the last checkpoint, also on top of a wall. Touching it from the
+    side is safe. Old, completed checkpoints count as ground.
+  - Slippery: holds you up but never returns you. You stay in the air state on it: no friction, no jump
+    or crouch, air control as usual, so any sideways speed carries you off and balancing on it is hard.
+    Touching it stores a bhop (Bhop Reset). Courses use it, for example on a wall top, to make you come in
+    straight.
+  Kill zones also return you, anywhere. [USER]
 - Checkpoint: a flat circle on the ground, radius per checkpoint (2.8 m on the main course). It counts only
   when you land on the ground inside it, not while passing above it. It is drawn as the circle plus a short
   cylinder wall whose colour fades upward to 10% opacity. [USER]

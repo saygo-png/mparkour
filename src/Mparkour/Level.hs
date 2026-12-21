@@ -21,13 +21,21 @@ import Mparkour.Config
 import Mparkour.Geometry
 import Mparkour.Math
 
+{- | The two kinds of surface in Mercy parkour. Only what you stand on
+matters: touching any wall from the side is safe.
+-}
 data Material
-  = -- | Obstacles: walls, pillars, roofs. Safe to touch and stand on.
-    Stone
-  | {- | The floor. Standing on it anywhere outside a checkpoint circle sends
-    you back to the last checkpoint.
+  = {- | The floor, and most obstacles (walls, pillars, roofs). Standing on it
+    anywhere outside a checkpoint circle sends you back to the last
+    checkpoint. Inside a circle it is ordinary ground, with friction.
     -}
     Ground
+  | {- | Holds you up but is not ground: it never sends you back, but you stay
+    in the air state on it. Nothing stops you (no friction), so any sideways
+    speed carries you off, and you can't jump or crouch from it. Touching it
+    stores a bhop, like any safe surface (Bhop Reset).
+    -}
+    Slippery
   deriving stock (Show, Eq, Enum, Bounded)
 
 -- | One solid: the record, and the polyhedron built from it once.

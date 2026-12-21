@@ -3,7 +3,8 @@ physics are both built from these lists.
 
 The course runs along -z over flat ground. Standing on the ground anywhere
 outside a checkpoint circle sends you back to the last checkpoint, so you
-cross from circle to circle through the air, on the bots. Every section
+cross from circle to circle through the air, on the bots. The obstacles are
+ground too: standing on top of one sends you back as well. Every section
 allows one GA; the third has a refresh orb that gives it back.
 -}
 module Mparkour.Course (course) where
@@ -26,12 +27,12 @@ course =
           [ -- The ground; its top is at y = 0.
             (Ground, Box (V3 0 (-0.5) (-110)) (V3 1000 0.5 1000) 0)
           , -- A wall before the third checkpoint: superjump over it.
-            (Stone, Box (V3 0 2.75 (-50)) (V3 5 2.75 0.5) 0)
+            (Ground, Box (V3 0 2.75 (-50)) (V3 5 2.75 0.5) 0)
           , -- Pillars beside the refresh orb.
-            (Stone, Prism (V3 6 5 (-90)) 1.5 5 12)
-          , (Stone, Prism (V3 (-6) 5 (-90)) 1.5 5 12)
+            (Ground, Prism (V3 6 5 (-90)) 1.5 5 12)
+          , (Ground, Prism (V3 (-6) 5 (-90)) 1.5 5 12)
           , -- A low roof over the last bot: slingshot out flat.
-            (Stone, Box (V3 0 8.5 (-180)) (V3 5 0.5 4) 0)
+            (Ground, Box (V3 0 8.5 (-180)) (V3 5 0.5 4) 0)
           ]
     , bots =
         map
