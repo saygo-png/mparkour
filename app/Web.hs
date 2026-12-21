@@ -1,8 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | A few helpers over miso's JS DSL ("Miso.DSL"), so the rest of the app can
-talk to browser APIs in Haskell instead of embedded JavaScript.
--}
+-- | A few helpers over miso's JS DSL ("Miso.DSL"), so the rest of the app can
+-- talk to browser APIs in Haskell instead of embedded JavaScript.
 module Web (
   -- * Objects
   Field (..),
@@ -66,31 +65,27 @@ call_ o name args = void (call o name args)
 get :: (ToObject o, FromJSVal a) => o -> MisoString -> IO a
 get o k = fromJSValUnchecked =<< o ! k
 
-{- | Keeps a handle alive for as long as the page runs, for callbacks given
-to the browser for good, like event listeners. A Haskell callback is freed
-once its handle is garbage collected, even while the browser still holds
-it; when the browser calls it after that, it runs whatever has taken its
-place, and the game crashes.
--}
+-- | Keeps a handle alive for as long as the page runs, for callbacks given
+-- to the browser for good, like event listeners. A Haskell callback is freed
+-- once its handle is garbage collected, even while the browser still holds
+-- it; when the browser calls it after that, it runs whatever has taken its
+-- place, and the game crashes.
 keepForever :: JSVal -> IO ()
 keepForever = void . newStablePtr
 
-{- | Runs the first action; if it throws a JS exception, runs the second. For
-browser APIs that throw where they aren't supported.
--}
+-- | Runs the first action; if it throws a JS exception, runs the second. For
+-- browser APIs that throw where they aren't supported.
 orElse :: IO a -> IO a -> IO a
 orElse a b = either (\(_ :: JSException) -> b) pure =<< try a
 
-{- | Runs an action in its own thread, ignoring JS exceptions: for chains of
-promises ('await'), which would otherwise hold up the caller.
--}
+-- | Runs an action in its own thread, ignoring JS exceptions: for chains of
+-- promises ('await'), which would otherwise hold up the caller.
 background :: IO () -> IO ()
 background act = void (forkIO (act `orElse` pure ()))
 
-{- | Waits for a promise in the background and ignores how it ends. Many browser
-APIs return a promise that rejects when they refuse (pointer lock,
-fullscreen), which would otherwise be logged as an unhandled rejection.
--}
+-- | Waits for a promise in the background and ignores how it ends. Many browser
+-- APIs return a promise that rejects when they refuse (pointer lock,
+-- fullscreen), which would otherwise be logged as an unhandled rejection.
 forget :: JSVal -> IO ()
 forget p = background (void (await p))
 
@@ -104,10 +99,9 @@ canvasTexture w h draw = do
   runReaderT draw ctx
   THREE.new CanvasTexture "CanvasTexture" [canvas]
 
-{- | Fills with a gradient from now on. (miso 1.14's @fillStyle@ sets the style
-to a one-element array, which the browser reads as a string: that works for
-colours but not for gradients.)
--}
+-- | Fills with a gradient from now on. (miso 1.14's @fillStyle@ sets the style
+-- to a one-element array, which the browser reads as a string: that works for
+-- colours but not for gradients.)
 fillGradient :: Gradient -> Canvas ()
 fillGradient g = do
   ctx <- ask

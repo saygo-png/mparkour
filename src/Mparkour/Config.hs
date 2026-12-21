@@ -1,9 +1,8 @@
-{- | Every tunable constant of the movement rules, in one place (AGENTS.md
-section 3). Distances are in metres, times in seconds, speeds in m/s.
-
-Most values are starting points: the spec marks them MEASURE or [HYP] until
-they are calibrated against the original game (section 9).
--}
+-- | Every tunable constant of the movement rules, in one place (AGENTS.md
+-- section 3). Distances are in metres, times in seconds, speeds in m/s.
+--
+-- Most values are starting points: the spec marks them MEASURE or [HYP] until
+-- they are calibrated against the original game (section 9).
 module Mparkour.Config where
 
 -- | Sim ticks per second. A constant of the game: it never follows the monitor.
@@ -40,9 +39,8 @@ airAccel = 19
 
 airMaxSpeed = 5.5
 
-{- | Horizontal air speed above 'airMaxSpeed' drains back toward it at this
-rate (per second), except while GA is still held after a launch. [measured]
--}
+-- | Horizontal air speed above 'airMaxSpeed' drains back toward it at this
+-- rate (per second), except while GA is still held after a launch. [measured]
 airDrain :: Double
 airDrain = 2
 
@@ -61,9 +59,8 @@ glideFallSpeed = 2
 glideEase :: Double
 glideEase = 20
 
-{- | Crouch press sets @vel.y = min vel.y (-crouchDownVel)@, uncrouch sets
-@vel.y = max vel.y crouchUpVel@ (5.1).
--}
+-- | Crouch press sets @vel.y = min vel.y (-crouchDownVel)@, uncrouch sets
+-- @vel.y = max vel.y crouchUpVel@ (5.1).
 crouchDownVel, crouchUpVel :: Double
 crouchDownVel = 6
 crouchUpVel = 4
@@ -74,16 +71,14 @@ crouchUpVel = 4
 walkableNormalY :: Double
 walkableNormalY = 0.7
 
-{- | Non-ground contacts hit faster than the threshold reflect this fraction of
-the normal velocity; slower ones and ground contacts zero it.
--}
+-- | Non-ground contacts hit faster than the threshold reflect this fraction of
+-- the normal velocity; slower ones and ground contacts zero it.
 restitution, bounceThreshold :: Double
 restitution = 0.3
 bounceThreshold = 4
 
-{- | The longest move of one collision sub-step, well under the capsule radius
-so nothing tunnels.
--}
+-- | The longest move of one collision sub-step, well under the capsule radius
+-- so nothing tunnels.
 maxSubstep :: Double
 maxSubstep = 0.2
 
@@ -95,32 +90,28 @@ gaRange = 30
 -- | Flight speed. [measured: 17 m/s]
 gaSpeed = 17
 
-{- | How fast the velocity turns toward the flight direction. High: GA is at
-full speed within a few ticks (one log sample) while still blending from the
-velocity the player had.
--}
+-- | How fast the velocity turns toward the flight direction. High: GA is at
+-- full speed within a few ticks (one log sample) while still blending from the
+-- velocity the player had.
 gaAccel = 400
 
 gaCooldown = 1.5
 
-{- | Ease-out near the target: the flight speed is @min gaSpeed (gaEase * distance)@,
-so it starts slowing about @gaSpeed / gaEase@ metres out. [measured: 2.5/s]
--}
+-- | Ease-out near the target: the flight speed is @min gaSpeed (gaEase * distance)@,
+-- so it starts slowing about @gaSpeed / gaEase@ metres out. [measured: 2.5/s]
 gaEase = 2.5
 
-{- | Once the eased speed falls below this, GA stops pulling: the player keeps
-their velocity and falls (the dip), still in GA until they land, release or
-launch. [measured: about 7 m/s]
--}
+-- | Once the eased speed falls below this, GA stops pulling: the player keeps
+-- their velocity and falls (the dip), still in GA until they land, release or
+-- launch. [measured: about 7 m/s]
 gaRelease = 7
 
 -- | The cone around the crosshair in which a crystal counts as faced (cosine of the half angle).
 facingCosine :: Double
 facingCosine = cos (20 * pi / 180)
 
-{- | End window: in the last 'endWindowDistance' metres before arrival the
-flight direction blends toward the camera forward, up to 'endWindowMaxBlend'.
--}
+-- | End window: in the last 'endWindowDistance' metres before arrival the
+-- flight direction blends toward the camera forward, up to 'endWindowMaxBlend'.
 endWindowDistance, endWindowMaxBlend :: Double
 endWindowDistance = 7
 endWindowMaxBlend = 0.4
@@ -136,15 +127,13 @@ slingMax = 19
 superjumpMin = 9
 superjumpMax = 22
 
-{- | A slingshot goes this much higher than the look direction (radians),
-capped at straight up. [measured: about 30 degrees]
--}
+-- | A slingshot goes this much higher than the look direction (radians),
+-- capped at straight up. [measured: about 30 degrees]
 slingLift :: Double
 slingLift = 30 * pi / 180
 
-{- | After Cancel GA, a jump or crouch within this time still launches, with
-the charge GA had (Cancel GA Slingshot / Superjump). [HYP]
--}
+-- | After Cancel GA, a jump or crouch within this time still launches, with
+-- the charge GA had (Cancel GA Slingshot / Superjump). [HYP]
 launchGrace :: Double
 launchGrace = 0.06
 

@@ -1,8 +1,7 @@
-{- | The small amount of vector and rotation maths the game needs: 3D vectors,
-and unit quaternions for the view (the camera's look rotation, and the wand
-and beam that turn toward a crystal). The quaternion conventions match three.js,
-so results can be handed to it directly.
--}
+-- | The small amount of vector and rotation maths the game needs: 3D vectors,
+-- and unit quaternions for the view (the camera's look rotation, and the wand
+-- and beam that turn toward a crystal). The quaternion conventions match three.js,
+-- so results can be handed to it directly.
 module Mparkour.Math (
   -- * Scalars
   lerp,
@@ -125,9 +124,8 @@ instance Monoid Quaternion where
 axisAngle :: Vec -> Double -> Quaternion
 axisAngle axis a = Quaternion (cos (a / 2)) (sin (a / 2) *^ axis)
 
-{- | The camera's rotation for a yaw and pitch: yaw about the vertical, then
-pitch about the camera's own x axis (three.js Euler order @YXZ@).
--}
+-- | The camera's rotation for a yaw and pitch: yaw about the vertical, then
+-- pitch about the camera's own x axis (three.js Euler order @YXZ@).
 look :: Double -> Double -> Quaternion
 look yaw pitch = axisAngle up yaw <> axisAngle (V3 1 0 0) pitch
 

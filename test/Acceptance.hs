@@ -1,6 +1,5 @@
-{- | The acceptance tests of AGENTS.md section 8: tiny scenes, timestamped
-input scripts (the same 'Event' log a replay uses) and an expected outcome.
--}
+-- | The acceptance tests of AGENTS.md section 8: tiny scenes, timestamped
+-- input scripts (the same 'Event' log a replay uses) and an expected outcome.
 module Main (main) where
 
 import CourseRuns (sectionRuns)
@@ -17,10 +16,9 @@ import Test.Tasty
 import Test.Tasty.HUnit
 import Text.Printf (printf)
 
-{- | The scenes run one after another, so what they print stays next to their
-results. Alongside them, on the other cores, the capsule checks run in slices:
-alone they took most of the suite's time.
--}
+-- | The scenes run one after another, so what they print stays next to their
+-- results. Alongside them, on the other cores, the capsule checks run in slices:
+-- alone they took most of the suite's time.
 main :: IO ()
 main =
   defaultMain $
@@ -92,9 +90,8 @@ scene solids crystalList cps =
     , gaCurve = defaultGaCurve
     }
 
-{- | A scene where the whole floor is one big checkpoint circle, so standing
-anywhere on it is safe (for tests of movement, not of the ground rule).
--}
+-- | A scene where the whole floor is one big checkpoint circle, so standing
+-- anywhere on it is safe (for tests of movement, not of the ground rule).
 safeScene :: [(Material, Shape)] -> [Vec] -> [Vec] -> Level
 safeScene solids crystalList cps =
   (scene solids crystalList cps){checkpoints = [Checkpoint{cpCentre = c, cpRadius = 1000, cpGa = Unlimited, cpHint = ""} | c <- cps]}
@@ -128,9 +125,8 @@ hdist a b = norm (horizontal (a - b))
 slingScene :: Level
 slingScene = scene [floorAt Ground 0] [V3 3 4 (-16)] [0, V3 0 0 (-34)]
 
-{- | GA to a crystal across the ground, jump at t=0.65 s holding GA, glide with
-jump held: lands in the next checkpoint circle.
--}
+-- | GA to a crystal across the ground, jump at t=0.65 s holding GA, glide with
+-- jump held: lands in the next checkpoint circle.
 slingScript :: [Event]
 slingScript =
   [ lookAt 0 (-10) 5 Look
@@ -148,9 +144,8 @@ slingshotBasic = do
   assertEqual "deaths" 0 final.deaths
   assertEqual "reached the checkpoint" 1 final.checkpoint
 
-{- | The difficulty of the tech: the share of jump timings, around the
-nominal one, that still reach the checkpoint.
--}
+-- | The difficulty of the tech: the share of jump timings, around the
+-- nominal one, that still reach the checkpoint.
 slingshotWindow :: Assertion
 slingshotWindow = do
   let offsets = [-200, -175 .. 300 :: Double]
@@ -161,11 +156,10 @@ slingshotWindow = do
   printf "    jump timing that still lands: %s ms (%d of %d)\n" (show passed) (length passed) (length offsets)
   assertBool "a window wider than 50 ms" (length passed >= 3)
 
-{- | After a slingshot, holding GA keeps the launch speed; releasing it lets
-the air drain bring the speed back down. Measured in Overwatch: releasing
-cuts nothing by itself, so the order of release and jump no longer matters
-(this replaces the spec's cancel_order test).
--}
+-- | After a slingshot, holding GA keeps the launch speed; releasing it lets
+-- the air drain bring the speed back down. Measured in Overwatch: releasing
+-- cuts nothing by itself, so the order of release and jump no longer matters
+-- (this replaces the spec's cancel_order test).
 cancelOrder :: Assertion
 cancelOrder = do
   let level = safeScene [floorAt Ground 0] [V3 0 12 (-10)] [0]
@@ -199,9 +193,8 @@ crouchGaFarther = do
   assertBool "longer flight" (tCrouch > tPlain)
   assertBool "flies lower" (lowCrouch < lowPlain - 0.2)
 
-{- | On the ground, crouch then GA after a delay of 0-6 ticks: a lower flight
-only when GA starts while the crouch velocity still exists.
--}
+-- | On the ground, crouch then GA after a delay of 0-6 ticks: a lower flight
+-- only when GA starts while the crouch velocity still exists.
 crouchWindow :: Assertion
 crouchWindow = do
   let level = safeScene [floorAt Ground 0] [V3 0 6 (-20)] [0]
@@ -302,10 +295,9 @@ wallBounceSpeed = do
   assertBool "hit the wall" (any (\p -> p.vel.z > 0) states || final.pos.z > -4)
   assertBool "speed kept" (norm (horizontal final.vel) >= 0.7 * speed)
 
-{- | The renderer draws 'polyFaces' of the same polyhedron the physics uses.
-Points on the drawn faces are exactly on the collision surface, and a probe
-just outside or inside sees the right distance.
--}
+-- | The renderer draws 'polyFaces' of the same polyhedron the physics uses.
+-- Points on the drawn faces are exactly on the collision surface, and a probe
+-- just outside or inside sees the right distance.
 colliderMatchesModel :: Assertion
 colliderMatchesModel =
   sequence_
@@ -322,9 +314,8 @@ colliderMatchesModel =
           (dIn, _) = signedDistance s.poly (c - 0.01 *^ n)
     ]
 
-{- | Capsules anywhere in the course touch a solid exactly when some point of
-the capsule's segment is within the radius of it. Checks the capsules at one x.
--}
+-- | Capsules anywhere in the course touch a solid exactly when some point of
+-- the capsule's segment is within the radius of it. Checks the capsules at one x.
 noInvisibleWalls :: Double -> IO String
 noInvisibleWalls x = do
   let points = [V3 x y z | y <- [0.5, 2 .. 24], z <- [-250, -246 .. 10]]
@@ -357,10 +348,9 @@ obstaclesAreGround = do
       states = runFrom level start [] 1
   assertEqual "died on the obstacle" 1 (last states).deaths
 
-{- | Standing still with the feet over the edge of a box: nothing moves you.
-The edge gives a slanted contact normal, which used to nudge the player
-outward a little every tick, so they slid off by themselves.
--}
+-- | Standing still with the feet over the edge of a box: nothing moves you.
+-- The edge gives a slanted contact normal, which used to nudge the player
+-- outward a little every tick, so they slid off by themselves.
 noSlideOnEdge :: Assertion
 noSlideOnEdge = do
   let level = safeScene [floorAt Ground 0, (Ground, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
@@ -399,9 +389,8 @@ slipperyIsSafe = do
   assertBool "no jump" (all (\p -> p.pos.y < 2.01) (drop 120 states))
   assertBool "no crouch" (not final.crouched)
 
-{- | On a slippery top nothing stops you: a little sideways speed carries
-you off. On ground the same speed stops at once.
--}
+-- | On a slippery top nothing stops you: a little sideways speed carries
+-- you off. On ground the same speed stops at once.
 slipperyKeepsSpeed :: Assertion
 slipperyKeepsSpeed = do
   let top m = safeScene [floorAt Ground 0, (m, Box (V3 0 1 (-10)) (V3 0.6 1 3) 0)] [] [0]
@@ -483,9 +472,8 @@ freeMode = do
 bhopScene :: [(Material, Shape)] -> Level
 bhopScene extra = scene (floorAt Ground 0 : extra) [V3 0 3 (-16)] [0, V3 0 0 (-80)]
 
-{- | Stand on the start circle for a moment, GA, cancel it, and only press
-jump well after the cancel (so it is not a launch), then hold it.
--}
+-- | Stand on the start circle for a moment, GA, cancel it, and only press
+-- jump well after the cancel (so it is not a launch), then hold it.
 cancelScript :: [Event]
 cancelScript = [lookAt 300 0 8 (Press GA), lookAt 800 0 8 (Release GA), lookAt 1000 0 8 (Press Jump)]
 
@@ -516,10 +504,9 @@ jumpBeforeGaNoBhop = do
   assertEqual "no bhop" 0 (length (landingJumps states))
   assertBool "died on landing" ((last states).deaths >= 1)
 
-{- | Bhop Reset: after the bhop is used, standing on a safe surface (a low
-slippery slab after the bhop) stores a new one, so sliding off its edge with
-jump still held and landing on the ground bhops again.
--}
+-- | Bhop Reset: after the bhop is used, standing on a safe surface (a low
+-- slippery slab after the bhop) stores a new one, so sliding off its edge with
+-- jump still held and landing on the ground bhops again.
 bhopReset :: Assertion
 bhopReset = do
   let slab = (Slippery, Box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75) 0)
@@ -530,9 +517,8 @@ bhopReset = do
   printf "    bhops without the slab %d (died at tick %d), with it %d (died at tick %d)\n" (length (landingJumps without)) (firstDeath without) (length (landingJumps with)) (firstDeath with)
   assertEqual "the slab stores one more bhop" (length (landingJumps without) + 1) (length (landingJumps with))
 
-{- | Turning in the air at air speed keeps the speed and turns the velocity
-(measured), instead of adding speed like Quake air strafing.
--}
+-- | Turning in the air at air speed keeps the speed and turns the velocity
+-- (measured), instead of adding speed like Quake air strafing.
 airTurnKeepsSpeed :: Assertion
 airTurnKeepsSpeed = do
   let start = (newPlayer level PreferBeam){pos = V3 0 50 0, vel = V3 0 0 (-airMaxSpeed)}
@@ -546,9 +532,8 @@ airTurnKeepsSpeed = do
   assertBool "never faster than the air speed" (maximum speeds <= airMaxSpeed + 1e-9)
   assertBool "now moving left" (final.x < -(0.9 * airMaxSpeed))
 
-{- | Above the air speed, strafing turns the velocity without changing its
-size: at 14.3 m/s (GA held, no drain) about 70 deg/s was measured.
--}
+-- | Above the air speed, strafing turns the velocity without changing its
+-- size: at 14.3 m/s (GA held, no drain) about 70 deg/s was measured.
 fastAirTurn :: Assertion
 fastAirTurn = do
   let level = scene [] [] [0]

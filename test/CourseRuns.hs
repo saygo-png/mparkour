@@ -1,8 +1,7 @@
-{- | Input logs that clear each section of the course, from its checkpoint.
-Recorded from scripted runs (look at the crystal, GA, launch, glide). They are
-replays in the same format the game records, so the test checks that the
-course stays completable as the rules are tuned (AGENTS.md section 10).
--}
+-- | Input logs that clear each section of the course, from its checkpoint.
+-- Recorded from scripted runs (look at the crystal, GA, launch, glide). They are
+-- replays in the same format the game records, so the test checks that the
+-- course stays completable as the rules are tuned (AGENTS.md section 10).
 module CourseRuns (sectionRuns) where
 
 import Mparkour.Sim

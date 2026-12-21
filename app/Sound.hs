@@ -1,9 +1,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | Low-fi sound effects, synthesised with WebAudio, plus one recorded sound.
-The game tells this module what happened in the ticks it ran; nothing here
-touches the sim.
--}
+-- | Low-fi sound effects, synthesised with WebAudio, plus one recorded sound.
+-- The game tells this module what happened in the ticks it ran; nothing here
+-- touches the sim.
 module Sound (
   Sound (..),
   Audio,
@@ -31,9 +30,8 @@ data Sound
   | Death
   deriving stock (Eq, Show)
 
-{- | The sound system. It starts silent: browsers only allow audio after a
-user gesture, so the WebAudio graph is made on the first 'resume'.
--}
+-- | The sound system. It starts silent: browsers only allow audio after a
+-- user gesture, so the WebAudio graph is made on the first 'resume'.
 newtype Audio = Audio (IORef (Maybe Synth))
 
 data Synth = Synth
@@ -107,9 +105,8 @@ play (Audio ref) sound = readIORef ref >>= mapM_ go
         forM_ (zip [0 ..] [523, 659, 784, 1047]) $ \(i, f) -> tone s "square" f f 0.12 0.1 (i * 0.07)
       Death -> tone s "sawtooth" 300 60 0.35 0.12 0
 
-{- | The glide sound, on while gliding: a soft, warm chord (A3, E4,
-A4) that swells gently and breathes.
--}
+-- | The glide sound, on while gliding: a soft, warm chord (A3, E4,
+-- A4) that swells gently and breathes.
 setGlide :: Audio -> Bool -> IO ()
 setGlide (Audio ref) on = readIORef ref >>= mapM_ go
   where
@@ -177,9 +174,8 @@ setParam node name v = do
   p <- node ! name
   setField p "value" v
 
-{- | A quick attack to a peak, then an exponential decay to silence: the
-volume shape of every effect.
--}
+-- | A quick attack to a peak, then an exponential decay to silence: the
+-- volume shape of every effect.
 envelope :: JSVal -> Double -> Double -> Double -> Double -> IO ()
 envelope g t attack decay peak = do
   v <- g ! "gain"
@@ -220,9 +216,8 @@ noiseBurst s dur cutoff peak = do
   let offset = 0.8 * (t * 7.3 - fromIntegral (floor (t * 7.3) :: Int))
   call_ src "start" (t, offset, dur)
 
-{- | One second of sample-and-hold noise: a new random value every sixth
-sample, for a crunchy, low-fi texture.
--}
+-- | One second of sample-and-hold noise: a new random value every sixth
+-- sample, for a crunchy, low-fi texture.
 noiseBuffer :: JSVal -> IO JSVal
 noiseBuffer ctx = do
   rate <- get ctx "sampleRate"

@@ -1,10 +1,9 @@
-{- | Exact geometry for the sim: convex polyhedra built from level records, their
-signed distance, capsule contacts and segment (line of sight) tests.
-
-Every solid in the game is a convex polyhedron. The renderer draws the same
-polygons this module collides with ('polyFaces'), so the drawn shape is the
-collision shape (AGENTS.md section 4, "Exact colliders").
--}
+-- | Exact geometry for the sim: convex polyhedra built from level records, their
+-- signed distance, capsule contacts and segment (line of sight) tests.
+--
+-- Every solid in the game is a convex polyhedron. The renderer draws the same
+-- polygons this module collides with ('polyFaces'), so the drawn shape is the
+-- collision shape (AGENTS.md section 4, "Exact colliders").
 module Mparkour.Geometry (
   -- * Shapes
   Shape (..),
@@ -30,9 +29,8 @@ import Data.List.NonEmpty qualified as NE
 import Data.Semigroup (sconcat)
 import Mparkour.Math
 
-{- | The level's solid shapes. Each is turned into one convex polyhedron
-('shapePoly'), which both the physics and the renderer use.
--}
+-- | The level's solid shapes. Each is turned into one convex polyhedron
+-- ('shapePoly'), which both the physics and the renderer use.
 data Shape
   = -- | A box: centre, half extents, and rotation about the vertical axis in radians.
     Box Vec Vec Double
@@ -44,9 +42,8 @@ data Shape
     Diamond Vec Double Double
   deriving stock (Show, Eq)
 
-{- | One face: the outward unit normal, the plane offset (@n . p == offset@ on
-the plane), and its corners, counter-clockwise seen from outside.
--}
+-- | One face: the outward unit normal, the plane offset (@n . p == offset@ on
+-- the plane), and its corners, counter-clockwise seen from outside.
 data Face = Face
   { fNormal :: Vec
   , fOffset :: Double
@@ -66,10 +63,9 @@ data Poly = Poly
 polyFaces :: Poly -> [[Vec]]
 polyFaces = map (toList . (.fVerts)) . toList . (.pFaces)
 
-{- | Builds a convex polyhedron from its faces. Each face's winding is fixed up
-so its normal points away from the centroid, so faces can be listed in
-either winding.
--}
+-- | Builds a convex polyhedron from its faces. Each face's winding is fixed up
+-- so its normal points away from the centroid, so faces can be listed in
+-- either winding.
 mkPoly :: NonEmpty (NonEmpty Vec) -> Poly
 mkPoly faces =
   Poly
@@ -159,9 +155,8 @@ closestOnSegment a b p
 pointSegmentDistance :: Vec -> Vec -> Vec -> Double
 pointSegmentDistance a b p = norm (p - closestOnSegment a b p)
 
-{- | The exact signed distance from a point to the polyhedron (negative inside),
-and the outward direction from the surface to the point.
--}
+-- | The exact signed distance from a point to the polyhedron (negative inside),
+-- and the outward direction from the surface to the point.
 signedDistance :: Poly -> Vec -> (Double, Vec)
 signedDistance poly p = case nonEmpty [closestOnFace face | (dist, face) <- toList faces, dist > 0] of
   -- Inside, the nearest face plane is the nearest surface.
@@ -188,12 +183,11 @@ minimumOn f = foldl1' (\x y -> if f y < f x then y else x)
 -- | A capsule: the segment between its two sphere centres, and its radius.
 data Capsule = Capsule Vec Vec Double
 
-{- | How far the capsule sinks into the polyhedron, and the direction that
-pushes it out, if it touches it.
-
-The signed distance to a convex set is convex, so along the capsule's
-segment it has one minimum, found by golden-section search.
--}
+-- | How far the capsule sinks into the polyhedron, and the direction that
+-- pushes it out, if it touches it.
+--
+-- The signed distance to a convex set is convex, so along the capsule's
+-- segment it has one minimum, found by golden-section search.
 capsuleContact :: Capsule -> Poly -> Maybe (Double, Vec)
 capsuleContact (Capsule a b r) poly
   | not (aabbOverlap (vmin a b - pad) (vmax a b + pad) poly.polyMin poly.polyMax) = Nothing
@@ -227,9 +221,8 @@ aabbOverlap aMin aMax bMin bMax = and (liftA2 (<=) aMin bMax) && and (liftA2 (<=
 capsuleOverlapsSphere :: Capsule -> Vec -> Double -> Bool
 capsuleOverlapsSphere (Capsule a b r) centre radius = pointSegmentDistance a b centre <= r + radius
 
-{- | Whether the segment from a to b passes through the polyhedron (clipping
-the segment against each face plane).
--}
+-- | Whether the segment from a to b passes through the polyhedron (clipping
+-- the segment against each face plane).
 segmentHitsPoly :: Vec -> Vec -> Poly -> Bool
 segmentHitsPoly a b poly
   | not (aabbOverlap (vmin a b) (vmax a b) poly.polyMin poly.polyMax) = False
