@@ -61,6 +61,7 @@ scenes course =
   , testCase "no_slide_on_a_slope" noSlideOnSlope
   , testCase "slippery_is_safe" slipperyIsSafe
   , testCase "slippery_keeps_sideways_speed" slipperyKeepsSpeed
+  , testCase "slippery_keeps_accelerating" slipperyKeepsAccelerating
   , testCase "no_crouch_in_the_air" noCrouchInAir
   , testCase "superjump_vs_upward_sling" superjumpBeatsSling
   , testCase "ga_limit" gaLimit
@@ -422,6 +423,17 @@ slipperyKeepsSpeed = do
   printf "    after 3 s: slippery x %.2f, y %.2f; ground x %.2f\n" slipped.pos.x slipped.pos.y stuck.pos.x
   assertBool "slid off and fell" (slipped.pos.x > 1 && slipped.pos.y < 0.1)
   assertBool "ground stops you" (stuck.pos.x < 0.1)
+
+-- | With no friction, holding a movement key on a slippery surface keeps
+-- adding speed past the run speed. On ground it stops at the run speed.
+slipperyKeepsAccelerating :: Assertion
+slipperyKeepsAccelerating = do
+  let level = safeScene [floorAt Ground 0, (Slippery, Box (V3 0 1 (-100)) (V3 2 1 100) 0)] [] [0]
+      start = (newPlayer level PreferBeam){pos = V3 0 2 (-10)}
+      speed = hdist (horizontal (last states).vel) 0
+      states = runFrom level start [at 100 (Press Forward)] 2
+  printf "    speed after 2 s of holding forward: %.2f\n" speed
+  assertBool "faster than the run speed" (speed > 8)
 
 -- | Crouch does nothing in the air (in GA it superjumps instead).
 noCrouchInAir :: Assertion

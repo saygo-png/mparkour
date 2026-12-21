@@ -548,7 +548,7 @@ integrate level p = case p.ga of
           h0 = horizontal p.vel
           s0 = norm h0
           h
-            | p.launchHeld || s0 <= airMaxSpeed = h0
+            | p.launchHeld || p.slipping || s0 <= airMaxSpeed = h0
             | otherwise = ((airMaxSpeed + (s0 - airMaxSpeed) * (1 - airDrain * tickDt)) / s0) *^ h0
           -- The movement keys steer at 'airAccel': under the air speed they
           -- push the velocity toward the wished one, never past
@@ -559,6 +559,8 @@ integrate level p = case p.ga of
           turned = approach h (s *^ wish) (airAccel * tickDt)
           h'
             | wish == 0 = h
+            -- No friction on a slippery surface: held keys keep adding speed.
+            | p.slipping = h + (airAccel * tickDt) *^ wish
             | s > airMaxSpeed = if norm turned < 1e-6 then turned else (s / norm turned) *^ turned
             | otherwise = approach h (airMaxSpeed *^ wish) (airAccel * tickDt)
        in withY vy' h'
