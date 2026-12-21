@@ -27,6 +27,8 @@ save)
       local+=("$path")
     fi
   done
+  # DIR may hold an older cache, restored by a partial key match: start afresh.
+  rm -rf "$dir"
   mkdir -p "$dir"
   if [ "${#local[@]}" -eq 0 ]; then
     exit
