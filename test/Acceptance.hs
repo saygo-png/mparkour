@@ -5,7 +5,7 @@ module Main (main) where
 
 import CourseRuns (sectionRuns)
 import Data.List (maximumBy, minimumBy)
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (isJust, isNothing, listToMaybe)
 import Data.Ord (comparing)
 import Mparkour.Config
 import Mparkour.Course (course)
@@ -56,6 +56,7 @@ scenes =
   , testCase "ga_limit" gaLimit
   , testCase "respawn_key" respawnKey
   , testCase "free_mode_after_finish" freeMode
+  , testCase "required_orb_resets" requiredOrbResets
   , testCase "ga_cancel_bhop" gaCancelBhop
   , testCase "one_bhop_only" oneBhopOnly
   , testCase "jump_before_ga_no_bhop" jumpBeforeGaNoBhop
@@ -464,6 +465,24 @@ groundRespawns = do
   assertBool "safe inside the circle" (all (\p -> p.deaths == 0) (take 60 states))
   assertBool "died" ((last states).deaths >= 1)
   assertBool "never stood outside the circle" (all (\p -> not p.grounded || hdist p.pos 0 <= 3.5) states)
+
+{- | Landing in the next checkpoint without its required orb resets you and
+shows how many you have; with the orb it counts.
+-}
+requiredOrbResets :: Assertion
+requiredOrbResets = do
+  let level orbAt =
+        (scene [floorAt Ground 0] [] [0, V3 0 0 (-6), V3 0 0 (-60)])
+          { orbs = [Orb{orbCentre = orbAt, orbRadius = 1, orbKind = RequiredFor 1}]
+          }
+      walk orbAt = run (level orbAt) [at 0 (Press Forward)] 1.2
+      without = walk (V3 20 1 0)
+      with = walk (V3 0 1 (-3))
+  assertBool "reset without the orb" (any (\p -> p.deaths >= 1) without)
+  assertBool "never reached it" (all (\p -> p.checkpoint == 0) without)
+  assertEqual "notice shows 0/1" (Just (0, 1)) (listToMaybe [(n.orbsHave, n.orbsNeed) | Just n <- map (.orbNotice) without])
+  assertBool "reached with the orb" (any (\p -> p.checkpoint == 1) with)
+  assertBool "no notice with the orb" (all (isNothing . (.orbNotice)) with)
 
 -- | After the finish the ground is safe, deaths stop counting and GA is unlimited.
 freeMode :: Assertion

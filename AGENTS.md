@@ -322,7 +322,8 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - GA limit per section: each checkpoint sets how many GAs the section after it allows: a number (1 by
   default, which about 95% of levels use) or unlimited. Respawning refills it. [USER]
 - Refresh orbs give one GA use back and reset the GA cooldown mid-air. Required orbs must be collected
-  before the next checkpoint counts.
+  before the next checkpoint counts: landing in it without them resets you, and the top half of the screen
+  says "Pick up the orb. 0/1" (collected / needed) for 3 s. [USER]
 - Free mode: after the last checkpoint, the ground no longer returns you, deaths stop counting and GA is
   unlimited until the run is restarted. [USER]
 - A checkpoint stores: position, radius, GA limit, respawn pose, required orbs, intended techs (for hints).
