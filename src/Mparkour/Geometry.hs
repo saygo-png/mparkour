@@ -251,32 +251,44 @@ data Capsule = Capsule Vec Vec Double
 capsuleContact :: Capsule -> Poly -> Maybe (Double, Vec)
 capsuleContact (Capsule a b r) poly
   | not (aabbOverlap (vmin a b - pad) (vmax a b + pad) poly.polyMin poly.polyMax) = Nothing
+  -- A face with the whole capsule further than r in front of its plane
+  -- separates them. This is cheap, and catches most of the shapes whose
+  -- boxes overlap the capsule's without touching it (the box of a slanted
+  -- or curved wall is much bigger than the wall).
+  | any separates poly.pFaces = Nothing
   | depth > 0 = Just (depth, normal)
   | otherwise = Nothing
   where
     pad = V3 r r r
+    separates face = dot face.fNormal a - face.fOffset >= r && dot face.fNormal b - face.fOffset >= r
     at t = signedDistance poly (a + t *^ (b - a))
     best = goldenMin (fst . at) 0 1 (28 :: Int)
     (d, normal) = minimumOn fst (at 0 :| [at 1, at best])
     depth = r - d
 
+-- | The minimum of a function with one minimum between lo and hi. Each step
+-- keeps one of its two inner points as an inner point of the next, so it
+-- costs one evaluation of the function.
 goldenMin :: (Double -> Double) -> Double -> Double -> Int -> Double
-goldenMin f = go
+goldenMin f lo0 hi0 = go lo0 hi0 c0 (f c0) d0 (f d0)
   where
     g = (sqrt 5 - 1) / 2
-    go lo hi 0 = (lo + hi) / 2
-    go lo hi n =
-      let c = hi - g * (hi - lo)
-          d = lo + g * (hi - lo)
-       in if f c <= f d then go lo d (n - 1) else go c hi (n - 1)
+    c0 = hi0 - g * (hi0 - lo0)
+    d0 = lo0 + g * (hi0 - lo0)
+    go lo hi _ _ _ _ 0 = (lo + hi) / 2
+    go lo hi c fc d fd n
+      | fc <= fd = let c' = d - g * (d - lo) in go lo d c' (f c') c fc (n - 1)
+      | otherwise = let d' = c + g * (hi - c) in go c hi d fd d' (f d') (n - 1)
 
 vmin, vmax :: Vec -> Vec -> Vec
-vmin = liftA2 min
-vmax = liftA2 max
+vmin (V3 a b c) (V3 x y z) = V3 (min a x) (min b y) (min c z)
+vmax (V3 a b c) (V3 x y z) = V3 (max a x) (max b y) (max c z)
 
 -- | Whether two boxes, each given by its lowest and highest corner, overlap.
 aabbOverlap :: Vec -> Vec -> Vec -> Vec -> Bool
-aabbOverlap aMin aMax bMin bMax = and (liftA2 (<=) aMin bMax) && and (liftA2 (<=) bMin aMax)
+aabbOverlap aMin aMax bMin bMax = below aMin bMax && below bMin aMax
+  where
+    below (V3 a b c) (V3 x y z) = a <= x && b <= y && c <= z
 
 capsuleOverlapsSphere :: Capsule -> Vec -> Double -> Bool
 capsuleOverlapsSphere (Capsule a b r) centre radius = pointSegmentDistance a b centre <= r + radius
