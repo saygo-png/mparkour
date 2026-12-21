@@ -9,7 +9,7 @@
 -- so they can be played by downloading and opening it.
 --
 -- The page's module script and the JS it imports are bundled with esbuild and
--- inlined. The files the game fetches (its wasm, the sounds) are embedded as
+-- inlined. The files the game fetches (its wasm, the sounds, the maps) are embedded as
 -- base64, and a @fetch@ wrapper answers for them.
 --
 -- Usage: @nix run .#single-file -- SITE_DIR OUT.html@ (nix/single-file.nix
@@ -96,7 +96,7 @@ embedded site = Map.fromList <$> walk site
       here <- forM [(path, t) | path <- paths, path `notElem` dirs, Just t <- [lookup (takeExtension path) types]] $ \(path, t) ->
         (makeRelative site path,) . File t <$> BS.readFile path
       (here <>) . concat <$> mapM walk dirs
-    types = [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"), (".glb", "model/gltf-binary"), (".json", "application/json")]
+    types = [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"), (".glb", "model/gltf-binary"), (".json", "application/json"), (".map", "text/plain")]
 
 -- | Runs before the game: answers its fetches of the embedded files.
 shim :: Map.Map FilePath File -> Text

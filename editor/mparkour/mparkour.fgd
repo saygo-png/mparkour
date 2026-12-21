@@ -1,0 +1,36 @@
+// The entities of mparkour courses. src/Mparkour/MapFile.hs reads them; keep
+// the two in step. 32 map units are a metre, and z is up.
+//
+// Brushes are solid. Texture a brush mparkour/slippery (on any face) to make
+// it slippery; every other brush is ground (editor/README.md).
+
+@SolidClass = worldspawn : "The course"
+[
+	name(string) : "Course name" : "Untitled"
+]
+
+@SolidClass = func_group : "A group of solids" []
+
+@SolidClass = trigger_kill : "Kill zone: touching it sends you back to the last checkpoint" []
+
+// The box is the default circle (2.8 m): put the origin, its bottom, on the ground.
+@PointClass size(-90 -90 0, 90 90 4) color(184 187 38) = checkpoint : "Checkpoint: a flat circle on the ground; land in it to reach it"
+[
+	number(integer) : "Number: 1 is the start, then 2, 3 and so on" : 1
+	radius(string) : "Radius (m)" : "2.8"
+	ga(string) : "GAs allowed until the next checkpoint: a number, or unlimited" : "1"
+	hint(string) : "Hint shown in this section" : ""
+]
+
+@PointClass size(-14 -14 -24, 14 14 24) color(250 189 47) = crystal : "Crystal: a GA target, with no collision" []
+
+@PointClass size(-38 -38 -38, 38 38 38) color(131 165 152) = orb_refresh : "Refresh orb: gives a GA back and resets the cooldown"
+[
+	radius(string) : "Radius (m)" : "1.2"
+]
+
+@PointClass size(-48 -48 -48, 48 48 48) color(211 134 155) = orb_required : "Required orb: collect it before the checkpoint it opens counts"
+[
+	radius(string) : "Radius (m)" : "1.5"
+	checkpoint(integer) : "Number of the checkpoint it opens" : 2
+]

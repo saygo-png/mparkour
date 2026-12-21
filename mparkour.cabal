@@ -29,9 +29,9 @@ library
   hs-source-dirs: src
   exposed-modules:
     Mparkour.Config
-    Mparkour.Course
     Mparkour.Geometry
     Mparkour.Level
+    Mparkour.MapFile
     Mparkour.Math
     Mparkour.Sim
 

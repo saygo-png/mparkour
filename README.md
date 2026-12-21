@@ -11,6 +11,7 @@ compiled to WebAssembly, drawn with three.js through
 nix run              # build and serve on http://localhost:8000
 nix run . -- 8080    # another port
 nix run .#optimized  # optimized like the deployed build (slower to build)
+nix run .#dev        # in the repository: reloads the map when it changes
 nix flake check      # the acceptance tests, the end-to-end test, hlint and stan
 ```
 
@@ -37,7 +38,10 @@ priority and the mouse sensitivity.
 | `src/Mparkour/Sim.hs` | The movement rules as a pure fixed-tick step: input events in, player state out. |
 | `src/Mparkour/Config.hs` | Every tunable constant (sim rate, speeds, GA, launches, windows). |
 | `src/Mparkour/Geometry.hs` | Convex polyhedra from level records, exact signed distance, capsule contacts, line of sight. |
-| `src/Mparkour/Level.hs`, `Course.hs` | Level records (solids, crystals, checkpoints, orbs) and the course. |
+| `src/Mparkour/Level.hs` | Level records: solids, crystals, checkpoints, orbs. |
+| `src/Mparkour/MapFile.hs` | Reads a TrenchBroom `.map` into a level. |
+| `web/maps/` | The courses, as TrenchBroom maps (`ground-run.map` is the one the game plays). |
+| `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
 | `src/Mparkour/Math.hs` | The pure maths: 3D vectors, and quaternions for the camera and for the wand and beam that turn toward a crystal. |
 | `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
@@ -62,7 +66,7 @@ cancel GA slingshot, bunnyhop, propjump, ...) are not coded anywhere; they come
 out of those rules, and the tests check that they do.
 
 **Exact colliders.** Every solid is a convex polyhedron built from one record
-(box, ramp or prism). The physics uses its exact signed distance; the renderer
+(a brush from the map: the space inside its planes). The physics uses its exact signed distance; the renderer
 draws `polyFaces` of the same polyhedron. Crystals are not solid: GA stops short
 of them, and they never block a line of sight. Checkpoints are flat circles on
 the ground, drawn as the circle your feet must land in; orbs are spheres.
@@ -90,6 +94,20 @@ into the dip, air control and drain, glide, slingshot and superjump
 speeds); the rest are still starting values. Change them there and run the
 tests; the `course sections clear` tests fail if a change makes the course
 impossible.
+
+## Making courses
+
+Courses are made in [TrenchBroom](https://trenchbroom.github.io/), a level
+editor for Quake-style maps, and saved as `.map` files in `web/maps/`. Its
+brushes are convex solids, exactly what the physics collides with, so whatever
+you build is drawn and collided the same. `editor/README.md` says how to set it
+up and how courses are marked up (ground, slippery, kill zones, checkpoints,
+crystals, orbs).
+
+Run `nix run .#dev` in the repository and open the game: each time you save the
+map in TrenchBroom, the game swaps the new course in where you stand. A map
+that doesn't load shows why on screen, and the last good one stays. Another
+map in `web/maps/` plays with `?map=NAME` (`http://localhost:8000/?map=NAME`).
 
 ## Developing
 
