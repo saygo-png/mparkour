@@ -2,8 +2,9 @@
 -- input scripts (the same 'Event' log a replay uses) and an expected outcome.
 module Main (main) where
 
+import Control.Monad (void)
 import CourseRuns (sectionRuns)
-import Data.List (isInfixOf, maximumBy, minimumBy)
+import Data.List (isInfixOf, isSuffixOf, maximumBy, minimumBy)
 import Data.Maybe (isJust, isNothing, listToMaybe)
 import Data.Ord (comparing)
 import Mparkour.Config
@@ -12,6 +13,7 @@ import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
 import Mparkour.Sim
+import System.Directory (listDirectory)
 import Test.Tasty
 import Test.Tasty.HUnit
 import Text.Printf (printf)
@@ -19,15 +21,24 @@ import Text.Printf (printf)
 -- | The scenes run one after another, so what they print stays next to their
 -- results. Alongside them, on the other cores, the capsule checks run in slices:
 -- alone they took most of the suite's time.
+--
+-- The course tests run on a test map, test/maps/old-course.map, which stays as
+-- it is: its recorded runs (test/CourseRuns.hs) would break on any edit. The
+-- game's maps in web/maps change freely, so they are only checked to load.
 main :: IO ()
 main = do
-  course <- either (fail . ("web/maps/ground-run.map: " <>)) pure . parseMap =<< readFile "web/maps/ground-run.map"
+  course <- loadMap "test/maps/old-course.map"
+  gameMaps <- map ("web/maps/" <>) . filter (".map" `isSuffixOf`) <$> listDirectory "web/maps"
   defaultMain $
     testGroup
       "acceptance"
-      [ sequentialTestGroup "scenes" AllFinish (scenes course)
+      [ testGroup "game maps load" [testCase path (void (loadMap path)) | path <- gameMaps]
+      , sequentialTestGroup "scenes" AllFinish (scenes course)
       , testGroup "no_invisible_walls" [testCaseInfo ("x = " <> show x) (noInvisibleWalls course x) | x <- [-10, -7.5 .. 10]]
       ]
+
+loadMap :: FilePath -> IO Level
+loadMap path = either (assertFailure . ((path <> ": ") <>)) pure . parseMap =<< readFile path
 
 scenes :: Level -> [TestTree]
 scenes course =

@@ -41,6 +41,7 @@ priority and the mouse sensitivity.
 | `src/Mparkour/Level.hs` | Level records: solids, crystals, checkpoints, orbs. |
 | `src/Mparkour/MapFile.hs` | Reads a TrenchBroom `.map` into a level. |
 | `web/maps/` | The courses, as TrenchBroom maps (`ground-run.map` is the one the game plays). |
+| `test/maps/` | Maps the tests play: `old-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
 | `src/Mparkour/Math.hs` | The pure maths: 3D vectors, and quaternions for the camera and for the wand and beam that turn toward a crystal. |
 | `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
@@ -92,8 +93,8 @@ JavaScript is the loader in `web/index.html`.
 Overwatch Workshop log of Mercy's movement (GA speed and ease-out, the release
 into the dip, air control and drain, glide, slingshot and superjump
 speeds); the rest are still starting values. Change them there and run the
-tests; the `course sections clear` tests fail if a change makes the course
-impossible.
+tests; the `course sections clear` tests fail if a change makes the old course
+(the test map `test/maps/old-course.map`) impossible.
 
 ## Making courses
 

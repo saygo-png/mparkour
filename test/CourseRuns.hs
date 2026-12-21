@@ -1,4 +1,5 @@
--- | Input logs that clear each section of the course, from its checkpoint.
+-- | Input logs that clear each section of the old course (test/maps/old-course.map),
+-- from its checkpoint.
 -- Recorded from scripted runs (look at the crystal, GA, launch, glide). They are
 -- replays in the same format the game records, so the test checks that the
 -- course stays completable as the rules are tuned (AGENTS.md section 10).
