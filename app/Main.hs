@@ -1,13 +1,12 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The browser game: a miso app around the pure sim.
-
-Every animation frame the app reads the input events that arrived, runs the
-fixed 120 Hz sim up to the frame's time (an accumulator loop), and draws the
-state interpolated between the last two ticks. The HUD and menus are miso
-views; the 3D scene is drawn on a canvas with three.js.
--}
+-- | The browser game: a miso app around the pure sim.
+--
+-- Every animation frame the app reads the input events that arrived, runs the
+-- fixed 120 Hz sim up to the frame's time (an accumulator loop), and draws the
+-- state interpolated between the last two ticks. The HUD and menus are miso
+-- views; the 3D scene is drawn on a canvas with three.js.
 module Main (main) where
 
 import Data.Fixed (divMod')
@@ -27,7 +26,7 @@ import Miso.Html.Element qualified as Html
 import Miso.Html.Event
 import Miso.Html.Property
 import Miso.String (MisoString, fromMisoString, ms)
-import Mparkour.Config (glideFallSpeed, gaCooldown, tickMs)
+import Mparkour.Config (gaCooldown, glideFallSpeed, tickMs)
 import Mparkour.Course (course)
 import Mparkour.Level
 import Mparkour.Math
@@ -49,9 +48,8 @@ data Model = Model
   , pending :: [Event]
   -- ^ Events for ticks not run yet.
   , inputLog :: [Event]
-  {- ^ The run's input log, newest first: with the level and sim rate, it
-  replays the run.
-  -}
+  -- ^ The run's input log, newest first: with the level and sim rate, it
+  --   replays the run.
   , lastFrame :: Maybe Double
   , camYaw :: Double
   , camPitch :: Double
@@ -288,23 +286,23 @@ menu m =
   div_
     [class_ "menu"]
     [ h1_ [] [text "mparkour"]
-    , p_ [] [text "Reach every checkpoint. Touch the ground outside a checkpoint circle and you go back."]
-    , button_ [class_ "play", onClick Play] [text (if m.started then "Resume" else "Click to play")]
+    , p_ [] [text "Reach every checkpoint. Touching the ground outside a checkpoint will reset you."]
+    , button_ [class_ "play", onClick Play] [text (if m.started then "Resume" else "Play")]
     , div_
         [class_ "controls"]
         [ table_
             []
             [ tr_ [] [td_ [] [text k], td_ [] [text v]]
             | (k, v) <-
-                [ ("Mouse", "look")
-                , ("W A S D", "move")
-                , ("Shift (hold)", "GA: fly to the targeted crystal")
-                , ("Space", "jump; in GA: slingshot where you look; hold in the air to glide")
-                , ("C", "crouch; in GA: superjump")
-                , ("Left click", "beam a crystal to keep it targeted without sight for 1.5s")
-                , ("R", "back to the last checkpoint")
-                , ("Shift + F + E", "restart the whole run")
-                , ("Esc", "pause")
+                [ ("Mouse", "Look")
+                , ("W A S D", "Move")
+                , ("Shift (hold)", "fly to the targeted crystal. This is called GA")
+                , ("Space", "Jump. Hold in the air to glide. in GA: slingshot where you are looking. ")
+                , ("C", "Crouch. in GA: superjump")
+                , ("Left click", "Beam a crystal to keep it targeted without sight for 1.5s")
+                , ("R", "Reset to the last checkpoint")
+                , ("Shift + F + E", "Restart the whole run")
+                , ("Esc", "Pause")
                 ]
             ]
         ]
@@ -330,9 +328,8 @@ menu m =
     , tuning m
     ]
 
-{- | The GA curve tuning panel: sliders that change the curve live, and the
-values as Haskell, ready to paste into "Mparkour.Config".
--}
+-- | The GA curve tuning panel: sliders that change the curve live, and the
+-- values as Haskell, ready to paste into "Mparkour.Config".
 tuning :: Model -> View () () Model Msg
 tuning m =
   details_

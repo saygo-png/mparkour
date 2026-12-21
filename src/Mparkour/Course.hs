@@ -45,10 +45,10 @@ course =
           , V3 0 4.5 (-180)
           ]
     , checkpoints =
-        [ checkpointAt 0 0 "Look at the crystal and hold Shift to fly to it (GA). Press Space while flying to slingshot where you are looking. Keep Space held to glide. You only have one GA per checkpoint."
+        [ checkpointAt 0 0 "Look at the crystal and hold Shift to fly to it (GA). Press Space while flying to slingshot where you are looking. Keep Space held to glide."
         , checkpointAt 0 (-34) mempty
-        , checkpointAt 0 (-58) "Slingshot through the blue orb to refresh GA. Then GA to the next crystal while in the air."
-        , checkpointAt 0 (-125) "Fly into the purple orb to open the checkpoint. GA to the crystal, superjump into the orb, then glide."
+        , checkpointAt 0 (-58) "Slingshot through the blue orb to refresh GA. GA to the next crystal while in the air."
+        , checkpointAt 0 (-125) "GA to the crystal, superjump into the orb and glide."
         , checkpointAt 0 (-160) mempty
         , checkpointAt 0 (-204) mempty
         ]
