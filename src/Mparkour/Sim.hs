@@ -630,6 +630,8 @@ triggers level onGround p
   -- Landing in the next checkpoint without its required orbs resets you.
   | Just notice <- missingOrbs withOrbs = (withOrbs{orbNotice = Just notice}, True)
   | any (inCircle p.pos) (drop p.checkpoint level.checkpoints) = (withOrbs, False)
+  -- Touching the ground during GA never resets; it only matters once GA is over.
+  | isJust p.ga = (withOrbs, False)
   -- A landing jump leaves the ground on the tick it lands, so it is safe.
   | bhopReady p = (withOrbs, False)
   | otherwise = (withOrbs, True)

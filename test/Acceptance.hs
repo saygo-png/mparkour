@@ -71,6 +71,7 @@ scenes course =
   , testCase "one_bhop_only" oneBhopOnly
   , testCase "jump_before_ga_no_bhop" jumpBeforeGaNoBhop
   , testCase "bhop_reset" bhopReset
+  , testCase "ga_touching_ground_is_safe" gaTouchingGroundIsSafe
   , testCase "air_turn_keeps_speed" airTurnKeepsSpeed
   , testCase "fast_air_turn" fastAirTurn
   , testCase "ga_buffer" gaBuffer
@@ -796,3 +797,15 @@ mapErrors = do
   fails "an unknown entity" (testMap [] [entity [("classname", "monster_ogre"), ("origin", "0 0 0")]]) "monster_ogre"
   fails "an open brush" (testMap [unlines (take 4 (lines (defaultBrush "x"))) <> "}"] []) "line 5"
   fails "a missing brace" "{\n\"classname\" \"worldspawn\"\n" "doesn't end"
+
+-- | Skimming the ground during a GA flight outside the circle does not reset;
+-- the same crystal with a short GA from the same spot would, once it ends.
+gaTouchingGroundIsSafe :: Assertion
+gaTouchingGroundIsSafe = do
+  let level = scene [floorAt Ground 0] [V3 0 0.5 (-20)] [0, V3 0 0 (-60)]
+      states = run level [lookAt 0 0 0 (Press GA)] 0.6
+      flying = [p | p <- states, isJust p.ga]
+  assertBool "was flying" (not (null flying))
+  assertBool "touched the ground while flying" (any (.grounded) flying)
+  -- A death respawns and clears the GA, so check the tick after the last flying state too.
+  assertEqual "no death during the flight" 0 (maximum [p.deaths | p <- take (length flying + 1) states])
