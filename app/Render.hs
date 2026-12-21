@@ -230,8 +230,10 @@ basic colour opacity = new MeshBasicMaterial "MeshBasicMaterial" =<< object ["co
 
 solidMaterial :: Material -> IO MeshLambertMaterial
 solidMaterial = \case
-  Stone -> lambert 0xa89984 []
+  -- Everything you can't stand on safely shows the floor's grid.
   Ground -> lambert 0xffffff . (: []) . ("map" :=) =<< gridTexture
+  -- Smooth and plain: nothing to grip.
+  Slippery -> lambert 0x83a598 []
   where
     lambert :: Int -> [Field] -> IO MeshLambertMaterial
     lambert colour extra = new MeshLambertMaterial "MeshLambertMaterial" =<< object (["color" := colour, "flatShading" := True] ++ extra)
@@ -263,8 +265,14 @@ polygonMesh faces mat = do
       coords (V3 x y z) = [x, y, z]
       positions = concat [concatMap coords vs | (_, vs) <- tris]
       normals = concat [concat (replicate 3 (coords n)) | (n, _) <- tris]
-      -- Texture coordinates from the world's x and z, one unit per 10 m.
-      uvs = concat [[x / 10, -(z / 10)] | (_, vs) <- tris, V3 x _ z <- vs]
+      -- Texture coordinates from the world position, one unit per 10 m,
+      -- projected along the axis the face looks along most, so the grid
+      -- lies square on walls as well as on the floor.
+      uvs = concat [project n v | (n, vs) <- tris, v <- vs]
+      project n (V3 x y z)
+        | abs n.y >= abs n.x && abs n.y >= abs n.z = [x / 10, -(z / 10)]
+        | abs n.x >= abs n.z = [z / 10, y / 10]
+        | otherwise = [x / 10, y / 10]
   geo <- new BufferGeometry "BufferGeometry" ()
   forM_ [("position", 3, positions), ("normal", 3, normals), ("uv", 2, uvs)] $ \(name, itemSize, xs) -> do
     attr <- new id "Float32BufferAttribute" . (,itemSize :: Int) =<< toJSVal xs

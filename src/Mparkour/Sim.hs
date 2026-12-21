@@ -109,6 +109,11 @@ data PlayerState = PlayerState
   , pitch :: Double
   , held :: Set Action
   , grounded :: Bool
+  -- ^ Standing on ground: ground movement, friction, jumping.
+  , slipping :: Bool
+  {- ^ Held up by a slippery surface: still the air state (no friction, no
+  jump), but safe, and it stores a bhop.
+  -}
   , crouched :: Bool
   , ga :: Maybe Ga
   , cooldown :: Double
@@ -158,6 +163,7 @@ newPlayer level prio =
       , pitch = 0
       , held = Set.empty
       , grounded = False
+      , slipping = False
       , crouched = False
       , ga = Nothing
       , cooldown = 0
@@ -190,6 +196,7 @@ respawn level p = case level.checkpoints !? p.checkpoint of
       { pos = cp.cpCentre
       , vel = 0
       , grounded = False
+      , slipping = False
       , ga = Nothing
       , cooldown = 0
       , launchHeld = False
@@ -361,6 +368,7 @@ launch v p =
     , grace = 0
     , launchHeld = Set.member GuardianAngel p.held
     , grounded = False
+    , slipping = False
     }
 
 press :: Level -> Action -> PlayerState -> PlayerState
@@ -558,7 +566,7 @@ checks the triggers at every sub-step, so fast movement can't skip them.
 Returns whether the player died.
 -}
 moveAndCollide :: Level -> PlayerState -> (PlayerState, Bool)
-moveAndCollide level p0 = go n p0{grounded = False}
+moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
   where
     n = max 1 (ceiling (norm p0.vel * tickDt / maxSubstep)) :: Int
     go 0 p = (p, False)
@@ -576,15 +584,35 @@ moveAndCollide level p0 = go n p0{grounded = False}
             -- The deepest contact first.
             (d, nrm, mat) : _ ->
               let vn = dot p.vel nrm
-                  ground = nrm.y >= walkableNormalY
-                  v
-                    | vn >= 0 = p.vel
-                    | not ground && -vn > bounceThreshold = p.vel - ((1 + restitution) * vn) *^ nrm
-                    | otherwise = p.vel - vn *^ nrm
+                  walkable = nrm.y >= walkableNormalY
+                  ground = walkable && mat == Ground
                in resolve
                     (iters - 1)
-                    p{pos = p.pos + (d + 1e-5) *^ nrm, vel = v, grounded = p.grounded || ground}
-                    (onGround || (ground && mat == Ground))
+                    ( if ground
+                        then
+                          {- Ground holds you where you stand: it pushes straight
+                          up, and takes away only the vertical velocity that
+                          goes into it. Pushing along the normal instead would
+                          make the slanted normal of an edge (or a slope) nudge
+                          you sideways every tick, under gravity alone, so you
+                          would slowly slide off. -}
+                          p
+                            { pos = p.pos + V3 0 ((d + 1e-5) / nrm.y) 0
+                            , vel = if vn >= 0 then p.vel else withY (p.vel.y - vn / nrm.y) p.vel
+                            , grounded = True
+                            }
+                        else
+                          let v
+                                | vn >= 0 = p.vel
+                                | not walkable && -vn > bounceThreshold = p.vel - ((1 + restitution) * vn) *^ nrm
+                                | otherwise = p.vel - vn *^ nrm
+                           in p
+                                { pos = p.pos + (d + 1e-5) *^ nrm
+                                , vel = v
+                                , slipping = p.slipping || walkable
+                                }
+                    )
+                    (onGround || ground)
 
 {- | Checkpoints, orbs and kill zones (9). Standing on the ground outside the
 current checkpoint's circle and the ones ahead is a death (old checkpoints
@@ -643,6 +671,7 @@ landingJump before after
       after
         { vel = withY jumpVelocity after.vel
         , grounded = False
+        , slipping = False
         , bhopStored = False
         , -- Landing ends a GA that has stopped pulling.
           ga = Nothing
@@ -665,6 +694,6 @@ timers level p =
       , cooldown = if isJust p.ga then p.cooldown else max 0 (p.cooldown - tickDt)
       , launchHeld = p.launchHeld && not p.grounded
       , -- Ending a tick on safe ground stores a bhop (a death respawns first).
-        bhopStored = p.bhopStored || p.grounded
+        bhopStored = p.bhopStored || p.grounded || p.slipping
       , grace = max 0 (p.grace - tickDt)
       }

@@ -37,6 +37,11 @@ main =
       , testCase "no_invisible_walls" noInvisibleWalls
       , testCase "ground_respawns" groundRespawns
       , testCase "old_checkpoints_are_ground" oldCheckpointsAreGround
+      , testCase "obstacles_are_ground" obstaclesAreGround
+      , testCase "no_slide_on_an_edge" noSlideOnEdge
+      , testCase "no_slide_on_a_slope" noSlideOnSlope
+      , testCase "slippery_is_safe" slipperyIsSafe
+      , testCase "slippery_keeps_sideways_speed" slipperyKeepsSpeed
       , testCase "no_crouch_in_the_air" noCrouchInAir
       , testCase "superjump_vs_upward_sling" superjumpBeatsSling
       , testCase "ga_limit" gaLimit
@@ -76,6 +81,13 @@ scene solids botList cps =
     , killZones = []
     , gaCurve = defaultGaCurve
     }
+
+{- | A scene where the whole floor is one big checkpoint circle, so standing
+anywhere on it is safe (for tests of movement, not of the ground rule).
+-}
+safeScene :: [(Material, Shape)] -> [Vec] -> [Vec] -> Level
+safeScene solids botList cps =
+  (scene solids botList cps){checkpoints = [Checkpoint{cpCentre = c, cpRadius = 1000, cpGa = Unlimited, cpHint = ""} | c <- cps]}
 
 floorAt :: Material -> Double -> (Material, Shape)
 floorAt m top = (m, Box (V3 0 (top - 1) (-50)) (V3 100 1 100) 0)
@@ -146,7 +158,7 @@ cuts nothing by itself, so the order of release and jump no longer matters
 -}
 cancelOrder :: Assertion
 cancelOrder = do
-  let level = scene [floorAt Stone 0] [V3 0 12 (-10)] [0]
+  let level = safeScene [floorAt Ground 0] [V3 0 12 (-10)] [0]
       t = 500
       held = [lookAt 0 0 45 (Press GuardianAngel), lookAt t 0 0 (Press Jump)]
       released = held ++ [lookAt (t + ticksMs 2) 0 0 (Release GuardianAngel)]
@@ -158,7 +170,7 @@ cancelOrder = do
 
 -- | Crouch on the ground and GA in the same tick, before the ground removes the crouch velocity.
 crouchGaScene :: Level
-crouchGaScene = scene [floorAt Stone 0] [V3 0 6 (-20)] [V3 0 0 0]
+crouchGaScene = safeScene [floorAt Ground 0] [V3 0 6 (-20)] [V3 0 0 0]
 
 -- | Ticks until GA arrives, and the lowest centre height on the way.
 flight :: [PlayerState] -> (Int, Double)
@@ -182,7 +194,7 @@ only when GA starts while the crouch velocity still exists.
 -}
 crouchWindow :: Assertion
 crouchWindow = do
-  let level = scene [floorAt Stone 0] [V3 0 6 (-20)] [0]
+  let level = safeScene [floorAt Ground 0] [V3 0 6 (-20)] [0]
       -- Crouched, but long after the crouch velocity is gone.
       plainT = withDelay 60
       withDelay d =
@@ -198,7 +210,7 @@ crouchWindow = do
 
 uncrouchGaUp :: Assertion
 uncrouchGaUp = do
-  let level = scene [floorAt Stone 0] [V3 0 6 (-20)] [0]
+  let level = safeScene [floorAt Ground 0] [V3 0 6 (-20)] [0]
       firstGaVy events = head [p.vel.y | p <- run level events 1, isJust p.ga]
       plain = firstGaVy [lookAt 200 0 10 (Press GuardianAngel)]
       uncrouch = firstGaVy [lookAt 50 0 10 (Press Crouch), lookAt 200 0 10 (Release Crouch), lookAt 201 0 10 (Press GuardianAngel)]
@@ -208,7 +220,7 @@ uncrouchGaUp = do
 -- | Looking away early in the flight changes nothing; inside the end window it changes the end.
 cameraEndWindow :: Assertion
 cameraEndWindow = do
-  let level = scene [floorAt Stone 0] [V3 0 8 (-25)] [0]
+  let level = safeScene [floorAt Ground 0] [V3 0 8 (-25)] [0]
       base = [lookAt 0 0 15 (Press GuardianAngel)]
       arrivalPos events = (.pos) . head $ [p | p <- run level events 3, maybe False (.gaCoast) p.ga]
       plain = arrivalPos base
@@ -222,7 +234,7 @@ cameraEndWindow = do
 -- | Jumping later in the flight launches faster.
 lateSlingGain :: Assertion
 lateSlingGain = do
-  let level = scene [floorAt Stone 0] [V3 0 8 (-25)] [0]
+  let level = safeScene [floorAt Ground 0] [V3 0 8 (-25)] [0]
       launchSpeed t = norm (head [p.vel | p <- run level [lookAt 0 0 15 (Press GuardianAngel), lookAt t 0 15 (Press Jump)] 3, p.launchHeld])
       speeds = [(t, launchSpeed t) | t <- [300, 500, 700, 900, 1100]]
   printf "    jump time (ms) -> launch speed: %s\n" (show [(t, fromIntegral (round (s * 10) :: Int) / 10 :: Double) | (t, s) <- speeds])
@@ -231,7 +243,7 @@ lateSlingGain = do
 -- | Walk off a ledge, press and hold jump in the air through the landing.
 bunnyhopSpeed :: Assertion
 bunnyhopSpeed = do
-  let level = scene [floorAt Stone 0, (Stone, Box (V3 0 1 0) (V3 2 1 2) 0)] [] [V3 0 2 0]
+  let level = safeScene [floorAt Ground 0, (Ground, Box (V3 0 1 0) (V3 2 1 2) 0)] [] [V3 0 2 0]
       events = [at 0 (Press Forward), at 700 (Press Jump)]
       states = run level events 3
       landing = head [i | (i, (a, b)) <- zip [0 :: Int ..] (zip states (drop 1 states)), a.vel.y < 0, b.vel.y > 0]
@@ -246,8 +258,8 @@ bunnyhopSpeed = do
 propjumpHeight :: Assertion
 propjumpHeight = do
   let level =
-        scene
-          [floorAt Stone 0, (Stone, Box (V3 4 4 (-5)) (V3 2.5 4 0.3) 0)]
+        safeScene
+          [floorAt Ground 0, (Ground, Box (V3 4 4 (-5)) (V3 2.5 4 0.3) 0)]
           [V3 3 3 (-12)]
           [0]
       events =
@@ -269,7 +281,7 @@ propjumpHeight = do
 -- | Hit a wall at 30 degrees at slingshot speed.
 wallBounceSpeed :: Assertion
 wallBounceSpeed = do
-  let level = scene [(Stone, Box (V3 0 5 (-5)) (V3 50 50 0.5) 0)] [] [V3 0 0 10]
+  let level = scene [(Ground, Box (V3 0 5 (-5)) (V3 50 50 0.5) 0)] [] [V3 0 0 10]
       speed = 20
       v = V3 (speed * cos (pi / 6)) 0 (-(speed * sin (pi / 6)))
       -- Held GA after a launch: no air drain, so only the wall changes the speed.
@@ -327,10 +339,75 @@ oldCheckpointsAreGround = do
   assertBool "died walking back into the first" ((last states).deaths >= 1)
   assertBool "never died before reaching the old circle" (all (\p -> p.pos.z < -2.4) (dropWhile (\p -> p.checkpoint == 0) before))
 
+-- | Standing on top of a ground obstacle outside the circles is a death too.
+obstaclesAreGround :: Assertion
+obstaclesAreGround = do
+  let level = scene [floorAt Ground 0, (Ground, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
+      start = (newPlayer level PreferBeam){pos = V3 0 2.5 (-10)}
+      states = runFrom level start [] 1
+  assertEqual "died on the obstacle" 1 (last states).deaths
+
+{- | Standing still with the feet over the edge of a box: nothing moves you.
+The edge gives a slanted contact normal, which used to nudge the player
+outward a little every tick, so they slid off by themselves.
+-}
+noSlideOnEdge :: Assertion
+noSlideOnEdge = do
+  let level = safeScene [floorAt Ground 0, (Ground, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
+      -- The box's edge is at x = 2; the feet stand 0.3 m past it, still held by the edge.
+      start = (newPlayer level PreferBeam){pos = V3 2.3 2.5 (-10)}
+      states = runFrom level start [] 10
+      settled = states !! 120
+      final = last states
+  printf "    after 1 s: x %.6f; after 10 s: x %.6f\n" settled.pos.x final.pos.x
+  assertBool "standing on the edge" (final.grounded && final.pos.y > 1.5)
+  assertBool "not sliding" (hdist final.pos settled.pos < 1e-9)
+
+-- | Standing still on a slope: no slide either.
+noSlideOnSlope :: Assertion
+noSlideOnSlope = do
+  -- A 4 m long ramp rising 1.5 m (about 21 degrees).
+  let level = safeScene [floorAt Ground 0, (Ground, Ramp (V3 0 0.75 (-10)) (V3 3 0.75 2) 0)] [] [0]
+      start = (newPlayer level PreferBeam){pos = V3 0 2 (-10)}
+      states = runFrom level start [] 10
+      settled = states !! 120
+      final = last states
+  printf "    on the ramp at height %.3f; moved %.2g m in 9 s\n" final.pos.y (norm (final.pos - settled.pos))
+  assertBool "on the ramp" (final.grounded && final.pos.y > 0.3)
+  assertBool "not sliding" (norm (final.pos - settled.pos) < 1e-9)
+
+-- | A slippery top doesn't send you back, and you can stand still on it, but not jump.
+slipperyIsSafe :: Assertion
+slipperyIsSafe = do
+  let level = scene [floorAt Ground 0, (Slippery, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
+      start = (newPlayer level PreferBeam){pos = V3 0 2.5 (-10)}
+      states = runFrom level start [at 1000 (Press Jump), at 1100 (Release Jump), at 1500 (Press Crouch)] 3
+      final = last states
+  assertEqual "no death" 0 final.deaths
+  assertBool "on top, held up" (final.slipping && not final.grounded && abs (final.pos.y - 2) < 1e-3)
+  assertBool "still in place" (hdist final.pos (V3 0 0 (-10)) < 1e-9)
+  assertBool "no jump" (all (\p -> p.pos.y < 2.01) (drop 120 states))
+  assertBool "no crouch" (not final.crouched)
+
+{- | On a slippery top nothing stops you: a little sideways speed carries
+you off. On ground the same speed stops at once.
+-}
+slipperyKeepsSpeed :: Assertion
+slipperyKeepsSpeed = do
+  let top m = safeScene [floorAt Ground 0, (m, Box (V3 0 1 (-10)) (V3 0.6 1 3) 0)] [] [0]
+      ride m =
+        let level = top m
+         in last (runFrom level (newPlayer level PreferBeam){pos = V3 0 2 (-10), vel = V3 1 0 0} [] 3)
+      slipped = ride Slippery
+      stuck = ride Ground
+  printf "    after 3 s: slippery x %.2f, y %.2f; ground x %.2f\n" slipped.pos.x slipped.pos.y stuck.pos.x
+  assertBool "slid off and fell" (slipped.pos.x > 1 && slipped.pos.y < 0.1)
+  assertBool "ground stops you" (stuck.pos.x < 0.1)
+
 -- | Crouch does nothing in the air (in GA it superjumps instead).
 noCrouchInAir :: Assertion
 noCrouchInAir = do
-  let level = scene [floorAt Stone 0] [] [0]
+  let level = safeScene [floorAt Ground 0] [] [0]
       states = run level [at 100 (Press Jump), at 200 (Press Crouch)] 0.4
       atCrouch = states !! 25
   assertBool "in the air" (not atCrouch.grounded)
@@ -339,7 +416,7 @@ noCrouchInAir = do
 -- | At the same charge, a superjump climbs higher than a slingshot looking straight up.
 superjumpBeatsSling :: Assertion
 superjumpBeatsSling = do
-  let level = scene [floorAt Stone 0] [V3 0 6 (-25)] [0]
+  let level = safeScene [floorAt Ground 0] [V3 0 6 (-25)] [0]
       peak t k = maximum [p.pos.y | p <- run level [lookAt 0 0 12 (Press GuardianAngel), lookAt t 0 89 k] 4]
       pairs = [(t, peak t (Press Crouch), peak t (Press Jump)) | t <- [200, 600, 1000]]
   printf "    launch time -> superjump / upward sling peak: %s\n" (show [(t, round1 a, round1 b) | (t, a, b) <- pairs])
@@ -353,8 +430,8 @@ superjumpBeatsSling = do
 gaLimit :: Assertion
 gaLimit = do
   let mk orbs =
-        (scene [floorAt Stone 0] [V3 0 4 (-12), V3 0 4 (-40)] [])
-          { checkpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpGa = Uses 1, cpHint = ""} | c <- [0, V3 0 0 (-500)]]
+        (safeScene [floorAt Ground 0] [V3 0 4 (-12), V3 0 4 (-40)] [])
+          { checkpoints = [Checkpoint{cpCentre = c, cpRadius = r, cpGa = Uses 1, cpHint = ""} | (c, r) <- [(0, 1000), (V3 0 0 (-5000), 3.5)]]
           , orbs
           }
       -- GA to the first bot, cancel, wait out the cooldown, then try the second.
@@ -430,12 +507,12 @@ jumpBeforeGaNoBhop = do
   assertBool "died on landing" ((last states).deaths >= 1)
 
 {- | Bhop Reset: after the bhop is used, standing on a safe surface (a low
-stone slab after the bhop) stores a new one, so walking off its edge with
+slippery slab after the bhop) stores a new one, so sliding off its edge with
 jump still held and landing on the ground bhops again.
 -}
 bhopReset :: Assertion
 bhopReset = do
-  let slab = (Stone, Box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75) 0)
+  let slab = (Slippery, Box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75) 0)
       events = cancelScript <> [lookAt 1000 0 8 (Press Forward)]
       without = run (bhopScene []) events 6
       with = run (bhopScene [slab]) events 6
@@ -485,7 +562,7 @@ respawnKey = do
 -- | GA held with nothing targeted starts the moment the crosshair finds a bot.
 gaBuffer :: Assertion
 gaBuffer = do
-  let level = scene [floorAt Stone 0] [V3 0 5 (-15)] [0]
+  let level = safeScene [floorAt Ground 0] [V3 0 5 (-15)] [0]
       states = run level [lookAt 0 90 0 (Press GuardianAngel), lookAt 300 0 15 Look] 1
       started = length (takeWhile (isNothing . (.ga)) states)
   printf "    GA started on tick %d (look at the bot on tick %d)\n" started (round (0.3 * simRate) :: Int)
@@ -498,7 +575,7 @@ gaBuffer = do
 gaStopsShort :: Assertion
 gaStopsShort = do
   let bot = V3 0 6 (-25)
-      level = scene [floorAt Stone 0] [bot] [0]
+      level = safeScene [floorAt Ground 0] [bot] [0]
       states = take 240 (run level [lookAt 0 0 12 (Press GuardianAngel)] 2)
       closest = minimum [norm (centre p - bot) | p <- states]
       inGa = [p | p <- states, isJust p.ga]
@@ -521,7 +598,7 @@ botsNoCollision = do
 -- | Strafing during GA does nothing.
 noSteeringInGa :: Assertion
 noSteeringInGa = do
-  let level = scene [floorAt Stone 0] [V3 0 6 (-25)] [0]
+  let level = safeScene [floorAt Ground 0] [V3 0 6 (-25)] [0]
       path events = [p.pos | p <- run level events 1.2, isJust p.ga]
       plain = path [lookAt 0 0 12 (Press GuardianAngel)]
       strafed = path [lookAt 0 0 12 (Press GuardianAngel), lookAt 200 0 12 (Press StrafeRight)]
@@ -530,7 +607,7 @@ noSteeringInGa = do
 -- | After a slingshot, the movement keys steer again.
 airControlAfterLaunch :: Assertion
 airControlAfterLaunch = do
-  let level = scene [floorAt Stone 0] [V3 0 6 (-25)] [0]
+  let level = safeScene [floorAt Ground 0] [V3 0 6 (-25)] [0]
       base = [lookAt 0 0 12 (Press GuardianAngel), lookAt 600 0 20 (Press Jump), lookAt 700 0 20 (Release GuardianAngel)]
       sideways events = (last (run level events 1.6)).pos.x
       plain = sideways base
