@@ -6,6 +6,7 @@ import CourseRuns (sectionRuns)
 import Data.List (group, isInfixOf, isSuffixOf, maximumBy, minimumBy)
 import Data.Maybe (isJust, isNothing, listToMaybe)
 import Data.Ord (comparing)
+import Mparkour.Bindings
 import Mparkour.Config
 import Mparkour.Geometry
 import Mparkour.Level
@@ -29,12 +30,26 @@ main = do
     testGroup
       "acceptance"
       [ testGroup "game maps load" [testCase path (void (loadMap path)) | path <- gameMaps]
+      , testGroup "bindings" bindingTests
       , sequentialTestGroup "scenes" AllFinish (scenes course)
       , testGroup "no_invisible_walls" [testCaseInfo ("x = " <> show x) (noInvisibleWalls course x) | x <- [-10, -7.5 .. 10]]
       ]
 
 loadMap :: FilePath -> IO Level
 loadMap path = either (assertFailure . ((path <> ": ") <>)) pure . parseMap =<< readFile path
+
+bindingTests :: [TestTree]
+bindingTests =
+  [ testCase "any of a command's keys holds it" $
+      map (heldCommands (bind (Act Jump) ["KeyV"] defaultBindings)) [["Space"], ["Space", "KeyV"], ["KeyV"], []] @?= [[Act Jump], [Act Jump], [Act Jump], []]
+  , testCase "a chord needs all of its keys, in any order" $
+      map (heldCommands defaultBindings) [["KeyE", "ShiftLeft", "KeyF"], ["KeyE", "KeyF"]] @?= [[Act GA, RestartRun], []]
+  , testCase "shared keys are found" $
+      map (isShared (bind (Act Crouch) ["Space"] defaultBindings)) [["Space"], ["KeyC"]] @?= [True, False]
+  , testCase "names" $ do
+      map (`shortNames` defaultBindings) [Act GA, RestartRun, Act Beam, BackToCheckpoint] @?= ["Shift", "Shift + F + E", "Left click", "R"]
+      map chordName [["ControlLeft", "ArrowUp"], ["Mouse4"], ["Digit1"]] @?= ["L Control + ArrowUp", "Mouse4", "1"]
+  ]
 
 scenes :: Level -> [TestTree]
 scenes course =

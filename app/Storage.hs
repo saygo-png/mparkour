@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | What the game remembers between visits: settings and best times per map.
+-- | What the game remembers between visits: settings, keys and best times per map.
 module Storage (
   Settings (..),
   loadSettings,
@@ -9,10 +9,14 @@ module Storage (
   saveBest,
   loadFramesShown,
   saveFramesShown,
+  loadBindings,
+  saveBindings,
 ) where
 
+import Data.Maybe (fromMaybe)
 import Miso.DSL (fromJSValUnchecked, jsg)
 import Miso.String (MisoString, fromMisoString, ms)
+import Mparkour.Bindings (Bindings, defaultBindings)
 import Mparkour.Level (GaCurve)
 import Text.Read (readMaybe)
 import Web qualified
@@ -48,6 +52,12 @@ loadFramesShown = (== Just "1") <$> getItem "mparkour.frames"
 
 saveFramesShown :: Bool -> IO ()
 saveFramesShown on = setItem "mparkour.frames" (if on then "1" else "0")
+
+loadBindings :: IO Bindings
+loadBindings = fromMaybe defaultBindings . (readMaybe . fromMisoString =<<) <$> getItem "mparkour.keys"
+
+saveBindings :: Bindings -> IO ()
+saveBindings = setItem "mparkour.keys" . ms . show
 
 bestKey :: MisoString -> MisoString
 bestKey name = "mparkour.best." <> name

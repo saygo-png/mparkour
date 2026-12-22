@@ -14,7 +14,7 @@ nix run .#dev        # in the repository: reloads the map when it changes
 nix flake check      # the acceptance tests, the end-to-end test, hlint and stan
 ```
 
-Controls: mouse to look, `WASD` to move, hold `Shift` for GA (to the crystal under
+Controls (the menu's settings change the keys): mouse to look, `WASD` to move, hold `Shift` for GA (to the crystal under
 the crosshair, or the beamed one), `Space` to jump (in GA: slingshot where you
 look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
 beam the crystal, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
@@ -29,8 +29,13 @@ can be used and GA is unlimited, until you restart the run.
 
 **Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
 the sliders change the flight live. When it feels right, copy the values shown
-under them into `src/Mparkour/Config.hs` to make them the default. The menu also sets the
-mouse sensitivity.
+under them into `src/Mparkour/Config.hs` to make them the default.
+
+**Settings.** The menu's settings page has the mouse sensitivity, the frame timing
+display and the keys. Every action takes any number of bindings: `+` adds one,
+clicking one removes it. A binding is a key or a mouse button, or several held
+together, like `Shift` + `F` + `E`. The browser remembers them. Reset puts
+all of the settings page back to its defaults.
 
 ## How it works
 
@@ -44,6 +49,7 @@ mouse sensitivity.
 | `web/maps/` | The courses, as TrenchBroom maps (`ground-run.map` is the one the game plays). |
 | `test/maps/` | Maps the tests play: `old-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
+| `src/Mparkour/Bindings.hs` | Which keys do what: any number of bindings per action, each one or more keys held together. |
 | `src/Mparkour/Math.hs` | The pure maths: 3D vectors, and quaternions for the camera and for the wand and beam that turn toward a crystal. |
 | `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
@@ -125,7 +131,7 @@ The shell also has `wasm32-wasi-cabal`, for building the wasm by hand
 (`wasm32-wasi-cabal build`).
 
 **The end-to-end test** (`test/e2e/play.mjs`) opens the built site in
-headless Chromium, clicks Play, and plays the scripted course runs with
+headless Chromium, binds a key in the settings, clicks Play, and plays the scripted course runs with
 synthetic input, failing on any page error or a section that doesn't reach
 its checkpoint. The page's clock is paused and moved one frame at a time, so
 slow software WebGL doesn't change the run. `nix flake check` runs it on the

@@ -15,7 +15,7 @@ import Control.Monad (forM_, when)
 import Data.Char (isAlphaNum)
 import Data.Fixed (divMod')
 import Data.IORef
-import Data.List (partition, (!?))
+import Data.List (delete, partition, (!?))
 import Data.Map qualified as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as Set
@@ -33,6 +33,8 @@ import Miso.Html.Element qualified as Html
 import Miso.Html.Event
 import Miso.Html.Property
 import Miso.String (MisoString, fromMisoString, ms)
+import Miso.String qualified
+import Mparkour.Bindings
 import Mparkour.Config (gaCooldown, glideFallSpeed, tickDt, tickMs)
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
@@ -64,6 +66,8 @@ data Model = Model
   , frames :: FrameStats
   , showFrames :: Bool
   , sensitivity :: Double
+  , bindings :: Bindings
+  , page :: Page
   , best :: Maybe Double
   , mapName :: MisoString
   , sounds :: [Sound]
@@ -74,6 +78,16 @@ data Model = Model
   , mapError :: Maybe MisoString
   -- ^ Why the latest map didn't load; the previous course stays.
   }
+  deriving stock (Eq)
+
+-- | What the menu shows.
+data Page
+  = MainMenu
+  | Settings
+  | -- | The settings, waiting for a new key for a command.
+    Rebinding Command
+  | -- | The settings, asking whether to reset them.
+    ConfirmReset
   deriving stock (Eq)
 
 -- | The course being played, numbered per load (levels can't be compared).
@@ -91,10 +105,13 @@ data Msg
   | ResetCurve
   | Restart
   | ShowFrames Bool
+  | Open Page
+  | SetBindings Bindings
+  | ResetSettings
   | MapChanged MisoString
 
-initialModel :: Level -> MisoString -> Maybe Storage.Settings -> Maybe Double -> Bool -> Model
-initialModel level name saved bestTime framesShown =
+initialModel :: Level -> MisoString -> Maybe Storage.Settings -> Bindings -> Maybe Double -> Bool -> Model
+initialModel level name saved keys bestTime framesShown =
   Model
     { playing = False
     , started = False
@@ -111,7 +128,9 @@ initialModel level name saved bestTime framesShown =
     , fps = 0
     , frames = noFrames
     , showFrames = framesShown
-    , sensitivity = maybe 2.2 (.sensitivity) saved
+    , sensitivity = maybe defaultSensitivity (.sensitivity) saved
+    , bindings = keys
+    , page = MainMenu
     , best = bestTime
     , mapName = name
     , sounds = []
@@ -122,6 +141,9 @@ initialModel level name saved bestTime framesShown =
     }
   where
     p0 = newPlayer level
+
+defaultSensitivity :: Double
+defaultSensitivity = 2.2
 
 restart :: Model -> Model
 restart m =
@@ -140,31 +162,37 @@ updateModel input audio drawMs = \case
     before <- get
     modify (\m -> stepFrame t raws m{camYaw = y, camPitch = p, sounds = [], frames = FrameStats.record t draw m.frames})
     m <- get
+    when (m.bindings /= before.bindings) (change id)
     sync_ $ do
       forM_ m.best $ \b -> when (m.best /= before.best) (Storage.saveBest m.mapName b)
       mapM_ (Sound.play audio) m.sounds
       Sound.setGlide audio (m.playing && gliding m.cur)
   Play -> sync_ (Sound.resume audio >> Input.requestLock input)
-  SetSensitivity s -> do
-    let v = fromMisoString s
-    modify (\m -> m{sensitivity = v})
-    sync_ (Input.setSensitivity input (v / 1000))
-    saveSettings
-  SetCurve k s -> modify (\m -> m{curve = k.knobSet (fromMisoString s) m.curve}) >> saveSettings
-  ResetCurve -> modify (\m -> m{curve = defaultGaCurve}) >> saveSettings
+  SetSensitivity s -> change (\m -> m{sensitivity = fromMisoString s})
+  SetCurve k s -> change (\m -> m{curve = k.knobSet (fromMisoString s) m.curve})
+  ResetCurve -> change (\m -> m{curve = defaultGaCurve})
   Restart -> modify restart
-  ShowFrames on -> modify (\m -> m{showFrames = on}) >> sync_ (Storage.saveFramesShown on)
+  ShowFrames on -> change (\m -> m{showFrames = on})
+  Open page -> modify (\m -> m{page}) >> sync_ (case page of Rebinding _ -> Input.captureKeys input; _other -> pure ())
+  SetBindings bindings -> change (\m -> m{bindings})
+  ResetSettings -> change (\m -> m{sensitivity = defaultSensitivity, showFrames = False, bindings = defaultBindings, page = Settings})
   MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
     Left err -> m{mapError = Just (ms err)}
     Right level ->
       let m' = m{course = Course (m.course.number + 1) level, mapError = Nothing}
        in -- Keep going unless the checkpoint is gone.
           if m.cur.checkpoint < length level.checkpoints then m' else restart m'
-
-saveSettings :: Effect () () Model Msg
-saveSettings = do
-  m <- get
-  sync_ (Storage.saveSettings (Storage.Settings m.sensitivity m.curve))
+  where
+    -- Changes settings, and applies and remembers them.
+    change f = do
+      modify f
+      m <- get
+      sync_ $ do
+        Input.setSensitivity input (m.sensitivity / 1000)
+        Input.setBindings input m.bindings
+        Storage.saveSettings (Storage.Settings m.sensitivity m.curve)
+        Storage.saveFramesShown m.showFrames
+        Storage.saveBindings m.bindings
 
 stepFrame :: Double -> [Raw] -> Model -> Model
 stepFrame t raws m0 =
@@ -179,10 +207,11 @@ stepFrame t raws m0 =
     -- An event's time on the run clock; never in a tick that already ran.
     runTime m r = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
     handle m r = case r.rawKind of
-      LockChanged True -> m{playing = True, started = True}
+      LockChanged True -> m{playing = True, started = True, page = MainMenu}
       LockChanged False ->
         m{playing = False, pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch (Release a) | a <- Set.toList m.cur.held]}
-      RestartKey -> restart m
+      Restarted -> restart m
+      Captured chord -> m{page = Settings, bindings = case m.page of Rebinding c -> bind c chord m.bindings; _other -> m.bindings}
       RawEvent k
         | m.playing -> m{pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch k]}
         | otherwise -> m
@@ -266,7 +295,7 @@ viewModel sceneRef drawMs m =
     [class_ "game"]
     ( Canvas.canvas_ [id_ "view"] initScene drawScene
         : hud m
-        ++ [menu m | not m.playing]
+        ++ [if m.page == MainMenu then menu m else settings m | not m.playing]
     )
   where
     initScene :: DOMRef -> IO ()
@@ -315,18 +344,27 @@ hud m =
       [div_ [class_ "fill", CSS.style_ [CSS.height (ms (round (100 * clamp01 gaFill) :: Int) <> "%")]] []]
   ]
     ++ [div_ [class_ "gaunlimited"] [text "∞"] | p.gaLeft == Unlimited]
-    ++ [div_ [class_ "hint"] [text (ms hintText)] | not (null hintText)]
+    ++ [div_ [class_ "hint"] [text (ms hintText)] | m.playing, not (null hintText)]
     ++ [ div_ [class_ "orbnotice"] [text ("Pick up the " <> (if n.orbsNeed == 1 then "orb" else "orbs") <> ". " <> ms n.orbsHave <> "/" <> ms n.orbsNeed)]
        | Just n <- [p.orbNotice]
        ]
     ++ [div_ [class_ "maperror"] [text ("The map didn't load: " <> e)] | Just e <- [m.mapError]]
-    ++ [div_ [class_ "hint"] [text ("Finished in " <> ms (clock (runSeconds p)) <> ". Free mode: the ground is safe and GA is unlimited. Shift + F + E to run again")] | isJust p.finishedAt]
+    ++ [div_ [class_ "hint"] [text ("Finished in " <> ms (clock (runSeconds p)) <> ". Free mode: the ground is safe and GA is unlimited. " <> keysFor RestartRun m <> " to run again")] | m.playing, isJust p.finishedAt]
   where
     p = m.cur
     gaFill = case p.ga of
       Just g -> g.gaCharge
       Nothing -> 1 - p.cooldown / gaCooldown
-    hintText = maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint)
+    hintText = unwords (map onKeys (words (maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint))))
+    -- Hints name the default keys.
+    onKeys = \case
+      "Shift" -> shortNames (Act GA) m.bindings
+      "Space" -> shortNames (Act Jump) m.bindings
+      w -> w
+
+-- | A command's keys, for text.
+keysFor :: Command -> Model -> MisoString
+keysFor c m = ms (shortNames c m.bindings)
 
 clock :: Double -> String
 clock s = printf "%d:%05.2f" minutes seconds
@@ -340,6 +378,7 @@ menu m =
     [ h1_ [] [text "mparkour"]
     , p_ [] [text "Reach every checkpoint. Touching the ground outside a checkpoint will reset you."]
     , button_ [class_ "play", onClick Play] [text (if m.started then "Resume" else "Play")]
+    , button_ [onClick (Open Settings)] [text "Settings"]
     , div_
         [class_ "controls"]
         [ table_
@@ -347,37 +386,88 @@ menu m =
             [ tr_ [] [td_ [] [text k], td_ [] [text v]]
             | (k, v) <-
                 [ ("Mouse", "Look")
-                , ("W A S D", "Move")
-                , ("Shift (hold)", "fly to the crystal. This is called GA")
-                , ("Space", "Jump. Hold in the air to glide. in GA: slingshot where you are looking. ")
-                , ("C", "Crouch. in GA: superjump")
-                , ("Left click", "Beam the crystal to keep it targeted without sight for 1.5s")
-                , ("R", "Reset to the last checkpoint")
-                , ("Shift + F + E", "Restart the whole run")
+                , (Miso.String.unwords (map ((`keysFor` m) . Act) [Forward, StrafeLeft, Back, StrafeRight]), "Move")
+                , (keysFor (Act GA) m <> " (hold)", "fly to the crystal. This is called GA")
+                , (keysFor (Act Jump) m, "Jump. Hold in the air to glide. in GA: slingshot where you are looking. ")
+                , (keysFor (Act Crouch) m, "Crouch. in GA: superjump")
+                , (keysFor (Act Beam) m, "Beam the crystal to keep it targeted without sight for 1.5s")
+                , (keysFor BackToCheckpoint m, "Reset to the last checkpoint")
+                , (keysFor RestartRun m, "Restart the whole run")
                 , ("Esc", "Pause")
                 ]
             ]
         ]
-    , div_
-        [class_ "settings"]
-        [ Html.label_ [] [text ("Mouse sensitivity " <> ms m.sensitivity)]
-        , input_
-            [ type_ "range"
-            , min_ "0.5"
-            , max_ "6"
-            , step_ "0.1"
-            , value_ (ms m.sensitivity)
-            , onInput SetSensitivity
-            ]
-        ]
-    , Html.label_
-        []
-        [ input_ [type_ "checkbox", checked_ m.showFrames, onChecked (\(Miso.Checked on) -> ShowFrames on)]
-        , text " Show frame timing"
-        ]
     , p_ [] [text (maybe "" (\b -> "Best: " <> ms (clock b)) m.best)]
     , tuning m
     ]
+
+-- | The settings: another page of the menu.
+settings :: Model -> View () () Model Msg
+settings m =
+  div_
+    [class_ "menu"]
+    ( div_
+        [class_ "panel"]
+        ( [ div_ [class_ "head"] [h1_ [] [text "Settings"], button_ [class_ "back", onClick (Open MainMenu)] [text "Back"]]
+          , row
+              "Mouse sensitivity"
+              [ input_
+                  [ type_ "range"
+                  , min_ "0.5"
+                  , max_ "6"
+                  , step_ "0.1"
+                  , value_ (ms m.sensitivity)
+                  , onInput SetSensitivity
+                  ]
+              , span_ [] [text (ms m.sensitivity)]
+              ]
+          , row "Show frame timing" [input_ [type_ "checkbox", checked_ m.showFrames, onChecked (\(Miso.Checked on) -> ShowFrames on)]]
+          , div_ [class_ "head"] [h2_ [] [text "Keys"], span_ [class_ "note"] [text "Click a key to remove it"]]
+          ]
+            ++ [row name (map (key c) (chordsOf c m.bindings) ++ [add c]) | (c, name) <- commandNames]
+            ++ [p_ [] [text "Orange keys do more than one thing."] | any (isShared m.bindings . snd) m.bindings]
+            ++ [ div_ [class_ "foot"] $
+                   if m.page == ConfirmReset
+                     then -- Cancel is where Reset was, so that a double click resets nothing.
+                       [ span_ [] [text "Reset all settings and keys?"]
+                       , button_ [class_ "danger", onClick ResetSettings] [text "Yes, reset"]
+                       , button_ [onClick (Open Settings)] [text "Cancel"]
+                       ]
+                     else [button_ [class_ "reset", onClick (Open ConfirmReset)] [text "Reset"]]
+               ]
+        )
+        : [ -- Over the whole menu, so that a mouse button being bound clicks nothing.
+          div_
+            [class_ "capture"]
+            [ div_ [] [text ("Press a key or mouse button for \"" <> name <> "\".")]
+            , div_ [] [text "Hold several to bind them together. Esc cancels."]
+            ]
+          | Rebinding c <- [m.page]
+          , Just name <- [lookup c commandNames]
+          ]
+    )
+  where
+    row name controls = div_ [class_ "row"] [span_ [] [text name], div_ [class_ "controls"] controls]
+    key c chord =
+      button_
+        [class_ (if isShared m.bindings chord then "key shared" else "key"), onClick (SetBindings (delete (c, chord) m.bindings))]
+        [text (ms (chordName chord))]
+    add c = button_ [class_ "add", onClick (Open (Rebinding c))] [text "+"]
+
+-- | What the settings call each command, in order.
+commandNames :: [(Command, MisoString)]
+commandNames =
+  [ (Act Forward, "Forward")
+  , (Act StrafeLeft, "Left")
+  , (Act Back, "Back")
+  , (Act StrafeRight, "Right")
+  , (Act GA, "GA")
+  , (Act Jump, "Jump")
+  , (Act Crouch, "Crouch")
+  , (Act Beam, "Beam")
+  , (BackToCheckpoint, "Last checkpoint")
+  , (RestartRun, "Restart run")
+  ]
 
 -- | The GA curve tuning panel, with the values as Haskell to paste into "Mparkour.Config".
 tuning :: Model -> View () () Model Msg
@@ -418,13 +508,15 @@ main = do
         audio <- Sound.new
         saved <- Storage.loadSettings
         forM_ saved $ \s -> Input.setSensitivity input (s.sensitivity / 1000)
+        keys <- Storage.loadBindings
+        Input.setBindings input keys
         bestTime <- Storage.loadBest (mapNameOf url)
         framesShown <- Storage.loadFramesShown
         sceneRef <- newIORef Nothing
         drawMs <- newIORef 0
         startApp
           (Map.insert "input" BUBBLE defaultEvents)
-          (component (initialModel level (mapNameOf url) saved bestTime framesShown) (updateModel input audio drawMs) (viewModel sceneRef drawMs))
+          (component (initialModel level (mapNameOf url) saved keys bestTime framesShown) (updateModel input audio drawMs) (viewModel sceneRef drawMs))
             { Miso.subs = rAFSub Frame : [watchMap url src | dev]
             }
   where

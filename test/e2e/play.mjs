@@ -1,4 +1,5 @@
-// End-to-end test: the built site in a real browser. It clicks Play, then
+// End-to-end test: the built site in a real browser. It binds a key in the
+// settings, clicks Play, then
 // plays the scripted course runs of test/CourseRuns.hs with synthetic input
 // on the test map they were recorded on (test/maps/old-course.map, served
 // alongside the site's own maps),
@@ -78,8 +79,9 @@ function serve(dir) {
 
 // * Playing
 
-// The keys of the game's actions (app/Input.hs).
-const keyCodes = { Forward: "KeyW", Back: "KeyS", StrafeLeft: "KeyA", StrafeRight: "KeyD", Jump: "Space", Crouch: "KeyC", GA: "ShiftLeft" };
+// The keys of the game's actions (src/Mparkour/Bindings.hs), except that GA is
+// on the key the test binds.
+const keyCodes = { Forward: "KeyW", Back: "KeyS", StrafeLeft: "KeyA", StrafeRight: "KeyD", Jump: "Space", Crouch: "KeyC", GA: "KeyG" };
 // Radians per pixel of mouse movement: the game's default (app/Input.hs).
 const sensitivity = 0.0022;
 
@@ -113,6 +115,23 @@ function dispatch({ e, look, codes, sensitivity }) {
     else send(new KeyboardEvent("key" + type, { code: codes[action] }));
   }
   return [yaw, pitch];
+}
+
+// Binds G to GA in the settings; true if it's there and survives a reload.
+async function bindGa(page) {
+  const row = page.locator(".panel .row", { hasText: /^GA/ });
+  await page.click("text=Settings", { timeout: 30_000 });
+  await row.locator(".add").click();
+  await page.waitForSelector(".capture");
+  await page.keyboard.press("KeyG");
+  await page.waitForSelector(".capture", { state: "detached" });
+  await page.reload();
+  await page.click("text=Settings", { timeout: 30_000 });
+  await page.waitForSelector(".panel");
+  const keys = await row.locator(".key").allTextContents();
+  await page.click("button:text-is('Back')");
+  await page.waitForSelector("button:text-is('Play')");
+  return keys.join() === "L Shift,R Shift,G";
 }
 
 const checkpointShown = (page) =>
@@ -166,6 +185,8 @@ async function main() {
 
     await page.clock.install();
     await page.goto(url);
+    if (await bindGa(page)) console.log("ok: the settings bind a key and remember it");
+    else fail("binding a key in the settings doesn't stick");
     await page.click(".play", { timeout: 30_000 });
     const started = await page
       .waitForFunction(() => document.pointerLockElement && !document.querySelector(".menu"), null, { timeout: 10_000 })
