@@ -24,7 +24,8 @@ import Miso.String (MisoString, fromMisoString)
 import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Math
-import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, (.=))
+import System.Random (mkStdGen, randomRs)
+import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Points (..), PointsMaterial (..), Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, (.=))
 import Three qualified
 import Web hiding (new)
 import Web qualified
@@ -36,6 +37,7 @@ data Scene3D = Scene3D
   , wand :: Wand
   , beam :: Mesh
   -- ^ A stretched cylinder from the wand's tip to the beamed crystal.
+  , stars :: Stars
   , size :: IORef (Int, Int)
   , levelView :: IORef (Maybe LevelView)
   , drawnAt :: IORef Double
@@ -121,11 +123,13 @@ setup canvas = do
   add camera wand.group
   beam <- makeBeam
   add scene beam
+  stars <- makeStars
+  add scene stars.sky
 
   size <- newIORef (0, 0)
   levelView <- newIORef Nothing
   drawnAt <- newIORef =<< seconds
-  pure Scene3D{renderer, scene, camera, wand, beam, size, levelView, drawnAt}
+  pure Scene3D{renderer, scene, camera, wand, beam, stars, size, levelView, drawnAt}
 
 buildLevel :: Int -> Level -> IO LevelView
 buildLevel shown level = do
@@ -210,8 +214,9 @@ fogNear, fogFar :: Double
 fogNear = 40
 fogFar = 120
 
-bg, red, green, yellow, blue, purple, aqua, gray :: Int
+bg, fg, red, green, yellow, blue, purple, aqua, gray :: Int
 bg = 0x282828
+fg = 0xebdbb2
 red = 0xfb4934
 green = 0xb8bb26
 yellow = 0xfabd2f
@@ -297,6 +302,12 @@ gridTexture = do
       Canvas.fillStyle (Canvas.color (hex colour))
       mapM_ Canvas.fillRect rects
 
+-- | Gives a geometry's vertices an attribute of so many numbers each.
+setAttribute :: BufferGeometry -> MisoString -> Int -> [Double] -> IO ()
+setAttribute geo name itemSize xs = do
+  attr <- new id "Float32BufferAttribute" . (,itemSize) =<< toJSVal xs
+  call_ geo "setAttribute" (name, attr)
+
 -- | A mesh of convex polygons, with flat face normals.
 polygonMesh :: (Three.Material m) => [[Vec]] -> m -> IO Mesh
 polygonMesh faces mat = do
@@ -311,9 +322,7 @@ polygonMesh faces mat = do
         | abs n.x >= abs n.z = [z / 10, y / 10]
         | otherwise = [x / 10, y / 10]
   geo <- new BufferGeometry "BufferGeometry" ()
-  forM_ [("position", 3, positions), ("normal", 3, normals), ("uv", 2, uvs)] $ \(name, itemSize, xs) -> do
-    attr <- new id "Float32BufferAttribute" . (,itemSize :: Int) =<< toJSVal xs
-    call_ geo "setAttribute" (name :: MisoString, attr)
+  forM_ [("position", 3, positions), ("normal", 3, normals), ("uv", 2, uvs)] $ \(name, itemSize, xs) -> setAttribute geo name itemSize xs
   call_ geo "computeBoundingSphere" ()
   newMesh geo mat
   where
@@ -373,6 +382,31 @@ makeBeam = do
   (Three.frustumCulled .= False) m
   setVisible m False
   pure m
+
+-- * Stars
+
+data Stars = Stars
+  { sky :: Group
+  -- ^ Stays around the eye, so the stars seem endlessly far.
+  , twinkles :: [PointsMaterial]
+  -- ^ Each paints some of the stars, all over the sky, which shimmer together.
+  }
+
+-- | Stars the size of the noise's grains, in the same places every time.
+makeStars :: IO Stars
+makeStars = do
+  sky <- new Group "Group" ()
+  twinkles <- forM [1 .. 8] $ \seed -> do
+    let random range = randomRs range . mkStdGen . (seed * 2 +)
+        coords height angle = let across = sqrt (1 - height * height) in [across * cos angle, height, across * sin angle]
+    geo <- new BufferGeometry "BufferGeometry" ()
+    setAttribute geo "position" 3 (concat (take 40 (zipWith coords (random (0.01, 1) 0) (random (0, 2 * pi) 1))))
+    paint <- new PointsMaterial "PointsMaterial" =<< object ["color" := fg, "transparent" := True, "sizeAttenuation" := False, "depthWrite" := False, "fog" := False]
+    add sky =<< new Points "Points" (geo, paint)
+    pure paint
+  -- In the fog, so what is almost lost in it doesn't hide them.
+  setScale sky (V3 95 95 95)
+  pure Stars{sky, twinkles}
 
 -- * Dissolving
 
@@ -597,6 +631,7 @@ draw s f = do
     Three.setSize s.renderer w h
     setField s.camera "aspect" (fromIntegral w / fromIntegral h :: Double)
     call_ s.camera "updateProjectionMatrix" ()
+    forM_ s.stars.twinkles $ \paint -> setField paint "size" (fromIntegral h / 500 :: Double)
 
   lv <- levelFor s f
   let view = look f.yaw f.pitch
@@ -661,6 +696,10 @@ draw s f = do
   (Three.opacity .= glow * tipOverShare) s.wand.tipOverMaterial
   setVisible s.wand.tip (glow > 0.01)
   setScale s.wand.tip (V3 tipSize tipSize shimmer)
+
+  setPosition s.stars.sky f.eye
+  forM_ (zip [0 ..] s.stars.twinkles) $ \(i, paint) ->
+    (Three.opacity .= 0.55 + 0.45 * sin (time * (0.7 + 0.1 * i) + 2 * i)) paint
 
   let toView p = rotate (conjugate view) (p - f.eye)
       aim = maybe wandRest (\b -> fromUnitVectors up (normalize (toView b - wandBase))) f.target
