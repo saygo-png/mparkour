@@ -2,7 +2,7 @@
 
 -- | Draws the level with three.js. Solids are drawn from the polygons the physics
 -- collides with ('polyFaces'). Camera, wand and beam placement is computed with
--- "Mparkour.Math"; three.js only gets the results. Palette: gruvbox dark.
+-- "Mparkour.Math"; three.js only gets the results. Palette: gruvbox, dark and light.
 module Render (
   Scene3D,
   Frame (..),
@@ -16,7 +16,8 @@ import Data.IORef
 import Data.List (isPrefixOf)
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Miso.CSS.Color (Color, hex, rgba)
+import Grain (grained, grainedSprite, installGrain, shaded, twinkle)
+import Miso.CSS.Color (hex, rgba)
 import Miso.Canvas qualified as Canvas
 import Miso.DSL (FromJSVal (..), JSVal, ToJSVal (..), isUndefined, jsg, setField, (!))
 import Miso.String (MisoString, fromMisoString)
@@ -89,6 +90,7 @@ setup canvas = do
   ctx <-
     call canvas "getContext" . ("webgl2" :: MisoString,)
       =<< object ["antialias" := True, "desynchronized" := True, "powerPreference" := ("high-performance" :: MisoString)]
+  installGrain
   renderer <- new WebGLRenderer "WebGLRenderer" =<< object ["canvas" := canvas, "context" := ctx]
   dpr <- get (jsg "window") "devicePixelRatio"
   call_ renderer "setPixelRatio" [min 1.5 (dpr :: Double)]
@@ -96,7 +98,7 @@ setup canvas = do
   scene <- new Scene "Scene" ()
   setField scene "background" =<< new Three.Color "Color" [bg]
   setField scene "fog" =<< new Fog "Fog" (bg, fogNear, fogFar)
-  hemi <- new HemisphereLight "HemisphereLight" (0xfbf1c7 :: Int, bg, 2.0 :: Double)
+  hemi <- new HemisphereLight "HemisphereLight" (0xfbf1c7 :: Int, 0xa89984 :: Int, 2.6 :: Double)
   sun <- new DirectionalLight "DirectionalLight" (0xfbf1c7 :: Int, 1.4 :: Double)
   setPosition sun (V3 0.4 1 0.25)
   add scene hemi
@@ -139,10 +141,8 @@ buildLevel shown level = do
   checkpointViews <- forM level.checkpoints $ \c -> do
     circle <- basic green 0.8
     (Three.depthWrite .= False) circle
-    geo <- new BufferGeometry "CircleGeometry" (c.cpRadius, 48 :: Int)
-    m <- newMesh geo circle
-    setPosition m (c.cpCentre + V3 0 0.03 0)
-    setQuaternion m (axisAngle (V3 1 0 0) (-(pi / 2)))
+    let rim a = c.cpCentre + V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
+    m <- polygonMesh [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]] circle
     add group m
     (wall, wallMaterial) <- fadingWall c.cpRadius
     setPosition wall c.cpCentre
@@ -189,11 +189,26 @@ purple = 0xd3869b
 aqua = 0x8ec07c
 gray = 0x928374
 
+-- | The greys, dark to light, of the dark and light modes.
+greys :: [Int]
+greys = [0x1d2021, 0x282828, 0x3c3836, 0x504945, 0x665c54, 0x7c6f64, 0x928374, 0xa89984, 0xbdae93, 0xd5c4a1, 0xebdbb2, 0xf2e5bc, 0xfbf1c7, 0xf9f5d7]
+
+-- | Only blues for slippery surfaces: the cream light would turn them green.
+blues :: [Int]
+blues = [0x1d2021, 0x076678, 0x458588, 0x83a598]
+
+-- | All of gruvbox: the greys, then the bright (dark mode), neutral, and faded (light mode) colours.
+gruvbox :: [Int]
+gruvbox =
+  greys
+    ++ [0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xfe8019]
+    ++ [0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xd65d0e]
+    ++ [0x9d0006, 0x79740e, 0xb57614, 0x076678, 0x8f3f71, 0x427b58, 0xaf3a03]
+
 -- * three.js constants
 
-repeatWrapping, additiveBlending, doubleSide :: Int
+repeatWrapping, doubleSide :: Int
 repeatWrapping = 1000
-additiveBlending = 2
 doubleSide = 2
 
 srgb :: MisoString
@@ -223,15 +238,16 @@ setVisible :: (Object3D o) => o -> Bool -> IO ()
 setVisible o v = (Three.visible .= v) o
 
 basic :: Int -> Double -> IO MeshBasicMaterial
-basic colour opacity = new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := (opacity < 1), "opacity" := opacity]
+basic colour opacity = grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := (opacity < 1), "opacity" := opacity]
 
+-- | Each with the colour it should look like, and the one that sets how bright it is.
 solidMaterial :: Material -> IO MeshLambertMaterial
 solidMaterial = \case
-  Ground -> lambert 0xffffff . (: []) . ("map" :=) =<< gridTexture
-  Slippery -> lambert 0x83a598 []
+  Ground -> lambert greys 0x32302f 0xffffff . (: []) . ("map" :=) =<< gridTexture
+  Slippery -> lambert blues 0x458588 0x93b8aa []
   where
-    lambert :: Int -> [Field] -> IO MeshLambertMaterial
-    lambert colour extra = new MeshLambertMaterial "MeshLambertMaterial" =<< object (["color" := colour, "flatShading" := True] ++ extra)
+    lambert :: [Int] -> Int -> Int -> [Field] -> IO MeshLambertMaterial
+    lambert palette looks colour extra = shaded palette looks =<< new MeshLambertMaterial "MeshLambertMaterial" =<< object (["color" := colour, "flatShading" := True] ++ extra)
 
 -- | The ground grid: a 10 m tile with a line every 2 m and a brighter one every 10 m.
 gridTexture :: IO CanvasTexture
@@ -287,37 +303,38 @@ cylinder open bottom top height sides = do
   call_ geo "translate" (0 :: Double, height / 2, 0 :: Double)
   pure geo
 
--- | A camera-facing additive sprite with a radial gradient through the colour stops.
-glowSprite :: [(Double, Color)] -> IO (Sprite, SpriteMaterial)
-glowSprite stops = do
-  tex <- canvasTexture 128 128 $ do
+-- | A camera-facing glow: its colour, and its density at distances from the
+-- centre (0) to the edge (1).
+glowSprite :: Int -> [(Double, Double)] -> IO (Sprite, SpriteMaterial)
+glowSprite colour stops = do
+  density <- canvasTexture 128 128 $ do
     g <- Canvas.createRadialGradient (64, 64, 0, 64, 64, 64)
-    mapM_ (`Canvas.addColorStop` g) stops
+    densityStops stops g
     fillGradient g
     Canvas.fillRect (0, 0, 128, 128)
-  setField tex "colorSpace" srgb
-  mat <- new SpriteMaterial "SpriteMaterial" =<< object ["map" := tex, "blending" := additiveBlending, "depthWrite" := False, "transparent" := True]
+  mat <- grainedSprite =<< new SpriteMaterial "SpriteMaterial" =<< object ["color" := colour, "alphaMap" := density, "depthWrite" := False, "transparent" := True]
   sprite <- new Sprite "Sprite" [mat]
   pure (sprite, mat)
 
--- | A faint yellow halo around a crystal.
+-- | Densities as the greys of an alpha map.
+densityStops :: [(Double, Double)] -> Canvas.Gradient -> Canvas.Canvas ()
+densityStops stops g = forM_ stops $ \(at, density) ->
+  let grey = round (255 * density) in Canvas.addColorStop (at, rgba grey grey grey 1) g
+
+-- | A yellow halo around a crystal.
 crystalGlow :: IO Sprite
-crystalGlow = do
-  (s, _) <- glowSprite [(0, rgba 250 189 47 0.4), (0.3, rgba 250 189 47 0.22), (1, rgba 250 189 47 0)]
-  setScale s (V3 1.9 2.5 1)
-  pure s
+crystalGlow = fst <$> glowSprite yellow [(0, 0.9), (0.3, 0.6), (1, 0)]
 
 -- | A short open cylinder on a checkpoint's edge, fading upward.
 fadingWall :: Double -> IO (Mesh, MeshBasicMaterial)
 fadingWall radius = do
   fade <- canvasTexture 4 64 $ do
     g <- Canvas.createLinearGradient (0, 0, 0, 64)
-    Canvas.addColorStop (0, hex "1a1a1a") g
-    Canvas.addColorStop (1, hex "fff") g
+    densityStops [(0, 0.1), (1, 1)] g
     fillGradient g
     Canvas.fillRect (0, 0, 4, 64)
   geo <- cylinder True radius radius 0.49 64
-  mat <- new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := green, "alphaMap" := fade, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
+  mat <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := green, "alphaMap" := fade, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
   m <- newMesh geo mat
   pure (m, mat)
 
@@ -325,7 +342,7 @@ fadingWall radius = do
 makeBeam :: IO Mesh
 makeBeam = do
   geo <- new BufferGeometry "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
-  mat <- new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := yellow, "transparent" := True, "opacity" := (0.8 :: Double), "depthWrite" := False]
+  mat <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := yellow, "transparent" := True, "opacity" := (0.8 :: Double), "depthWrite" := False]
   m <- newMesh geo mat
   (Three.frustumCulled .= False) m
   setVisible m False
@@ -360,7 +377,7 @@ wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
 
 makeWand :: IO Wand
 makeWand = do
-  wood <- new MeshLambertMaterial "MeshLambertMaterial" =<< object ["color" := (0x8f6a46 :: Int), "flatShading" := True]
+  wood <- shaded gruvbox 0x8f6a46 =<< new MeshLambertMaterial "MeshLambertMaterial" =<< object ["color" := (0x8f6a46 :: Int), "flatShading" := True]
   let stick r0 r1 len = (`newMesh` wood) =<< cylinder False r0 r1 len 6
   group <- new Group "Group" ()
   wiggle <- new Group "Group" ()
@@ -374,8 +391,7 @@ makeWand = do
     setField rot "z" (angle :: Double)
     setField rot "y" (y * 9)
     add main twig
-  (tip, tipMaterial) <- glowSprite [(0, rgba 255 236 170 1), (0.2, rgba 250 189 47 0.8), (0.5, rgba 250 189 47 0.25), (1, rgba 250 189 47 0)]
-  setScale tip (V3 0.11 0.11 1)
+  (tip, tipMaterial) <- glowSprite yellow [(0, 1), (0.2, 0.8), (0.5, 0.25), (1, 0)]
   setPosition tip (V3 0 wandLength 0)
   setVisible tip False
   add main tip
@@ -484,18 +500,21 @@ draw s f = do
   let wiggle = maybe 0 (\t -> if t < 0.45 then sin (t * 45) * 0.3 * (1 - t / 0.45) else 0) f.sinceGa
   wiggleRot <- s.wand.wiggle ! "rotation"
   setField wiggleRot "z" wiggle
+  shimmer <- twinkle . (/ 1000) <$> (fromJSValUnchecked =<< call (jsg "performance") "now" ())
   forM_ lv.crystalViews $ \c -> do
     let active = c.at `elem` f.crystals
         targeted = active && f.target == Just c.at
     colour <- c.paint ^. Three.color
     call_ colour "setHex" [if active then yellow else gray]
     setVisible c.halo targeted
+    setScale c.halo (V3 1.9 2.5 shimmer)
     rot <- c.mesh ! "rotation"
     setField rot "z" (if targeted then wiggle * 1.6 else 0)
 
   glow <- ease s.wand.glow (\a b t -> a + (b - a) * t) (if f.gaReady then 1 else 0)
   (Three.opacity .= glow) s.wand.tipMaterial
   setVisible s.wand.tip (glow > 0.01)
+  setScale s.wand.tip (V3 0.11 0.11 shimmer)
 
   let toView p = rotate (conjugate view) (p - f.eye)
       aim = maybe wandRest (\b -> fromUnitVectors up (normalize (toView b - wandBase))) f.target

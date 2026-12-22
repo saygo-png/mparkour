@@ -45,6 +45,7 @@ executable mparkour
   hs-source-dirs: app
   main-is: Main.hs
   other-modules:
+    Grain
     Input
     Render
     Sound
