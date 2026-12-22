@@ -190,7 +190,7 @@ async function main() {
       }
     }
     if (!failed && errors.length === 0) {
-      if (await page.$(".finished")) console.log("ok: the course is finished");
+      if (await page.locator(".hint", { hasText: "Finished in" }).isVisible()) console.log("ok: the course is finished");
       else fail("all sections cleared, but the game doesn't show the course as finished");
     }
   } finally {
