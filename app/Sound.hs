@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Low-fi WebAudio sound effects, plus one recorded sound.
+-- | Low-fi WebAudio sound effects, plus two recorded sounds.
 module Sound (
   Sound (..),
   Audio,
@@ -14,13 +14,15 @@ import Control.Monad (forM, forM_, unless, when)
 import Data.IORef
 import Miso.DSL (JSVal, jsg, setField, toJSVal, (!))
 import Miso.String (MisoString)
-import System.Random (mkStdGen, randomRs)
+import System.Random (mkStdGen, randomRIO, randomRs)
 import Web hiding (new)
 import Web qualified
 
 data Sound
   = -- | Hitting the ground, with the impact speed (m/s).
     Land Double
+  | -- | A step on the ground, with its volume (web/sounds/footsteps.wav, CC BY 4.0 by newagesoup).
+    Footstep Double
   | GaStart
   | -- | Picking up an orb: a crow's caw (web/sounds/crow_caw.wav, CC0 by zeroisnotnull).
     OrbPickup
@@ -37,6 +39,8 @@ data Synth = Synth
   , noise :: JSVal
   , caw :: IORef (Maybe JSVal)
   -- ^ The orb sound, once loaded.
+  , steps :: IORef (Maybe JSVal)
+  -- ^ The footsteps, once loaded: 'stepCount' of them, 'stepLength' seconds each.
   , glide :: IORef (Maybe Glide)
   }
 
@@ -61,15 +65,27 @@ makeSynth = do
   master <- gainNode ctx 0.5
   connect master =<< ctx ! "destination"
   noise <- noiseBuffer ctx
-  caw <- newIORef Nothing
-  -- Until the caw loads, the orb beeps.
+  caw <- loadSample ctx "sounds/crow_caw.wav"
+  steps <- loadSample ctx "sounds/footsteps.wav"
+  Synth ctx master noise caw steps <$> newIORef Nothing
+
+-- | Loads a sound file in the background; empty until it has loaded.
+loadSample :: JSVal -> MisoString -> IO (IORef (Maybe JSVal))
+loadSample ctx url = do
+  sample <- newIORef Nothing
   background $ do
-    response <- await =<< call (jsg "window") "fetch" ["sounds/crow_caw.wav" :: MisoString]
+    response <- await =<< call (jsg "window") "fetch" [url]
     ok <- get response "ok"
     when ok $ do
       bytes <- await =<< call response "arrayBuffer" ()
-      writeIORef caw . Just =<< await =<< call ctx "decodeAudioData" [bytes]
-  Synth ctx master noise caw <$> newIORef Nothing
+      writeIORef sample . Just =<< await =<< call ctx "decodeAudioData" [bytes]
+  pure sample
+
+stepCount :: Int
+stepCount = 5
+
+stepLength :: Double
+stepLength = 0.4
 
 -- * Sounds
 
@@ -81,18 +97,23 @@ play (Audio ref) sound = readIORef ref >>= mapM_ go
         let k = min 1 (speed / 14)
         tone s "sine" 140 45 0.12 (0.25 + 0.45 * k) 0
         noiseBurst s (0.08 + 0.08 * k) (500 + 1500 * k) (0.15 + 0.35 * k)
+      Footstep volume -> do
+        steps <- readIORef s.steps
+        forM_ steps $ \buf -> do
+          -- A random step at a random pitch, so that walking doesn't sound like a loop.
+          i <- randomRIO (0, stepCount - 1)
+          src <- sampleSource s buf volume
+          setParam src "playbackRate" =<< randomRIO (0.9, 1.1)
+          call_ src "start" (0 :: Double, fromIntegral i * stepLength, stepLength)
       GaStart -> do
         tone s "square" 260 880 0.16 0.12 0
         tone s "triangle" 520 1760 0.2 0.1 0.03
       OrbPickup ->
         readIORef s.caw >>= \case
           Just buf -> do
-            src <- call s.ctx "createBufferSource" ()
-            setField src "buffer" buf
-            g <- gainNode s.ctx 0.8
-            connect src g
-            connect g s.master
+            src <- sampleSource s buf 0.8
             call_ src "start" ()
+          -- Until the caw loads, the orb beeps.
           Nothing -> tone s "square" 900 600 0.12 0.1 0
       CheckpointReached ->
         forM_ (zip [0 ..] [523, 659, 784, 1047]) $ \(i, f) -> tone s "square" f f 0.12 0.1 (i * 0.07)
@@ -149,6 +170,16 @@ gainNode ctx level = do
   g <- call ctx "createGain" ()
   setParam g "gain" level
   pure g
+
+-- | A source that plays a loaded sound at a volume, once started.
+sampleSource :: Synth -> JSVal -> Double -> IO JSVal
+sampleSource s buf volume = do
+  src <- call s.ctx "createBufferSource" ()
+  setField src "buffer" buf
+  g <- gainNode s.ctx volume
+  connect src g
+  connect g s.master
+  pure src
 
 oscillator :: Synth -> MisoString -> IO JSVal
 oscillator s wave = do

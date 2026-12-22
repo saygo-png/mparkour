@@ -47,7 +47,7 @@ mouse sensitivity.
 | `src/Mparkour/Math.hs` | The pure maths: 3D vectors, and quaternions for the camera and for the wand and beam that turn toward a crystal. |
 | `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
-| `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, GA start, glide, checkpoint, death, orb pickup). |
+| `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, footsteps, GA start, glide, checkpoint, death, orb pickup). |
 | `app/Render.hs` | The three.js scene (gruvbox dark), built from the same polygons the physics uses. |
 | `app/Grain.hs` | The noise shading: gruvbox colours mixed by simplex noise that sticks to the surfaces. |
 | `app/Three.hs` | Types for the parts of three.js the game uses. |
@@ -190,6 +190,10 @@ web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.rel
 
 - [Crow Caw](https://opengameart.org/content/crow-caw) by zeroisnotnull
   (CC0), the orb pickup sound: `web/sounds/crow_caw.wav`.
+- [soft-foot-steps-gravel-leaves-dirt-pavement.wav](https://freesound.org/people/newagesoup/sounds/342475/)
+  by newagesoup ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), the
+  footsteps: `web/sounds/footsteps.wav`. Changed: cut into five separate steps,
+  evened out in volume, and converted to 16-bit mono.
 - [Surface-Stable Fractal Dithering](https://runevision.com/tech/dither3d/) by
   Rune Skovbo Johansen (runevision), which the game's noise shading
   (`app/Grain.hs`) is modelled on. Its source:
