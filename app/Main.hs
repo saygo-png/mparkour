@@ -289,10 +289,10 @@ frame m =
 hud :: Model -> [View () () Model Msg]
 hud m =
   [ div_ [class_ ("crosshair" <> if canGa (levelOf m) p then " ready" else "")] []
-  , div_ [class_ "timer"] [text (ms (clock (runSeconds p)))]
   , div_
       [class_ "status"]
       [ div_ [] [text ("Checkpoint " <> ms (p.checkpoint + 1) <> " / " <> ms (length m.course.level.checkpoints))]
+      , div_ [] [text (ms (clock (runSeconds p)))]
       , div_ [] [text ("Deaths " <> ms p.deaths)]
       , div_ [] [text (ms (round m.fps :: Int) <> " fps")]
       ]
@@ -307,7 +307,7 @@ hud m =
        | Just n <- [p.orbNotice]
        ]
     ++ [div_ [class_ "maperror"] [text ("The map didn't load: " <> e)] | Just e <- [m.mapError]]
-    ++ [div_ [class_ "finished"] [text ("Finished in " <> ms (clock (runSeconds p)) <> ". Free mode: the ground is safe and GA is unlimited. Shift + F + E to run again")] | isJust p.finishedAt]
+    ++ [div_ [class_ "hint"] [text ("Finished in " <> ms (clock (runSeconds p)) <> ". Free mode: the ground is safe and GA is unlimited. Shift + F + E to run again")] | isJust p.finishedAt]
   where
     p = m.cur
     gaFill = case p.ga of
