@@ -13,6 +13,7 @@ module Grain (
   installGrain,
   grained,
   grainedSprite,
+  scattering,
   shaded,
   twinkle,
 ) where
@@ -45,6 +46,11 @@ grained = define []
 -- | 'grained', for the material of a sprite. Its grain shimmers with 'twinkle'.
 grainedSprite :: (Three.Material m) => m -> IO m
 grainedSprite = define ["GRAIN_SPRITE" := True]
+
+-- | 'grained', for a mesh that is scaled up to scatter: its grains fly apart with it.
+-- Scale it evenly.
+scattering :: (Three.Material m) => m -> IO m
+scattering = define ["GRAIN_SCATTERS" := True]
 
 -- | The depth to scale a 'grainedSprite' by, at a time in seconds, for its grain to
 -- shimmer. Three.js ignores a sprite's depth, so it can carry the time to the
@@ -123,6 +129,11 @@ vertexMain =
   #else
     vGrainNormal = normal / grainScale;
     vGrainEye = - modelViewMatrix[ 3 ].xyz * grainAxes / grainScale;
+  #endif
+  #ifdef GRAIN_SCATTERS
+    // Back to the size the mesh was made in, where its grains stay in place.
+    vGrainAt = position;
+    vGrainEye /= grainScale;
   #endif
   // The angle a grain covers: there are 750 in the height of the screen.
   vGrainAngle = 2.0 / ( projectionMatrix[ 1 ][ 1 ] * 750.0 );

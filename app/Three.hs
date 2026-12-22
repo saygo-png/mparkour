@@ -12,8 +12,6 @@ module Three (
   -- * Properties
   Property,
   (.=),
-  (^.),
-  color,
 
   -- * Rendering
   setSize,
@@ -42,7 +40,7 @@ module Three (
 ) where
 
 import Control.Monad (void)
-import Miso.DSL (FromJSVal (..), JSVal, ToArgs, ToJSVal, ToObject, fromJSValUnchecked, jsg, setField, (!), (#))
+import Miso.DSL (JSVal, ToArgs, ToJSVal, ToObject, jsg, setField, (!), (#))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
 
@@ -110,7 +108,7 @@ newtype CanvasTexture = CanvasTexture JSVal
   deriving newtype (ToObject, ToJSVal)
 
 newtype Color = Color JSVal
-  deriving newtype (ToObject, ToJSVal, FromJSVal)
+  deriving newtype (ToObject, ToJSVal)
 
 newtype Fog = Fog JSVal
   deriving newtype (ToObject, ToJSVal)
@@ -137,14 +135,7 @@ newtype Property o a = Property MisoString
 (.=) :: (ToObject o, ToJSVal a) => Property o a -> a -> o -> IO ()
 (Property name .= value) o = setField o name value
 
--- | Reads a property: @material ^. color@.
-(^.) :: (ToObject o, FromJSVal a) => o -> Property o a -> IO a
-o ^. Property name = fromJSValUnchecked =<< o ! name
-
-infixr 4 .=, ^.
-
-color :: Property MeshBasicMaterial Color
-color = Property "color"
+infixr 4 .=
 
 -- | Width and height of the canvas, in CSS pixels.
 setSize :: WebGLRenderer -> Int -> Int -> IO ()

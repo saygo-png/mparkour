@@ -16,7 +16,7 @@ import Data.IORef
 import Data.List (isPrefixOf)
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Grain (grained, grainedSprite, installGrain, shaded, twinkle)
+import Grain (grained, grainedSprite, installGrain, scattering, shaded, twinkle)
 import Miso.CSS.Color (hex, rgba)
 import Miso.Canvas qualified as Canvas
 import Miso.DSL (FromJSVal (..), JSVal, ToJSVal (..), isUndefined, jsg, setField, (!))
@@ -24,7 +24,7 @@ import Miso.String (MisoString, fromMisoString)
 import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Math
-import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, (.=), (^.))
+import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, (.=))
 import Three qualified
 import Web hiding (new)
 import Web qualified
@@ -38,30 +38,37 @@ data Scene3D = Scene3D
   -- ^ A stretched cylinder from the wand's tip to the beamed crystal.
   , size :: IORef (Int, Int)
   , levelView :: IORef (Maybe LevelView)
+  , drawnAt :: IORef Double
+  -- ^ When the last frame was drawn, in seconds.
   }
 
 -- | The meshes of one level, in one group so a reload can replace them.
 data LevelView = LevelView
   { shown :: Int
   , meshes :: Group
-  , orbMeshes :: [Mesh]
-  , checkpointViews :: [CheckpointView]
+  , orbs :: [Dissolve]
+  , checkpointViews :: [[CheckpointView]]
   , crystalViews :: [CrystalView]
   }
 
 -- | One of the places the crystal can be.
 data CrystalView = CrystalView
   { at :: Vec
-  , mesh :: Mesh
-  , paint :: MeshBasicMaterial
+  , body :: Group
+  -- ^ Holds the rest, to wiggle together.
+  , inactive :: Mesh
+  -- ^ Gray, behind the active one while that comes or goes.
+  , active :: Dissolve
   , halo :: Sprite
   -- ^ The target glow.
   }
 
+-- | A checkpoint in one of its colours. Each checkpoint has all of them, so that one
+-- can dissolve into another.
 data CheckpointView = CheckpointView
-  { circle :: MeshBasicMaterial
-  , wall :: Mesh
-  , wallMaterial :: MeshBasicMaterial
+  { colour :: Int
+  , circle :: Dissolve
+  , wall :: Dissolve
   }
 
 data Frame = Frame
@@ -114,7 +121,8 @@ setup canvas = do
 
   size <- newIORef (0, 0)
   levelView <- newIORef Nothing
-  pure Scene3D{renderer, scene, camera, wand, beam, size, levelView}
+  drawnAt <- newIORef =<< seconds
+  pure Scene3D{renderer, scene, camera, wand, beam, size, levelView, drawnAt}
 
 buildLevel :: Int -> Level -> IO LevelView
 buildLevel shown level = do
@@ -124,31 +132,39 @@ buildLevel shown level = do
     let faces = concat [polyFaces s.poly | s <- level.solids, s.material == m]
     unless (null faces) $ add group =<< polygonMesh faces =<< solidMaterial m
   forM_ level.killZones $ \k -> add group =<< polygonMesh (polyFaces k.poly) =<< basic red 0.35
-  -- One mesh per crystal (so it can wiggle) plus a target glow.
   crystalViews <- forM level.crystals $ \c -> do
-    paint <- basic yellow 1
-    mesh <- polygonMesh (polyFaces (shapePoly (crystalShape 0))) paint
-    setPosition mesh c.crystalPos
+    body <- new Group "Group" ()
+    setPosition body c.crystalPos
+    let crystal = polygonMesh (polyFaces (shapePoly (crystalShape 0)))
+    inactive <- crystal =<< basic gray 1
+    active <- dissolving 1.2 1 yellow crystal
     halo <- fst <$> yellowGlow
-    add mesh halo
-    add group mesh
-    pure CrystalView{at = c.crystalPos, mesh, paint, halo}
+    add body inactive
+    add body active.mesh
+    add body halo
+    add group body
+    pure CrystalView{at = c.crystalPos, body, inactive, active, halo}
 
-  orbMeshes <- forM level.orbs $ \o -> do
-    m <- sphere o.orbCentre o.orbRadius =<< basic (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) 0.9
-    add group m
-    pure m
-  checkpointViews <- forM level.checkpoints $ \c -> do
-    circle <- basic green 0.8
-    (Three.depthWrite .= False) circle
+  orbs <- forM level.orbs $ \o -> do
+    -- The player is inside it, and has to see where to go next.
+    orb <- dissolving 1.2 0.3 (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) (sphere o.orbCentre o.orbRadius)
+    add group orb.mesh
+    pure orb
+  fade <- wallFade
+  checkpointViews <- forM level.checkpoints $ \c -> forM [gray, aqua, green] $ \colour -> do
     let rim a = c.cpCentre + V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
-    m <- polygonMesh [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]] circle
-    add group m
-    (wall, wallMaterial) <- fadingWall c.cpRadius
-    setPosition wall c.cpCentre
-    add group wall
-    pure CheckpointView{circle, wall, wallMaterial}
-  pure LevelView{shown, meshes = group, orbMeshes, checkpointViews, crystalViews}
+    circle <- dissolving 0 1 colour (polygonMesh [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]])
+    wall <- dissolving 0.5 1 colour $ \paint -> do
+      setField paint "alphaMap" fade
+      geo <- cylinder True c.cpRadius c.cpRadius 0.49 64
+      m <- newMesh geo paint
+      setPosition m c.cpCentre
+      pure m
+    forM_ [circle, wall] $ \d -> do
+      (Three.depthWrite .= False) d.paint
+      add group d.mesh
+    pure CheckpointView{colour, circle, wall}
+  pure LevelView{shown, meshes = group, orbs, checkpointViews, crystalViews}
 
 levelFor :: Scene3D -> Frame -> IO LevelView
 levelFor s f =
@@ -325,18 +341,13 @@ densityStops stops g = forM_ stops $ \(at, density) ->
 yellowGlow :: IO (Sprite, SpriteMaterial)
 yellowGlow = glowSprite yellow [(0, 0.9), (0.3, 0.6), (1, 0)]
 
--- | A short open cylinder on a checkpoint's edge, fading upward.
-fadingWall :: Double -> IO (Mesh, MeshBasicMaterial)
-fadingWall radius = do
-  fade <- canvasTexture 4 64 $ do
-    g <- Canvas.createLinearGradient (0, 0, 0, 64)
-    densityStops [(0, 0.1), (1, 1)] g
-    fillGradient g
-    Canvas.fillRect (0, 0, 4, 64)
-  geo <- cylinder True radius radius 0.49 64
-  mat <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := green, "alphaMap" := fade, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
-  m <- newMesh geo mat
-  pure (m, mat)
+-- | The densities of a checkpoint's wall, thinner toward the top.
+wallFade :: IO CanvasTexture
+wallFade = canvasTexture 4 64 $ do
+  g <- Canvas.createLinearGradient (0, 0, 0, 64)
+  densityStops [(0, 0.1), (1, 1)] g
+  fillGradient g
+  Canvas.fillRect (0, 0, 4, 64)
 
 -- | The beam: a unit open cylinder, stretched each frame.
 makeBeam :: IO Mesh
@@ -347,6 +358,57 @@ makeBeam = do
   (Three.frustumCulled .= False) m
   setVisible m False
   pure m
+
+-- * Dissolving
+
+-- | A mesh that scatters into flying grains when it goes, and gathers from them when
+-- it comes.
+data Dissolve = Dissolve
+  { mesh :: Mesh
+  , paint :: MeshBasicMaterial
+  , spread :: Double
+  -- ^ How far the grains fly, as a share of the mesh's size.
+  , flying :: Double
+  -- ^ The share of its grains that fly off when it goes.
+  , presence :: IORef Presence
+  }
+
+-- | How much of a mesh is there, from 0 to 1, and its opacity when all of it is.
+data Presence = Presence {here :: Double, density :: Double}
+  deriving stock (Eq)
+
+-- | How long it takes to scatter or gather, in seconds.
+dissolveTime :: Double
+dissolveTime = 0.45
+
+-- | Makes a mesh of a colour that isn't there yet.
+dissolving :: Double -> Double -> Int -> (MeshBasicMaterial -> IO Mesh) -> IO Dissolve
+dissolving spread flying colour build = do
+  -- Grains need no sorting, so both sides are drawn at once. The inside shows when
+  -- the grains fly past the eye.
+  paint <- scattering =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := True, "side" := doubleSide, "forceSinglePass" := True]
+  mesh <- build paint
+  setVisible mesh False
+  Dissolve mesh paint spread flying <$> newIORef (Presence 0 0)
+
+-- | Moves a mesh on toward an opacity, by the seconds since the last frame.
+dissolve :: Double -> Double -> Dissolve -> IO ()
+dissolve dt opacity d = do
+  old <- readIORef d.presence
+  let new'
+        | opacity <= 0 = old{here = old.here `approach` 0}
+        | old.here <= 0 = Presence (0 `approach` 1) opacity
+        | otherwise = Presence (old.here `approach` 1) (old.density `approach` opacity)
+  when (new' /= old) $ do
+    writeIORef d.presence new'
+    setVisible d.mesh (new'.here > 0)
+    let grains = if opacity > 0 then new'.here else d.flying * new'.here * new'.here
+    (Three.opacity .= grains * new'.density) d.paint
+    let scale = 1 + d.spread * (1 - new'.here * new'.here)
+    setScale d.mesh (V3 scale scale scale)
+  where
+    approach from to = from + max (-step) (min step (to - from))
+    step = dt / dissolveTime
 
 -- * The wand
 
@@ -480,6 +542,10 @@ ease ref towards goal = atomicModifyIORef' ref (\v -> let v' = towards v goal 0.
 
 -- * Drawing
 
+-- | The time since the page loaded.
+seconds :: IO Double
+seconds = (/ 1000) <$> (fromJSValUnchecked =<< call (jsg "performance") "now" ())
+
 draw :: Scene3D -> Frame -> IO ()
 draw s f = do
   w <- get (jsg "window") "innerWidth"
@@ -496,7 +562,10 @@ draw s f = do
   setPosition s.camera f.eye
   setQuaternion s.camera view
 
-  forM_ (zip [0 ..] lv.orbMeshes) $ \(i, m) -> setVisible m (not (Set.member i f.collected))
+  time <- seconds
+  dt <- (time -) <$> atomicModifyIORef' s.drawnAt (time,)
+
+  forM_ (zip [0 ..] lv.orbs) $ \(i, orb) -> dissolve dt (if Set.member i f.collected then 0 else 0.9) orb
   -- Next checkpoint bright, current softer, old ones gray with no wall.
   forM_ (zip [0 ..] lv.checkpointViews) $ \(i, cp) -> do
     let (colour, opacity, wallOpacity) =
@@ -505,25 +574,25 @@ draw s f = do
             | i == f.checkpoint -> (aqua, 0.5, 0.55)
             | i > f.checkpoint -> (green, 0.35, 0.4)
             | otherwise -> (gray, 0.25, 0)
-    forM_ [(cp.circle, opacity), (cp.wallMaterial, wallOpacity)] $ \(mat, o) -> do
-      c <- mat ^. Three.color
-      call_ c "setHex" [colour]
-      (Three.opacity .= o) mat
-    setVisible cp.wall (wallOpacity > 0)
+    forM_ cp $ \v -> do
+      let only o = if v.colour == colour then o else 0
+      dissolve dt (only opacity) v.circle
+      dissolve dt (only wallOpacity) v.wall
 
   -- The wand and the target crystal wiggle together when a GA starts.
   let wiggle = maybe 0 (\t -> if t < 0.45 then sin (t * 45) * 0.3 * (1 - t / 0.45) else 0) f.sinceGa
   wiggleRot <- s.wand.wiggle ! "rotation"
   setField wiggleRot "z" wiggle
-  shimmer <- twinkle . (/ 1000) <$> (fromJSValUnchecked =<< call (jsg "performance") "now" ())
+  let shimmer = twinkle time
   forM_ lv.crystalViews $ \c -> do
     let active = c.at `elem` f.crystals
         targeted = active && f.target == Just c.at
-    colour <- c.paint ^. Three.color
-    call_ colour "setHex" [if active then yellow else gray]
+    dissolve dt (if active then 1 else 0) c.active
+    there <- (.here) <$> readIORef c.active.presence
+    setVisible c.inactive (there < 1)
     setVisible c.halo targeted
     setScale c.halo (V3 1.9 2.5 shimmer)
-    rot <- c.mesh ! "rotation"
+    rot <- c.body ! "rotation"
     setField rot "z" (if targeted then wiggle * 1.6 else 0)
 
   glow <- ease s.wand.glow (\a b t -> a + (b - a) * t) (if f.gaReady then 1 else 0)
