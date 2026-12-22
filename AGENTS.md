@@ -375,8 +375,8 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - Target hover: the crystal under the crosshair gets a soft glow around it (a vertically stretched halo that
   doesn't recolour the crystal). While hovering, the wand points at the crystal and the crystal wiggles, in sync.
 - Dissolves: orbs, crystals and checkpoints never just appear or disappear. They scatter into flying noise
-  grains when they go and gather from them when they come (0.45 s). A reached checkpoint's wall flies outward.
-  Only the look takes time: the rules change at once.
+  grains when they go and gather from them when they come (0.45 s). A reached checkpoint sends two waves of
+  noise out over the ground, a green one and an aqua one. Its green grains turn aqua as the first passes. Only the look takes time: the rules change at once.
 - Sounds, low-fi: ground hit, GA start, a pleasant glide sound, checkpoint reached, and a crow
   caw on orb pickup.
 

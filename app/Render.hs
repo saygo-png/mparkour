@@ -49,6 +49,9 @@ data LevelView = LevelView
   , orbs :: [Dissolve]
   , checkpointViews :: [[CheckpointView]]
   , crystalViews :: [CrystalView]
+  , waves :: [(Mesh, MeshBasicMaterial)]
+  , reached :: IORef (Int, Double)
+  -- ^ The checkpoint the player is at, and when they reached it, in seconds.
   }
 
 -- | One of the places the crystal can be.
@@ -151,10 +154,19 @@ buildLevel shown level = do
     add group orb.mesh
     pure orb
   fade <- wallFade
-  checkpointViews <- forM level.checkpoints $ \c -> forM [gray, aqua, green] $ \colour -> do
-    let rim a = c.cpCentre + V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
-    circle <- dissolving 0 1 colour (polygonMesh [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]])
-    wall <- dissolving 0.5 1 colour $ \paint -> do
+  checkpointViews <- forM level.checkpoints $ \c -> forM [green, aqua, gray] $ \colour -> do
+    let rim a = V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
+    circle <- dissolving 0 1 colour $ \paint -> do
+      -- 'draw' stretches this to spread the aqua over the circle.
+      when (colour == aqua) $ do
+        mask <- radialMask [(0.7, 1), (0.95, 0)]
+        offset <- mask ! "offset"
+        call_ offset "set" (0.5 :: Double, 0.5 :: Double)
+        setField paint "alphaMap" mask
+      m <- polygonMesh [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]] paint
+      setPosition m c.cpCentre
+      pure m
+    wall <- dissolving 0 1 colour $ \paint -> do
       setField paint "alphaMap" fade
       geo <- cylinder True c.cpRadius c.cpRadius 0.49 64
       m <- newMesh geo paint
@@ -164,7 +176,10 @@ buildLevel shown level = do
       (Three.depthWrite .= False) d.paint
       add group d.mesh
     pure CheckpointView{colour, circle, wall}
-  pure LevelView{shown, meshes = group, orbs, checkpointViews, crystalViews}
+  waves <- mapM makeWave [green, aqua]
+  forM_ waves $ add group . fst
+  reached <- newIORef (maxBound, 0)
+  pure LevelView{shown, meshes = group, orbs, checkpointViews, crystalViews, waves, reached}
 
 levelFor :: Scene3D -> Frame -> IO LevelView
 levelFor s f =
@@ -410,6 +425,32 @@ dissolve dt opacity d = do
     approach from to = from + max (-step) (min step (to - from))
     step = dt / dissolveTime
 
+-- * Waves
+
+-- | How long a wave runs, in seconds, and how far, in checkpoint radii.
+waveTime, waveReach :: Double
+waveTime = 0.7
+waveReach = 2.2
+
+-- | A ring of noise with a crest near its edge, that runs outward over the ground.
+makeWave :: Int -> IO (Mesh, MeshBasicMaterial)
+makeWave colour = do
+  density <- radialMask [(0.6, 0), (0.8, 0.2), (0.92, 1), (1, 0)]
+  paint <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "alphaMap" := density, "transparent" := True, "depthWrite" := False]
+  geo <- new BufferGeometry "RingGeometry" (0.6 :: Double, 1 :: Double, 64 :: Int)
+  call_ geo "rotateX" [-(pi / 2) :: Double]
+  ring <- newMesh geo paint
+  setField ring "renderOrder" (1 :: Int) -- Over the checkpoint's circle.
+  pure (ring, paint)
+
+-- | Densities from the middle (0) to the edge (1) of a texture, and on to its corners.
+radialMask :: [(Double, Double)] -> IO CanvasTexture
+radialMask stops = canvasTexture 256 256 $ do
+  g <- Canvas.createRadialGradient (128, 128, 0, 128, 128, 128)
+  densityStops stops g
+  fillGradient g
+  Canvas.fillRect (0, 0, 256, 256)
+
 -- * The wand
 
 -- | A branchy stick with a glowing tip (or 'wandModel'), in camera space.
@@ -566,18 +607,38 @@ draw s f = do
   dt <- (time -) <$> atomicModifyIORef' s.drawnAt (time,)
 
   forM_ (zip [0 ..] lv.orbs) $ \(i, orb) -> dissolve dt (if Set.member i f.collected then 0 else 0.9) orb
-  -- Next checkpoint bright, current softer, old ones gray with no wall.
-  forM_ (zip [0 ..] lv.checkpointViews) $ \(i, cp) -> do
-    let (colour, opacity, wallOpacity) =
-          if
-            | i == f.checkpoint + 1 -> (green, 0.85 :: Double, 0.9 :: Double)
-            | i == f.checkpoint -> (aqua, 0.5, 0.55)
-            | i > f.checkpoint -> (green, 0.35, 0.4)
-            | otherwise -> (gray, 0.25, 0)
-    forM_ cp $ \v -> do
-      let only o = if v.colour == colour then o else 0
-      dissolve dt (only opacity) v.circle
-      dissolve dt (only wallOpacity) v.wall
+  -- A reached checkpoint sends out waves; going back to an earlier one doesn't.
+  start <- atomicModifyIORef' lv.reached $ \(was, began) ->
+    let start = case compare f.checkpoint was of GT -> time; LT -> -1000; EQ -> began
+     in ((f.checkpoint, start), start)
+  forM_ (zip3 [0 ..] f.level.checkpoints lv.checkpointViews) $ \(i, c, views) -> do
+    let current = i == f.checkpoint
+        ran = (time - start) / waveTime
+        -- While the first wave crosses it, the green stays and the aqua spreads over
+        -- it. Both have the same grains, so each grain changes colour.
+        swapping = current && 0.7 * waveReach * ran < 1
+        -- Next checkpoint bright, current softer, old ones gray with no wall.
+        (colour, opacity, wallOpacity)
+          | i == f.checkpoint + 1 || swapping = (green, 0.85, 0.9)
+          | current = (aqua, 0.5, 0.55)
+          | i > f.checkpoint = (green, 0.35, 0.4)
+          | otherwise = (gray, 0.25, 0)
+    forM_ views $ \v -> do
+      let showing = v.colour == colour || swapping && v.colour == aqua
+      dissolve dt (if showing then opacity else 0) v.circle
+      dissolve dt (if v.colour == colour then wallOpacity else 0) v.wall
+      when (current && v.colour == aqua) $ do
+        -- 'polygonMesh' has 10 m to a texture unit.
+        let k = 5 / (c.cpRadius * waveReach * max 0.001 ran)
+        stretch <- (! "repeat") =<< v.circle.paint ! "alphaMap"
+        call_ stretch "set" (k, k)
+    when current $ forM_ (zip [0, 0.3] lv.waves) $ \(behind, (ring, paint)) -> do
+      let t = ran - behind
+          radius = c.cpRadius * waveReach * t
+      setVisible ring (t > 0 && t < 1)
+      setPosition ring (c.cpCentre + V3 0 0.04 0)
+      setScale ring (V3 radius 1 radius)
+      (Three.opacity .= (1 - t)) paint
 
   -- The wand and the target crystal wiggle together when a GA starts.
   let wiggle = maybe 0 (\t -> if t < 0.45 then sin (t * 45) * 0.3 * (1 - t / 0.45) else 0) f.sinceGa
