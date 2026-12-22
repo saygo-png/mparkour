@@ -28,7 +28,6 @@ import Miso.Canvas qualified as Canvas
 import Miso.DSL (fromJSValUnchecked, jsg, setField, (!))
 import Miso.Html.Element hiding (label_)
 import Miso.Html.Element qualified as Html
-import Miso.Html.Event
 import Miso.Html.Property
 import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Config (gaCooldown, glideFallSpeed, tickMs)
@@ -41,6 +40,7 @@ import Sound (Sound (..))
 import Sound qualified
 import Storage qualified
 import Text.Printf (printf)
+import Web (onClick, onInput)
 import Web qualified
 
 data Model = Model

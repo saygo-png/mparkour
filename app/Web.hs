@@ -17,6 +17,10 @@ module Web (
   forget,
   await,
 
+  -- * Event handlers
+  onClick,
+  onInput,
+
   -- * Canvas textures
   canvasTexture,
   fillGradient,
@@ -24,12 +28,14 @@ module Web (
 
 import Control.Concurrent (forkIO)
 import Control.Exception (try)
-import Control.Monad (void)
+import Control.Monad (void, (<=<))
 import Control.Monad.Reader (ask, liftIO, runReaderT)
 import Foreign.StablePtr (newStablePtr)
+import Miso (Attribute (On), DOMRef)
 import Miso.Canvas (Canvas, Gradient)
 import Miso.DSL hiding (call, new, (!!))
 import Miso.DSL qualified as DSL
+import Miso.Event (at, on)
 import Miso.String (MisoString)
 import Three (CanvasTexture (..))
 import Three qualified
@@ -77,6 +83,23 @@ background act = void (forkIO (act `orElse` pure ()))
 -- unhandled rejections from pointer lock and fullscreen).
 forget :: JSVal -> IO ()
 forget p = background (void (await p))
+
+-- | Like miso's @onClick@ and @onInput@. Those copy every property of the event
+-- or the element, and Firefox warns about the deprecated ones.
+onClick :: action -> Attribute model action
+onClick = onEvent "click" . const . pure
+
+onInput :: (MisoString -> action) -> Attribute model action
+onInput f = onEvent "input" (\el -> f <$> get el "value")
+
+-- | Runs the handler with the element, right in the event callback: a render
+-- before it would reset a slider's value. Decodes only the element's (empty)
+-- @data-@ attributes.
+onEvent :: MisoString -> (DOMRef -> IO action) -> Attribute model action
+onEvent name handler = On $ \model sink tree logLevel events ->
+  case on name (at ["target", "dataset"] (const (pure ()))) (\() _ el -> el) of
+    On listen -> listen model (sink <=< handler) tree logLevel events
+    _ -> pure ()
 
 -- | A three.js texture drawn once on a 2D canvas.
 canvasTexture :: Int -> Int -> Canvas () -> IO CanvasTexture
