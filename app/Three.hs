@@ -27,6 +27,7 @@ module Three (
   PerspectiveCamera (..),
   Group (..),
   Mesh (..),
+  Points (..),
   Sprite (..),
   HemisphereLight (..),
   DirectionalLight (..),
@@ -34,6 +35,7 @@ module Three (
   MeshBasicMaterial (..),
   MeshLambertMaterial (..),
   SpriteMaterial (..),
+  PointsMaterial (..),
   CanvasTexture (..),
   Color (..),
   Fog (..),
@@ -76,6 +78,10 @@ newtype Mesh = Mesh JSVal
   deriving newtype (ToObject, ToJSVal)
   deriving anyclass (Object3D)
 
+newtype Points = Points JSVal
+  deriving newtype (ToObject, ToJSVal)
+  deriving anyclass (Object3D)
+
 newtype Sprite = Sprite JSVal
   deriving newtype (ToObject, ToJSVal)
   deriving anyclass (Object3D)
@@ -101,6 +107,10 @@ newtype MeshLambertMaterial = MeshLambertMaterial JSVal
   deriving anyclass (Material)
 
 newtype SpriteMaterial = SpriteMaterial JSVal
+  deriving newtype (ToObject, ToJSVal)
+  deriving anyclass (Material)
+
+newtype PointsMaterial = PointsMaterial JSVal
   deriving newtype (ToObject, ToJSVal)
   deriving anyclass (Material)
 
