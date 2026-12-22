@@ -23,7 +23,11 @@
 	hint(string) : "Hint shown in this section" : ""
 ]
 
-@PointClass size(-14 -14 -24, 14 14 24) color(250 189 47) = crystal : "Crystal: a GA target, with no collision" []
+@PointClass size(-14 -14 -24, 14 14 24) color(250 189 47) = crystal : "A place for the crystal, the GA target. There is only one crystal: it moves here at the checkpoint and orb count below, and other places show gray until free mode."
+[
+	checkpoint(integer) : "Number of the checkpoint the section starts at. The last one: free mode only."
+	orbs(integer) : "Refresh orbs to pick up in the section before the crystal comes here" : 0
+]
 
 @SolidClass = orb_refresh : "Refresh orb: a sphere in the middle of the brush, as wide as it. Gives a GA back and resets the cooldown." []
 

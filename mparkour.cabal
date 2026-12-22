@@ -45,9 +45,12 @@ executable mparkour
   hs-source-dirs: app
   main-is: Main.hs
   other-modules:
+    Grain
     Input
     Render
     Sound
+    Storage
+    Three
     Web
 
   build-depends:
@@ -57,7 +60,6 @@ executable mparkour
     mparkour,
     mtl,
     random,
-    three,
 
   -- In the browser it's a wasm module whose exported `start` (Main.main)
   -- web/index.html calls. Native builds are for HLS.

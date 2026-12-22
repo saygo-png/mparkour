@@ -4,8 +4,7 @@ A first-person parkour game in the browser, built around a winged-healer
 movement kit: fly to targets with GA, launch out of it with
 slingshots and superjumps, glide, and bunnyhop across flat ground where only
 the checkpoint circles are safe to stand on. It is a Haskell [miso](https://github.com/haskell-miso/miso) app
-compiled to WebAssembly, drawn with three.js through
-[three.hs](https://github.com/three-hs/three.hs). `AGENTS.md` is the design spec.
+compiled to WebAssembly, drawn with three.js. `AGENTS.md` is the design spec.
 
 ```sh
 nix run              # build and serve on http://localhost:8000
@@ -18,18 +17,20 @@ nix flake check      # the acceptance tests, the end-to-end test, hlint and stan
 Controls: mouse to look, `WASD` to move, hold `Shift` for GA (to the crystal under
 the crosshair, or the beamed one), `Space` to jump (in GA: slingshot where you
 look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
-beam a crystal, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
+beam the crystal, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
 restart the run, `Esc` to pause. Holding `Shift` with nothing targeted starts
-GA as soon as a crystal comes under the crosshair. Most sections allow one GA;
+GA as soon as the crystal comes under the crosshair. There is one crystal; it
+moves on when you reach a checkpoint or pick up a refresh orb, and the places it
+can be show in gray until free mode. Most sections allow one GA;
 refresh orbs give it back. On levels with unlimited GA, an ∞ shows next to
 the GA meter. Reaching the last checkpoint stops the timer and starts free
-mode: the ground no longer sends you back, deaths stop counting and GA is
-unlimited, until you restart the run.
+mode: the ground no longer sends you back, deaths stop counting, every crystal
+can be used and GA is unlimited, until you restart the run.
 
 **Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
 the sliders change the flight live. When it feels right, copy the values shown
-under them into `src/Mparkour/Config.hs` to make them the default. The menu sets the GA target
-priority and the mouse sensitivity.
+under them into `src/Mparkour/Config.hs` to make them the default. The menu also sets the
+mouse sensitivity.
 
 ## How it works
 
@@ -48,6 +49,8 @@ priority and the mouse sensitivity.
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, GA start, glide, checkpoint, death, orb pickup). |
 | `app/Render.hs` | The three.js scene (gruvbox dark), built from the same polygons the physics uses. |
+| `app/Grain.hs` | The noise shading: gruvbox colours mixed by simplex noise that sticks to the surfaces. |
+| `app/Three.hs` | Types for the parts of three.js the game uses. |
 | `app/Web.hs` | Small helpers over miso's JS DSL: objects, method calls, promises, canvas textures. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
 | `test/e2e/play.mjs` | The end-to-end test: the built site in headless Chromium, from Play through the course runs of `test/CourseRuns.hs`. |
@@ -68,8 +71,8 @@ out of those rules, and the tests check that they do.
 
 **Exact colliders.** Every solid is a convex polyhedron built from one record
 (a brush from the map: the space inside its planes). The physics uses its exact signed distance; the renderer
-draws `polyFaces` of the same polyhedron. Crystals are not solid: GA stops short
-of them, and they never block a line of sight. Checkpoints are flat circles on
+draws `polyFaces` of the same polyhedron. The crystal is not solid: GA stops short
+of it, and it never blocks a line of sight. Checkpoints are flat circles on
 the ground, drawn as the circle your feet must land in; orbs are spheres.
 
 **The frame loop** (`app/Main.hs`). On each animation frame the app takes the
@@ -79,9 +82,9 @@ last two states. The view interpolates between them and draws the scene on the
 `<canvas>` (`Render.draw`, through miso's `Canvas.canvas_`) and the HUD as miso
 HTML. The camera uses the latest mouse look, so turning never waits for a tick.
 
-**JS calls** are all Haskell. three.js objects have three.hs's types (`Mesh`,
-`MeshBasicMaterial`, `Scene`...) and its typed properties where it has them
-(`(Material.opacity .= 0.5) mat`); everything else goes through miso's DSL (`#`
+**JS calls** are all Haskell. three.js objects have the types of `Three` (`Mesh`,
+`MeshBasicMaterial`, `Scene`...) and typed properties for the ones the game sets often
+(`(Three.opacity .= 0.5) mat`); everything else goes through miso's DSL (`#`
 calls a method, `!` reads a property, `setField` writes one) and a few helpers
 in `Web` (`object ["opacity" := 0.8]` makes a JS object, `await` waits for a
 promise in its own thread). Textures are drawn with miso's
@@ -140,7 +143,7 @@ derivation behind `nix build`).
   Dependency versions come from nixpkgs, and each dependency is its own cached
   derivation. The GHC version is `ghcVersion` in `flake.nix`, the one place to
   change it; it picks both the wasm GHC and nixpkgs' native package set.
-- `flake.nix` adds miso, three.hs and `mparkour` to that set with `callCabal2nix`, building the game without
+- `flake.nix` adds miso and `mparkour` to that set with `callCabal2nix`, building the game without
   optimization for `nix run`. `nix run .#optimized` uses a second set where
   every package gets the flags of `cabal.project.release`. It also adds them to
   the native set, for the dev shell.
@@ -152,10 +155,10 @@ derivation behind `nix build`).
   site with caching turned off. Everything in the Nix store is dated 1970, so a browser
   that caches the files never notices a new build.
 - Every external piece is a flake input: nixpkgs (and with it the Haskell
-  dependencies), ghc-wasm-meta, miso, three.hs, three.js and browser_wasi_shim
+  dependencies), ghc-wasm-meta, miso, three.js and browser_wasi_shim
   (which gives the wasm module stdout/stderr in the console). `nix flake update`
-  updates them; miso and the JS libraries are tarballs pinned by version, and
-  three.hs a commit, in `flake.nix` (and the same commit in `cabal.project`).
+  updates them; miso and the JS libraries are tarballs pinned by version in
+  `flake.nix`.
 
 ## Deploying
 
@@ -187,3 +190,9 @@ web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.rel
 
 - [Crow Caw](https://opengameart.org/content/crow-caw) by zeroisnotnull
   (CC0), the orb pickup sound: `web/sounds/crow_caw.wav`.
+- [Surface-Stable Fractal Dithering](https://runevision.com/tech/dither3d/) by
+  Rune Skovbo Johansen (runevision), which the game's noise shading
+  (`app/Grain.hs`) is modelled on. Its source:
+  [runevision/Dither3D](https://github.com/runevision/Dither3D). The game uses the
+  idea, not the code: patterns fixed to surfaces that keep their size on the
+  screen, here with simplex noise instead of dots.

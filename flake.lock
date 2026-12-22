@@ -83,7 +83,6 @@
         "nixpkgs": "nixpkgs",
         "systems": "systems",
         "three": "three",
-        "three-hs": "three-hs",
         "treefmt-nix": "treefmt-nix"
       }
     },
@@ -110,23 +109,6 @@
       "original": {
         "type": "tarball",
         "url": "https://registry.npmjs.org/three/-/three-0.187.0.tgz"
-      }
-    },
-    "three-hs": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1789774380,
-        "narHash": "sha256-8b/38YiylCDYL8n14/6Fi6BKOviCaDPVxrPWuSttC+w=",
-        "ref": "refs/heads/master",
-        "rev": "e4d5d21e7e9294498f7228316e4e1e4d977a3dc6",
-        "revCount": 90,
-        "type": "git",
-        "url": "https://github.com/three-hs/three.hs"
-      },
-      "original": {
-        "rev": "e4d5d21e7e9294498f7228316e4e1e4d977a3dc6",
-        "type": "git",
-        "url": "https://github.com/three-hs/three.hs"
       }
     },
     "treefmt-nix": {

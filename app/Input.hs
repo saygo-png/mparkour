@@ -1,9 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Browser input, turned into timestamped events for the sim (AGENTS.md
--- section 11): keys and mouse buttons as presses and releases, and pointer-lock
--- mouse movement as look changes. Times come from the events themselves
--- (@event.timeStamp@), not from when the game reads them.
+-- | Browser input as timestamped sim events (AGENTS.md section 11). Times come
+-- from @event.timeStamp@, not from when the game reads them.
 module Input (
   Input,
   Raw (..),
@@ -34,8 +32,7 @@ data RawKind
   | LockChanged Bool
   deriving stock (Eq, Show)
 
--- | An input event: its time (ms, the page's clock), what happened, and the
--- look direction at that moment.
+-- | An input event: time (ms, the page's clock), what happened, and the look direction.
 data Raw = Raw
   { rawTime :: Double
   , rawKind :: RawKind
@@ -52,13 +49,11 @@ data Input = Input
   -- ^ Radians per pixel of mouse movement.
   , locked :: IORef Bool
   , down :: IORef (Set MisoString)
-  -- ^ The key codes held now, for the restart chord.
   , lockWanted :: IORef Bool
-  -- ^ Play was clicked and the pointer isn't locked yet.
+  -- ^ Play was clicked; the pointer isn't locked yet.
   }
 
--- | The default bindings (rebindable later): GA is Shift, jump Space, crouch C,
--- beam left click, move WASD.
+-- | The default bindings.
 keyAction :: MisoString -> Maybe Action
 keyAction = \case
   "KeyW" -> Just Forward
@@ -71,7 +66,6 @@ keyAction = \case
   "ShiftRight" -> Just GA
   _ -> Nothing
 
--- | Starts listening.
 install :: IO Input
 install = do
   input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0.0022 <*> newIORef False <*> newIORef Set.empty <*> newIORef False
@@ -88,7 +82,7 @@ install = do
         held <- atomicModifyIORef' input.down $ \ks ->
           let ks' = (if pressed then Set.insert else Set.delete) code ks in (ks', ks')
         when isLocked $ do
-          -- Game keys don't reach the browser (Space would scroll).
+          -- Space would scroll.
           when (isJust (keyAction code)) $ call_ e "preventDefault" ()
           unless isRepeat $ mapM_ (push input e) (keyEvents pressed code held)
       button pressed e = do
@@ -108,7 +102,7 @@ install = do
       (y, p) <- atomicModifyIORef' input.look $ \(y, p) ->
         let turned = (wrap (y - dx * s), max (-limit) (min limit (p - dy * s))) in (turned, turned)
       t <- eventTime e
-      -- Consecutive look changes collapse into the latest one.
+      -- Collapse consecutive look changes.
       modifyIORef' input.queue $ \case
         Raw{rawKind = RawEvent Look} : rest -> Raw t (RawEvent Look) y p : rest
         rest -> Raw t (RawEvent Look) y p : rest
@@ -116,10 +110,8 @@ install = do
     isLocked <- pointerLocked
     writeIORef input.locked isLocked
     when isLocked $ writeIORef input.lockWanted False
-    -- Key-ups can go missing while unfocused.
     writeIORef input.down Set.empty
     push input e (LockChanged isLocked)
-  -- Firefox only takes a pointer lock once the page is fullscreen.
   listen doc "fullscreenchange" $ \_ -> do
     fullscreen <- isFullscreen
     wanted <- readIORef input.lockWanted
@@ -135,9 +127,7 @@ install = do
 pressOrRelease :: Bool -> Action -> EventKind
 pressOrRelease pressed = if pressed then Press else Release
 
--- | What a key press or release (not a repeat) means, given the keys held
--- now: a game action, R to respawn, and the Shift + F + E restart chord,
--- completed by any of its keys.
+-- | What a key press or release (not a repeat) means: an action, R, or the Shift + F + E chord.
 keyEvents :: Bool -> MisoString -> Set MisoString -> [RawKind]
 keyEvents pressed code held =
   [RawEvent (pressOrRelease pressed a) | Just a <- [keyAction code]]
@@ -152,11 +142,8 @@ push input e kind = do
   (y, p) <- readIORef input.look
   modifyIORef' input.queue (Raw t kind y p :)
 
--- | When the event happened (ms, the page's clock): its @timeStamp@, or now
--- when that's broken. Firefox on Wayland gives pointer-locked mouse moves a
--- timeStamp of about -9.2e15 (an unset time): its relative-pointer handler
--- passes the protocol's microsecond time where GDK's milliseconds are
--- expected.
+-- | The event's @timeStamp@, or now when that's broken (Firefox on Wayland gives
+-- pointer-locked moves a bogus ~-9.2e15).
 eventTime :: JSVal -> IO Double
 eventTime e = do
   now <- call (jsg "performance") "now" () >>= fromJSValUnchecked
@@ -166,34 +153,23 @@ eventTime e = do
 pointerLocked :: IO Bool
 pointerLocked = not <$> isNull (jsg "document" ! "pointerLockElement")
 
--- | The events up to a frame's time (ms, the page's clock), oldest first. Later
--- ones wait for the next frame: when the game falls behind and handles a frame
--- late, input that came in after it was drawn belongs to the frame after.
+-- | The events up to a frame's time (ms), oldest first; later ones wait for the next frame.
 drain :: Input -> Double -> IO [Raw]
 drain input t = reverse <$> atomicModifyIORef' input.queue (partition ((> t) . (.rawTime)))
 
--- | The latest look direction (yaw, pitch), for the camera.
 currentLook :: Input -> IO (Double, Double)
 currentLook input = readIORef input.look
 
 setSensitivity :: Input -> Double -> IO ()
 setSensitivity input = writeIORef input.sensitivity
 
--- | Fullscreen and pointer lock with raw (unadjusted) mouse movement where
--- the browser has it; the Keyboard Lock API too where there is one (it only
--- works in fullscreen), so keys like Ctrl+W can't close the tab mid-run. It
--- leaves Escape out, so one press still leaves fullscreen and pauses.
+-- | Fullscreen, pointer lock (raw movement where available) and keyboard lock
+-- (so Ctrl+W can't close the tab; Escape stays free).
 --
--- Fullscreen matters for Firefox: its pointer lock keeps a hidden cursor and
--- only recenters it near the window's edge, so in a small window fast mouse
--- movement can stop at the edge for a moment. Entering fullscreen uses up the
--- click as a user gesture, and Firefox then refuses a lock requested in the
--- same click; it allows one once the page is fullscreen, so the lock is asked
--- for again when fullscreen starts. Chrome takes the first request.
---
--- Linux browsers have no raw mouse movement and turn @unadjustedMovement@ down
--- (Firefox since 152), and asking again after that is too late for the click,
--- so on Linux the lock is asked for without it.
+-- Firefox stops fast mouse movement at the window edge unless fullscreen, and
+-- refuses a lock in the same click as the fullscreen request, so the lock is
+-- asked for again once fullscreen starts. Linux browsers turn
+-- @unadjustedMovement@ down, and a retry comes too late, so Linux asks without it.
 requestLock :: Input -> IO ()
 requestLock input = do
   writeIORef input.lockWanted True
@@ -212,13 +188,11 @@ requestLock input = do
     lockedKeys :: [MisoString]
     lockedKeys = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyC", "KeyR", "KeyF", "KeyE", "KeyQ", "KeyT", "KeyN", "Space", "Tab"]
 
--- | Asks for the pointer lock, if it isn't locked yet.
 lockPointer :: IO ()
 lockPointer = do
   body <- jsg "document" ! "body"
   linux <- onLinux
   let plain = (forget =<< call body "requestPointerLock" ()) `orElse` pure ()
-      -- Raw mouse movement; when it's turned down, ask again without it.
       raw = do
         p <- call body "requestPointerLock" . (: []) =<< object ["unadjustedMovement" := True]
         background (void (await p) `orElse` plain)
@@ -228,7 +202,6 @@ lockPointer = do
 isFullscreen :: IO Bool
 isFullscreen = not <$> isNull (jsg "document" ! "fullscreenElement")
 
--- | Linux, not counting Android.
 onLinux :: IO Bool
 onLinux = do
   platform <- fromMisoString <$> get (jsg "navigator") "platform"
