@@ -10,6 +10,7 @@ module Web (
   call_,
   get,
   keepForever,
+  performanceNow,
 
   -- * Promises and errors
   orElse,
@@ -44,6 +45,10 @@ object fields = do
   o <- create
   mapM_ (\(k := v) -> setField o k v) fields
   pure o
+
+-- | @performance.now()@, in ms.
+performanceNow :: IO Double
+performanceNow = fromJSValUnchecked =<< call (jsg "performance") "now" ()
 
 -- | @new globalThis[name](...args)@.
 new :: (ToArgs args) => MisoString -> args -> IO JSVal
