@@ -176,8 +176,8 @@ dispose o = do
 
 -- | Fog starts at 'fogNear' metres and is fully thick at 'fogFar', where rendering stops.
 fogNear, fogFar :: Double
-fogNear = 60
-fogFar = 220
+fogNear = 40
+fogFar = 120
 
 bg, red, green, yellow, blue, purple, aqua, gray :: Int
 bg = 0x282828
