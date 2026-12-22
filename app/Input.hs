@@ -10,26 +10,28 @@ module Input (
   drain,
   currentLook,
   setSensitivity,
+  setBindings,
+  captureKeys,
   requestLock,
   exitLock,
 ) where
 
 import Control.Monad (unless, void, when)
 import Data.IORef
-import Data.List (isInfixOf, partition)
-import Data.Maybe (isJust)
-import Data.Set (Set)
-import Data.Set qualified as Set
+import Data.List (delete, isInfixOf, isPrefixOf, partition, (\\))
 import Miso.DSL hiding (call, new, (!!))
-import Miso.String (MisoString, fromMisoString)
-import Mparkour.Sim (Action (..), EventKind (..))
+import Miso.String (MisoString, fromMisoString, ms)
+import Mparkour.Bindings
+import Mparkour.Sim (EventKind (..))
 import Web
 
 data RawKind
   = RawEvent EventKind
-  | -- | Shift + F + E: start the run again from the first checkpoint.
-    RestartKey
+  | -- | Start the run again from the first checkpoint.
+    Restarted
   | LockChanged Bool
+  | -- | The keys pressed after 'captureKeys'; none when cancelled with Escape.
+    Captured Chord
   deriving stock (Eq, Show)
 
 -- | An input event: time (ms, the page's clock), what happened, and the look direction.
@@ -48,27 +50,18 @@ data Input = Input
   , sensitivity :: IORef Double
   -- ^ Radians per pixel of mouse movement.
   , locked :: IORef Bool
-  , down :: IORef (Set MisoString)
+  , bindings :: IORef Bindings
+  , down :: IORef [Key]
+  -- ^ The keys and mouse buttons held, in the order they were pressed.
+  , capturing :: IORef Bool
+  -- ^ The next keys are for a binding, not for the game.
   , lockWanted :: IORef Bool
   -- ^ Play was clicked; the pointer isn't locked yet.
   }
 
--- | The default bindings.
-keyAction :: MisoString -> Maybe Action
-keyAction = \case
-  "KeyW" -> Just Forward
-  "KeyS" -> Just Back
-  "KeyA" -> Just StrafeLeft
-  "KeyD" -> Just StrafeRight
-  "Space" -> Just Jump
-  "KeyC" -> Just Crouch
-  "ShiftLeft" -> Just GA
-  "ShiftRight" -> Just GA
-  _ -> Nothing
-
 install :: IO Input
 install = do
-  input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0.0022 <*> newIORef False <*> newIORef Set.empty <*> newIORef False
+  input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0.0022 <*> newIORef False <*> newIORef defaultBindings <*> newIORef [] <*> newIORef False <*> newIORef False
   win <- jsg "window"
   doc <- jsg "document"
   let listen target name handler = do
@@ -76,23 +69,20 @@ install = do
         keepForever cb
         call_ target "addEventListener" (name :: MisoString, cb)
       key pressed e = do
-        isLocked <- readIORef input.locked
-        code <- get e "code"
+        code <- fromMisoString <$> get e "code"
         isRepeat <- get e "repeat"
-        held <- atomicModifyIORef' input.down $ \ks ->
-          let ks' = (if pressed then Set.insert else Set.delete) code ks in (ks', ks')
-        when isLocked $ do
-          -- Space would scroll.
-          when (isJust (keyAction code)) $ call_ e "preventDefault" ()
-          unless isRepeat $ mapM_ (push input e) (keyEvents pressed code held)
+        keyChanged input e pressed isRepeat code
       button pressed e = do
-        isLocked <- readIORef input.locked
         b <- get e "button"
-        when (isLocked && b == (0 :: Int)) $ push input e (RawEvent (pressOrRelease pressed Beam))
+        keyChanged input e pressed False ("Mouse" <> show (b + 1 :: Int))
   listen win "keydown" (key True)
   listen win "keyup" (key False)
   listen win "mousedown" (button True)
   listen win "mouseup" (button False)
+  -- The right button can be bound.
+  listen win "contextmenu" $ \e -> call_ e "preventDefault" ()
+  -- Keys released in another window are never seen.
+  listen win "blur" $ \_ -> writeIORef input.down []
   listen win "mousemove" $ \e -> do
     isLocked <- readIORef input.locked
     when isLocked $ do
@@ -110,7 +100,7 @@ install = do
     isLocked <- pointerLocked
     writeIORef input.locked isLocked
     when isLocked $ writeIORef input.lockWanted False
-    writeIORef input.down Set.empty
+    writeIORef input.down []
     push input e (LockChanged isLocked)
   listen doc "fullscreenchange" $ \_ -> do
     fullscreen <- isFullscreen
@@ -124,17 +114,34 @@ install = do
       | a < -pi = a + 2 * pi
       | otherwise = a
 
-pressOrRelease :: Bool -> Action -> EventKind
-pressOrRelease pressed = if pressed then Press else Release
-
--- | What a key press or release (not a repeat) means: an action, R, or the Shift + F + E chord.
-keyEvents :: Bool -> MisoString -> Set MisoString -> [RawKind]
-keyEvents pressed code held =
-  [RawEvent (pressOrRelease pressed a) | Just a <- [keyAction code]]
-    ++ [RawEvent Respawn | pressed, code == "KeyR"]
-    ++ [RestartKey | pressed, code `elem` ["KeyF", "KeyE", "ShiftLeft", "ShiftRight"], chordHeld]
+-- | A key or mouse button went down (or repeats) or up.
+keyChanged :: Input -> JSVal -> Bool -> Bool -> Key -> IO ()
+keyChanged input e pressed isRepeat key = do
+  capturing <- readIORef input.capturing
+  isLocked <- readIORef input.locked
+  bindings <- readIORef input.bindings
+  before <- readIORef input.down
+  let after = delete key before <> [key | pressed]
+      captured chord = do
+        writeIORef input.capturing False
+        writeIORef input.down []
+        push input e (Captured chord)
+      commands = heldCommands bindings
+      changed = if pressed then commands after \\ commands before else commands before \\ commands after
+  -- Keys do things in browsers: Space scrolls, mouse 4 goes back.
+  when (capturing || isLocked && any (elem key . snd) bindings) $ call_ e "preventDefault" ()
+  if
+    | capturing && key == "Escape" -> captured []
+    | capturing && not pressed -> when (key `elem` before) (captured before)
+    | isRepeat || not (capturing || isLocked) -> pure ()
+    | otherwise -> do
+        writeIORef input.down after
+        unless capturing $ mapM_ (push input e) (concatMap rawKinds changed)
   where
-    chordHeld = all (`Set.member` held) ["KeyF", "KeyE"] && any (`Set.member` held) ["ShiftLeft", "ShiftRight"]
+    rawKinds = \case
+      Act a -> [RawEvent ((if pressed then Press else Release) a)]
+      BackToCheckpoint -> [RawEvent Respawn | pressed]
+      RestartRun -> [Restarted | pressed]
 
 push :: Input -> JSVal -> RawKind -> IO ()
 push input e kind = do
@@ -163,6 +170,14 @@ currentLook input = readIORef input.look
 setSensitivity :: Input -> Double -> IO ()
 setSensitivity input = writeIORef input.sensitivity
 
+setBindings :: Input -> Bindings -> IO ()
+setBindings input = writeIORef input.bindings
+
+-- | Takes the next keys for a binding: every key held when the first one goes
+-- up. 'Captured' tells which.
+captureKeys :: Input -> IO ()
+captureKeys input = writeIORef input.down [] >> writeIORef input.capturing True
+
 -- | Fullscreen, pointer lock (raw movement where available) and keyboard lock
 -- (so Ctrl+W can't close the tab; Escape stays free).
 --
@@ -183,10 +198,10 @@ requestLock input = do
   keyboard <- jsg "navigator" ! "keyboard"
   hasKeyboardLock <- not <$> isUndefined keyboard
   when hasKeyboardLock $
-    (forget =<< call keyboard "lock" [lockedKeys]) `orElse` pure ()
+    (forget =<< call keyboard "lock" . (: []) . lockedKeys =<< readIORef input.bindings) `orElse` pure ()
   where
-    lockedKeys :: [MisoString]
-    lockedKeys = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyC", "KeyR", "KeyF", "KeyE", "KeyQ", "KeyT", "KeyN", "Space", "Tab"]
+    lockedKeys :: Bindings -> [MisoString]
+    lockedKeys b = ["KeyW", "KeyT", "KeyN", "KeyQ", "Tab"] <> [ms key | (_, chord) <- b, key <- chord, not ("Mouse" `isPrefixOf` key)]
 
 lockPointer :: IO ()
 lockPointer = do

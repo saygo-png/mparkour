@@ -28,6 +28,7 @@ library
   import: common-options
   hs-source-dirs: src
   exposed-modules:
+    Mparkour.Bindings
     Mparkour.Config
     Mparkour.Geometry
     Mparkour.Level
