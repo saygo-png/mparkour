@@ -129,7 +129,7 @@ buildLevel shown level = do
     paint <- basic yellow 1
     mesh <- polygonMesh (polyFaces (shapePoly (crystalShape 0))) paint
     setPosition mesh c.crystalPos
-    halo <- crystalGlow
+    halo <- fst <$> yellowGlow
     add mesh halo
     add group mesh
     pure CrystalView{at = c.crystalPos, mesh, paint, halo}
@@ -321,9 +321,9 @@ densityStops :: [(Double, Double)] -> Canvas.Gradient -> Canvas.Canvas ()
 densityStops stops g = forM_ stops $ \(at, density) ->
   let grey = round (255 * density) in Canvas.addColorStop (at, rgba grey grey grey 1) g
 
--- | A yellow halo around a crystal.
-crystalGlow :: IO Sprite
-crystalGlow = fst <$> glowSprite yellow [(0, 0.9), (0.3, 0.6), (1, 0)]
+-- | The yellow glow around a crystal and on the wand's tip.
+yellowGlow :: IO (Sprite, SpriteMaterial)
+yellowGlow = glowSprite yellow [(0, 0.9), (0.3, 0.6), (1, 0)]
 
 -- | A short open cylinder on a checkpoint's edge, fading upward.
 fadingWall :: Double -> IO (Mesh, MeshBasicMaterial)
@@ -358,6 +358,8 @@ data Wand = Wand
   , tip :: Sprite
   -- ^ The tip glow; the beam starts here.
   , tipMaterial :: SpriteMaterial
+  , tipOverMaterial :: SpriteMaterial
+  -- ^ The part of the glow that is drawn over the wand.
   , tipAt :: IORef Vec
   -- ^ The tip, in the wand's space.
   , turn :: IORef Quaternion
@@ -370,6 +372,14 @@ wandBase = V3 0.82 (-0.52) (-0.55)
 
 wandLength :: Double
 wandLength = 0.62
+
+-- | How wide the tip's glow is.
+tipSize :: Double
+tipSize = 0.2
+
+-- | How much of the tip's glow gets through the wand.
+tipOverShare :: Double
+tipOverShare = 0.5
 
 -- | The wand's rotation with no target.
 wandRest :: Quaternion
@@ -391,13 +401,18 @@ makeWand = do
     setField rot "z" (angle :: Double)
     setField rot "y" (y * 9)
     add main twig
-  (tip, tipMaterial) <- glowSprite yellow [(0, 1), (0.2, 0.8), (0.5, 0.25), (1, 0)]
+  (tip, tipMaterial) <- yellowGlow
+  -- The wand hides the glow, which then shows over it again, but thinner: the light
+  -- comes from inside. Both have the same grain, so they add up to one glow.
+  (tipOver, tipOverMaterial) <- yellowGlow
+  setField tipOverMaterial "depthTest" False
+  add tip tipOver
   setPosition tip (V3 0 wandLength 0)
   setVisible tip False
   add main tip
   setPosition group wandBase
   setQuaternion group wandRest
-  wand <- Wand group wiggle tip tipMaterial <$> newIORef (V3 0 wandLength 0) <*> newIORef wandRest <*> newIORef 0
+  wand <- Wand group wiggle tip tipMaterial tipOverMaterial <$> newIORef (V3 0 wandLength 0) <*> newIORef wandRest <*> newIORef 0
   background $ do
     models <- modelList
     when ("wand.glb" `elem` models) $
@@ -513,8 +528,9 @@ draw s f = do
 
   glow <- ease s.wand.glow (\a b t -> a + (b - a) * t) (if f.gaReady then 1 else 0)
   (Three.opacity .= glow) s.wand.tipMaterial
+  (Three.opacity .= glow * tipOverShare) s.wand.tipOverMaterial
   setVisible s.wand.tip (glow > 0.01)
-  setScale s.wand.tip (V3 0.11 0.11 shimmer)
+  setScale s.wand.tip (V3 tipSize tipSize shimmer)
 
   let toView p = rotate (conjugate view) (p - f.eye)
       aim = maybe wandRest (\b -> fromUnitVectors up (normalize (toView b - wandBase))) f.target
