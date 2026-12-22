@@ -244,11 +244,14 @@ fragmentMain :: MisoString
 fragmentMain =
   """
   vec3 grain = grainNoise();
-  if ( grain.y >= gl_FragColor.a ) discard;
-  gl_FragColor.a = 1.0;
   #ifdef GRAIN_LEVELS
-    // Shaded materials are opaque, so grain.y is free.
+    // Shaded materials are opaque, so grain.y is free. They never discard:
+    // a shader that can discard makes the GPU shade every fragment before
+    // the depth test, even those hidden behind nearer walls.
     gl_FragColor.rgb = grainShade( gl_FragColor.rgb, grain.xy );
+  #else
+    if ( grain.y >= gl_FragColor.a ) discard;
   #endif
+  gl_FragColor.a = 1.0;
   if ( grain.z < smoothstep( fogNear, fogFar, vFogDepth ) ) gl_FragColor.rgb = fogColor;
   """
