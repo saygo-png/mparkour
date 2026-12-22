@@ -49,6 +49,7 @@ mouse sensitivity.
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, GA start, glide, checkpoint, death, orb pickup). |
 | `app/Render.hs` | The three.js scene (gruvbox dark), built from the same polygons the physics uses. |
+| `app/Grain.hs` | The noise shading: gruvbox colours mixed by simplex noise that sticks to the surfaces. |
 | `app/Three.hs` | Types for the parts of three.js the game uses. |
 | `app/Web.hs` | Small helpers over miso's JS DSL: objects, method calls, promises, canvas textures. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
@@ -189,3 +190,9 @@ web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.rel
 
 - [Crow Caw](https://opengameart.org/content/crow-caw) by zeroisnotnull
   (CC0), the orb pickup sound: `web/sounds/crow_caw.wav`.
+- [Surface-Stable Fractal Dithering](https://runevision.com/tech/dither3d/) by
+  Rune Skovbo Johansen (runevision), which the game's noise shading
+  (`app/Grain.hs`) is modelled on. Its source:
+  [runevision/Dither3D](https://github.com/runevision/Dither3D). The game uses the
+  idea, not the code: patterns fixed to surfaces that keep their size on the
+  screen, here with simplex noise instead of dots.
