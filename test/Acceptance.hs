@@ -41,9 +41,11 @@ scenes course =
   [ testCase "slingshot_basic" slingshotBasic
   , testCase "slingshot_basic timing window" slingshotWindow
   , testCase "hold_after_launch" cancelOrder
-  , testCase "crouch_ga_farther" crouchGaFarther
+  , testCase "crouch_moves_nothing" crouchMovesNothing
+  , testCase "crouch_ga_matches_overwatch" crouchGaMatches
   , testCase "crouch_window" crouchWindow
-  , testCase "uncrouch_ga_up" uncrouchGaUp
+  , testCase "reverse_crouch_ga" reverseCrouchGa
+  , testCase "crouch_ga_under_doorframe" crouchGaDoorframe
   , testCase "camera_end_window" cameraEndWindow
   , testCase "late_sling_gain" lateSlingGain
   , testCase "bunnyhop_speed" bunnyhopSpeed
@@ -188,60 +190,92 @@ cancelOrder = do
   printf "    GA held after the jump: %.1f m, released: %.1f m\n" a b
   assertBool "holding goes clearly farther" (a > 1.15 * b)
 
-crouchGaScene :: Level
-crouchGaScene = safeScene [floorAt Ground 0] [V3 0 6 (-20)] [V3 0 0 0]
+-- | The spot of the Workshop log: GA stops 8.35 m away and 0.5 m up.
+crouchGaScene :: [(Material, Shape)] -> Level
+crouchGaScene extra = safeScene (floorAt Ground 0 : extra) [V3 0 (standHeight / 2 + 0.67) (-11.15)] [0]
 
-flight :: [PlayerState] -> (Int, Double)
-flight states =
-  ( length [() | p <- states, Just g <- [p.ga], not g.gaCoast]
-  , minimum [(centre p).y | p <- states, isJust p.ga]
-  )
+-- | GA at 1.5 s, with crouch pressed or released some time before it.
+plainGa :: [Event]
+plainGa = [lookAt 1500 0 3 (Press GA)]
 
-crouchGaFarther :: Assertion
-crouchGaFarther = do
-  let plain = run crouchGaScene [lookAt 100 0 10 (Press GA)] 3
-      crouchGa = run crouchGaScene [lookAt 100 0 10 (Press Crouch), lookAt 101 0 10 (Press GA)] 3
-      (tPlain, lowPlain) = flight plain
-      (tCrouch, lowCrouch) = flight crouchGa
-  printf "    plain: %d ticks, lowest %.2f m; crouch GA: %d ticks, lowest %.2f m\n" tPlain lowPlain tCrouch lowCrouch
-  assertBool "longer flight" (tCrouch > tPlain)
-  assertBool "flies lower" (lowCrouch < lowPlain - 0.2)
+crouchGa, reverseGa :: Double -> [Event]
+crouchGa gap = [lookAt (1500 - gap) 0 3 (Press Crouch), lookAt 1500 0 3 (Press GA), lookAt 1600 0 3 (Release Crouch)]
+reverseGa gap = [lookAt 500 0 3 (Press Crouch), lookAt (1500 - gap) 0 3 (Release Crouch), lookAt 1500 0 3 (Press GA)]
 
--- | On the ground, crouch then GA after 0-6 ticks.
+-- | The heights of the feet while GA pulls, and the highest point afterwards.
+gaHeights :: [Event] -> ([Double], Double)
+gaHeights events = ([p.pos.y | p <- states, Just g <- [p.ga], not g.gaCoast], maximum (map (.pos.y) states))
+  where
+    states = run (crouchGaScene []) events 4
+
+crouchMovesNothing :: Assertion
+crouchMovesNothing = do
+  let states = drop 10 (run (crouchGaScene []) [at 500 (Press Crouch), at 1000 (Release Crouch)] 2)
+      eyes = [(eyePos p).y | p <- states]
+  assertBool "the feet stay put" (all (\p -> norm p.pos < 1e-3 && norm p.vel < 1e-6) states)
+  assertBool "the eyes ease down 0.44 m" (abs (maximum eyes - minimum eyes - 0.44) < 0.01)
+  assertBool "and back up" (abs (last eyes - head eyes) < 0.01)
+
+-- | Logged: a plain GA climbs steadily to 0.51 m. A crouch GA stays on the
+-- floor for about 0.4 s, then pops up to 1.14-1.24 m whatever the timing.
+crouchGaMatches :: Assertion
+crouchGaMatches = do
+  let (plain, plainPeak) = gaHeights plainGa
+      (crouch, crouchPeak) = gaHeights (crouchGa 48)
+      peaks = [snd (gaHeights (crouchGa gap)) | gap <- [32, 40 .. 64]]
+      after s hs = hs !! round (s * simRate :: Double)
+  printf "    at 0.35 s: plain %.2f m, crouch %.2f m; peak: plain %.2f m, crouch %.2f m (%.2f-%.2f over the timing window)\n" (after 0.35 plain) (after 0.35 crouch) plainPeak crouchPeak (minimum peaks) (maximum peaks)
+  assertBool "plain climbs" (after 0.35 plain > 0.25 && abs (plainPeak - 0.51) < 0.05)
+  assertBool "crouch skims the floor" (after 0.35 crouch < 0.05)
+  assertBool "crouch pops up at the end" (all (\peak -> abs (peak - 1.19) < 0.15) (crouchPeak : peaks))
+
+-- | Only a fresh crouch bends the flight: from a settled one GA flies like a plain GA.
 crouchWindow :: Assertion
 crouchWindow = do
-  let level = safeScene [floorAt Ground 0] [V3 0 6 (-20)] [0]
-      plainT = withDelay 60
-      withDelay d =
-        snd (flight (run level [lookAt 100 0 10 (Press Crouch), lookAt (100 + ticksMs d) 0 10 (Press GA)] 3))
-      results = [(d, withDelay d) | d <- [0 .. 6]]
-      extra = [d | (d, low) <- results, low < plainT - 0.1]
-  printf "    crouched long before: lowest %.2f m; crouch delay -> lowest: %s\n" plainT (show [(d, fromIntegral (round (l * 100) :: Int) / 100 :: Double) | (d, l) <- results])
-  -- GA reaches full speed so fast that the crouch velocity never bends the
-  -- flight; the crouched capsule lowers it whatever the delay.
-  assertBool "no window from the crouch velocity" (null extra)
+  let (plain, _) = gaHeights plainGa
+      bend gap = maximum (zipWith (\a b -> abs (a - b)) plain (fst (gaHeights (crouchGa gap))))
+      bends = [(gap, bend gap) | gap <- [0, 16, 48, 100, 200, 900]]
+  printf "    crouch this long before GA (ms) -> how far the flight bends (m): %s\n" (unwords [printf "%.0f:%.2f" g b | (g, b) <- bends] :: String)
+  assertBool "together bends it" (all ((> 0.2) . snd) (take 3 bends))
+  assertBool "less and less" (and (zipWith (>=) (map snd (drop 2 bends)) (map snd (drop 3 bends))))
+  assertBool "a settled crouch does nothing" (bend 900 < 0.01)
 
-uncrouchGaUp :: Assertion
-uncrouchGaUp = do
-  let level = safeScene [floorAt Ground 0] [V3 0 6 (-20)] [0]
-      firstGaVy events = head [p.vel.y | p <- run level events 1, isJust p.ga]
-      plain = firstGaVy [lookAt 200 0 10 (Press GA)]
-      uncrouch = firstGaVy [lookAt 50 0 10 (Press Crouch), lookAt 200 0 10 (Release Crouch), lookAt 201 0 10 (Press GA)]
-  printf "    first GA tick vertical velocity: plain %.2f, uncrouch %.2f\n" plain uncrouch
-  assertBool "higher" (uncrouch > plain + 1)
+-- | Standing up into GA flies higher, then drops steeply.
+reverseCrouchGa :: Assertion
+reverseCrouchGa = do
+  let (plain, _) = gaHeights plainGa
+      (reverse', _) = gaHeights (reverseGa 48)
+  printf "    highest while flying: plain %.2f m, reverse %.2f m\n" (maximum plain) (maximum reverse')
+  assertBool "higher" (maximum reverse' > maximum plain + 0.2)
 
--- | Looking away early changes nothing; inside the end window it changes the end.
+-- | A low beam across the way stops a plain GA and lets a crouch GA through.
+crouchGaDoorframe :: Assertion
+crouchGaDoorframe = do
+  let frame = (Ground, Box (V3 0 2.7 (-4)) (V3 5 1.2 0.2) 0)
+      farthest events = maximum [-p.pos.z | p <- run (crouchGaScene [frame]) events 4]
+  assertBool "plain is blocked" (farthest plainGa < 4)
+  assertBool "crouch passes" (farthest (crouchGa 48) > 7)
+
+-- | The camera does nothing while GA pulls. After that, holding forward turns
+-- the flight toward the camera, and only sideways: looking up as well changes
+-- nothing.
 cameraEndWindow :: Assertion
 cameraEndWindow = do
   let level = safeScene [floorAt Ground 0] [V3 0 8 (-25)] [0]
-      base = [lookAt 0 0 15 (Press GA)]
-      arrivalPos events = (.pos) . head $ [p | p <- run level events 3, maybe False (.gaCoast) p.ga]
-      plain = arrivalPos base
-      early = arrivalPos (base ++ [lookAt 100 70 40 Look, lookAt 200 0 15 Look])
-      late = arrivalPos (base ++ [lookAt 950 70 40 Look])
-  printf "    end point moved by: early look %.3f m, late look %.3f m\n" (norm (early - plain)) (norm (late - plain))
-  assertBool "early look has no effect" (norm (early - plain) < 1e-6)
-  assertBool "late look changes the end path" (norm (late - plain) > 0.2)
+      flight looks = [p | p <- run level ([at 0 (Press Forward), lookAt 0 0 15 (Press GA)] ++ looks) 4, isJust p.ga]
+      plain = flight []
+      pulling = length (takeWhile (maybe False (not . (.gaCoast)) . (.ga)) plain)
+      late = fromIntegral pulling * tickDt * 1000
+      sideways = flight [lookAt late 90 15 Look]
+      upToo = flight [lookAt late 90 70 Look]
+      during = flight [lookAt 100 90 70 Look, lookAt (late - 20) 0 15 Look]
+      end = (.pos) . last
+  printf "    end point moved sideways by %.2f m\n" (abs (end sideways - end plain).x)
+  assertBool "GA stops pulling before it ends" (pulling > 0 && pulling < length plain)
+  assertBool "no effect while GA pulls" (norm (end during - end plain) < 1e-6)
+  assertBool "a late look turns the flight" (abs (end sideways - end plain).x > 1)
+  assertBool "never up or down" (map (.pos.y) sideways == map (.pos.y) plain)
+  assertBool "pitch does nothing" (map (.pos) upToo == map (.pos) sideways)
 
 -- | Jumping later in the flight launches faster.
 lateSlingGain :: Assertion
@@ -418,7 +452,7 @@ noSuperjumpAfterRelease :: Assertion
 noSuperjumpAfterRelease = do
   let level = safeScene [floorAt Ground 0] [V3 0 6 (-25)] [0]
       states = run level [lookAt 0 0 12 (Press GA), lookAt 600 0 12 (Release GA), lookAt 620 0 89 (Press Crouch)] 1.5
-  assertBool "never crouched" (not (any (.crouched) (drop 40 states)))
+  assertBool "no crouch in the air" (not (any (\p -> p.crouched && not p.grounded) (drop 40 states)))
   assertBool "no upward launch" (maximum [p.vel.y | p <- drop 40 states] < 12)
 
 -- | At the same charge, a superjump climbs higher than a slingshot looking straight up.

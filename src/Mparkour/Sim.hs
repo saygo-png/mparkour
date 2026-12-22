@@ -22,7 +22,6 @@ module Mparkour.Sim (
   eyePos,
   lookDir,
   centre,
-  playerHeight,
   activeCrystals,
   gaTarget,
   canGa,
@@ -67,8 +66,11 @@ data Event = Event
 -- | An active GA.
 data Ga = Ga
   { gaGoal :: Vec
-  -- ^ Where the crystal was when GA started. GA flies here even if the crystal
-  --   moves on.
+  -- ^ Where the crystal was when GA started, even if the crystal moves on.
+  , gaStop :: Vec
+  -- ^ Where GA flies: a little short of the goal (6.1).
+  , gaLeftover :: Double
+  -- ^ Distance left to 'gaStop'.
   , gaTime :: Double
   , gaCharge :: Double
   , gaUnseen :: Double
@@ -82,6 +84,9 @@ data Ga = Ga
   , gaVel :: Vec
   -- ^ Starts from the player's velocity and blends toward 'gaDir'; collisions
   --   don't change it, so a blocked GA keeps pushing (6.1).
+  , gaCarry :: Double
+  -- ^ How fast the body was sinking or rising when GA started ('heightVel').
+  --   It keeps moving that way while GA pulls (5.1).
   }
   deriving stock (Show, Eq)
 
@@ -98,6 +103,10 @@ data PlayerState = PlayerState
   , slipping :: Bool
   -- ^ On a slippery surface: air physics, but safe, and it stores a bhop.
   , crouched :: Bool
+  , height :: Double
+  -- ^ The capsule height, easing between standing and crouched.
+  , heightVel :: Double
+  -- ^ How fast 'height' changed this tick (m/s).
   , ga :: Maybe Ga
   , cooldown :: Double
   , launchHeld :: Bool
@@ -149,6 +158,8 @@ newPlayer level =
       , grounded = False
       , slipping = False
       , crouched = False
+      , height = standHeight
+      , heightVel = 0
       , ga = Nothing
       , cooldown = 0
       , launchHeld = False
@@ -179,6 +190,9 @@ respawn level p = case level.checkpoints !? p.checkpoint of
       , vel = 0
       , grounded = False
       , slipping = False
+      , crouched = False
+      , height = standHeight
+      , heightVel = 0
       , ga = Nothing
       , cooldown = 0
       , launchHeld = False
@@ -192,20 +206,19 @@ respawn level p = case level.checkpoints !? p.checkpoint of
 
 -- * Queries
 
-playerHeight :: PlayerState -> Double
-playerHeight p = if p.crouched then crouchHeight else standHeight
-
 capsuleAt :: Double -> Vec -> Capsule
 capsuleAt h feet = Capsule (feet + V3 0 playerRadius 0) (feet + V3 0 (h - playerRadius) 0) playerRadius
 
 capsule :: PlayerState -> Capsule
-capsule p = capsuleAt (playerHeight p) p.pos
+capsule p = capsuleAt p.height p.pos
 
+-- | The point GA steers by. It ignores crouching, so a GA from a settled crouch
+-- flies like a plain one. [measured]
 centre :: PlayerState -> Vec
-centre p = p.pos + V3 0 (playerHeight p / 2) 0
+centre p = p.pos + V3 0 (standHeight / 2) 0
 
 eyePos :: PlayerState -> Vec
-eyePos p = p.pos + V3 0 (playerHeight p - eyeBelowTop) 0
+eyePos p = p.pos + V3 0 (p.height - eyeBelowTop) 0
 
 lookDir :: PlayerState -> Vec
 lookDir p = dirOf p.yaw p.pitch
@@ -300,8 +313,8 @@ runLog level p0 events n = go 0 p0 events
 tickPlayer :: Level -> [Event] -> PlayerState -> PlayerState
 tickPlayer level events p0 =
   let
-    -- 1-2. Input events.
-    p1 = foldl' (applyEvent level) p0 events
+    -- 1-2. Input events, then crouching.
+    p1 = easeHeight level (foldl' (applyEvent level) p0 events)
     -- 3. GA and the beam.
     p2 = updateGa level (updateBeam level p1)
     -- 4-5, 8. Acceleration, gravity, glide, friction.
@@ -311,7 +324,7 @@ tickPlayer level events p0 =
     -- 7. Landing jump.
     p5 = landingJump p3 p4
    in
-    timers level (if died then respawn level p5{deaths = p5.deaths + 1} else p5)
+    timers (if died then respawn level p5{deaths = p5.deaths + 1} else p5)
 
 applyEvent :: Level -> PlayerState -> Event -> PlayerState
 applyEvent level p0 e = case e.evKind of
@@ -321,7 +334,7 @@ applyEvent level p0 e = case e.evKind of
     | Set.member a p.held -> p
     | otherwise -> press level a p{held = Set.insert a p.held}
   Release a
-    | Set.member a p.held -> release level a p{held = Set.delete a p.held}
+    | Set.member a p.held -> release a p{held = Set.delete a p.held}
     | otherwise -> p
   where
     p = p0{yaw = e.evYaw, pitch = e.evPitch}
@@ -353,10 +366,9 @@ press level a p = case a of
     | otherwise -> p
   Crouch
     -- Superjump (6.3): straight up.
-    | Just c <- launchCharge p -> (launch (lerp superjumpMin superjumpMax c *^ up) p){crouched = True}
-    | not p.grounded -> p
-    -- Crouching is velocity (5.1).
-    | otherwise -> p{crouched = True, vel = withY (min p.vel.y (-crouchDownVel)) p.vel}
+    | Just c <- launchCharge p -> launch (lerp superjumpMin superjumpMax c *^ up) p
+    -- Otherwise 'easeHeight' reads it from 'held'.
+    | otherwise -> p
   GA -> p{gaArmed = isNothing p.ga}
   Beam -> p{beam = (,0) <$> facingTarget level p beamRange}
   Forward -> p
@@ -364,13 +376,13 @@ press level a p = case a of
   StrafeLeft -> p
   StrafeRight -> p
 
-release :: Level -> Action -> PlayerState -> PlayerState
-release level a p = case a of
+release :: Action -> PlayerState -> PlayerState
+release a p = case a of
   GA
     | Just _ <- p.ga -> cancelGa p{gaArmed = False}
     | p.launchHeld -> p{launchHeld = False, gaArmed = False}
     | otherwise -> p{gaArmed = False}
-  Crouch -> tryUncrouch level p
+  Crouch -> p
   Forward -> p
   Back -> p
   StrafeLeft -> p
@@ -382,12 +394,18 @@ release level a p = case a of
 cancelGa :: PlayerState -> PlayerState
 cancelGa p = p{ga = Nothing, cooldown = gaCooldown}
 
--- | Stands up if there is room (5.1).
-tryUncrouch :: Level -> PlayerState -> PlayerState
-tryUncrouch level p
-  | not p.crouched || Set.member Crouch p.held = p
-  | any (isJust . capsuleContact (capsuleAt standHeight p.pos) . (.poly)) level.solids = p
-  | otherwise = p{crouched = False, vel = withY (max p.vel.y crouchUpVel) p.vel}
+-- | Crouches while the key is held on the ground, stands up if there is room,
+-- and eases the height (5.1). A pulling GA keeps the stance it started in.
+easeHeight :: Level -> PlayerState -> PlayerState
+easeHeight level p = p{crouched = crouching, height = next, heightVel = (next - p.height) / tickDt}
+  where
+    crouching
+      | Just g <- p.ga, not g.gaCoast = p.crouched
+      | otherwise = (p.grounded && Set.member Crouch p.held) || (p.crouched && not (fits standHeight))
+    target = if crouching then crouchHeight else standHeight
+    eased = target + (p.height - target) * exp (-(crouchEase * tickDt))
+    next = if eased <= p.height || fits eased then eased else p.height
+    fits h = not (any (isJust . capsuleContact (capsuleAt h p.pos) . (.poly)) level.solids)
 
 updateBeam :: Level -> PlayerState -> PlayerState
 updateBeam level p = case p.beam of
@@ -405,7 +423,7 @@ updateGa level p = case p.ga of
   Nothing
     | p.gaArmed && p.cooldown <= 0 && hasUse p
     , Just crystal <- gaTarget level p ->
-        updateGa level (startGa crystal p)
+        updateGa level (startGa level.gaCurve crystal p)
     | otherwise -> p
   Just g -> fly level g p
 
@@ -425,41 +443,50 @@ fly level g p
                 , gaCharge = min 1 (g.gaCharge + chargeRate * tickDt)
                 , gaUnseen = unseen
                 , gaPull = pull
-                , gaCoast = g.gaCoast || pull < c.gcRelease
+                , gaCoast = coast
                 , gaDir = dir
+                , gaLeftover = dist
+                , gaCarry = if coast then 0 else g.gaCarry
                 }
         }
   where
     c = level.gaCurve
-    dist = norm (g.gaGoal - centre p)
+    dist = norm (g.gaStop - centre p)
     unseen = if lineOfSight level (eyePos p) g.gaGoal then 0 else g.gaUnseen + tickDt
-    pull = min c.gcSpeed (c.gcEase * dist)
-    e = clamp01 ((c.gcEndWindow - dist) / max 1e-6 c.gcEndWindow)
-    -- Straight at the goal, blending toward the camera in the end window (6.1).
-    toward = normOr g.gaDir (g.gaGoal - centre p)
-    w = c.gcEndBlend * e
-    dir = normOr toward ((1 - w) *^ toward + w *^ lookDir p)
+    pull = min c.gcSpeed (arriving + c.gcEase * dist)
+    -- Climbing or diving into the stop is slower than flying level into it.
+    arriving = gaSteepRelease + (c.gcRelease - gaSteepRelease) * norm (horizontal dir)
+    dir = normOr g.gaDir (g.gaStop - centre p)
+    -- There, or as close as it gets.
+    coast = g.gaCoast || dist < gaArrival || (nearStop && g.gaLeftover - dist < gaStall * tickDt)
+    nearStop = dist < c.gcRelease / c.gcEase && g.gaTime > gaSettle
 
 -- | Latches GA onto the crystal and uses up a GA.
-startGa :: Vec -> PlayerState -> PlayerState
-startGa crystal p =
+startGa :: GaCurve -> Vec -> PlayerState -> PlayerState
+startGa c crystal p =
   p
     { ga =
         Just
           Ga
             { gaGoal = crystal
+            , gaStop = crystal - min (norm toCrystal) (c.gcRelease / c.gcEase) *^ dir
+            , gaLeftover = 1 / 0
             , gaTime = 0
             , gaCharge = 0
             , gaUnseen = 0
             , gaPull = 0
             , gaCoast = False
-            , gaDir = normOr (lookDir p) (crystal - centre p)
+            , gaDir = dir
             , gaVel = p.vel
+            , gaCarry = p.heightVel
             }
     , gaArmed = False
     , gaLeft = addUses (-1) p.gaLeft
     , launchHeld = False
     }
+  where
+    toCrystal = crystal - centre p
+    dir = normOr (lookDir p) toCrystal
 
 approach :: Vec -> Vec -> Double -> Vec
 approach v target maxDelta
@@ -472,8 +499,9 @@ approach v target maxDelta
 integrate :: Level -> PlayerState -> PlayerState
 integrate level p = case p.ga of
   Just g
-    | g.gaCoast -> p{vel = air 0, ga = Just g{gaVel = air 0}}
-    -- No steering in GA.
+    -- GA no longer pulls, so this is a fall like any other: the keys turn it (6.1).
+    | g.gaCoast -> let v = air (wishDir p) in p{vel = v, ga = Just g{gaVel = v}}
+    -- No steering while GA pulls.
     | otherwise ->
         let v = approach g.gaVel (g.gaPull *^ g.gaDir) (level.gaCurve.gcAccel * tickDt)
          in p{vel = v, ga = Just g{gaVel = v}}
@@ -513,10 +541,12 @@ integrate level p = case p.ga of
 moveAndCollide :: Level -> PlayerState -> (PlayerState, Bool)
 moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
   where
-    n = max 1 (ceiling (norm p0.vel * tickDt / maxSubstep)) :: Int
+    n = max 1 (ceiling (norm (motion p0) * tickDt / maxSubstep)) :: Int
+    -- The body can move without that being velocity (5.1).
+    motion p = p.vel + V3 0 (maybe 0 (.gaCarry) p.ga) 0
     go 0 p = (p, False)
     go k p =
-      let moved = p{pos = p.pos + (tickDt / fromIntegral n) *^ p.vel}
+      let moved = p{pos = p.pos + (tickDt / fromIntegral n) *^ motion p}
           (resolved, onGround) = resolve (4 :: Int) moved False
           (triggered, dead) = triggers level onGround resolved
        in if dead then (triggered, True) else go (k - 1) triggered
@@ -622,14 +652,12 @@ landingJump before after
 bhopReady :: PlayerState -> Bool
 bhopReady p = p.bhopStored && Set.member Jump p.held && maybe True (.gaCoast) p.ga
 
-timers :: Level -> PlayerState -> PlayerState
-timers level p =
-  tryUncrouch
-    level
-    p
-      { ticks = if isJust p.finishedAt then p.ticks else p.ticks + 1
-      , cooldown = if isJust p.ga then p.cooldown else max 0 (p.cooldown - tickDt)
-      , launchHeld = p.launchHeld && not p.grounded
-      , bhopStored = p.bhopStored || p.grounded || p.slipping
-      , orbNotice = mfilter ((> 0) . (.noticeLeft)) ((\n -> n{noticeLeft = n.noticeLeft - tickDt}) <$> p.orbNotice)
-      }
+timers :: PlayerState -> PlayerState
+timers p =
+  p
+    { ticks = if isJust p.finishedAt then p.ticks else p.ticks + 1
+    , cooldown = if isJust p.ga then p.cooldown else max 0 (p.cooldown - tickDt)
+    , launchHeld = p.launchHeld && not p.grounded
+    , bhopStored = p.bhopStored || p.grounded || p.slipping
+    , orbNotice = mfilter ((> 0) . (.noticeLeft)) ((\n -> n{noticeLeft = n.noticeLeft - tickDt}) <$> p.orbNotice)
+    }

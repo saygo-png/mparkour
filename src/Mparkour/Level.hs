@@ -85,14 +85,10 @@ data GaCurve = GaCurve
   -- ^ Flight speed (m/s).
   , gcAccel :: Double
   -- ^ How fast the velocity turns toward the flight direction (m/s²).
-  , gcEndWindow :: Double
-  -- ^ Distance from the crystal where the end window starts (m).
-  , gcEndBlend :: Double
-  -- ^ How far the direction blends toward the camera at the end (0-1).
   , gcEase :: Double
-  -- ^ Ease-out: the speed is at most this times the distance left (1/s).
+  -- ^ Ease-out: how much slower per metre closer to the stop (1/s).
   , gcRelease :: Double
-  -- ^ Below this eased speed GA stops pulling and the player falls (m/s).
+  -- ^ The speed on arrival, where GA stops pulling and the player falls (m/s).
   }
   deriving stock (Show, Read, Eq)
 
@@ -101,8 +97,6 @@ defaultGaCurve =
   GaCurve
     { gcSpeed = gaSpeed
     , gcAccel = gaAccel
-    , gcEndWindow = endWindowDistance
-    , gcEndBlend = endWindowMaxBlend
     , gcEase = gaEase
     , gcRelease = gaRelease
     }
