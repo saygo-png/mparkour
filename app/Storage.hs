@@ -7,6 +7,8 @@ module Storage (
   saveSettings,
   loadBest,
   saveBest,
+  loadFramesShown,
+  saveFramesShown,
 ) where
 
 import Miso.DSL (fromJSValUnchecked, jsg)
@@ -39,6 +41,13 @@ loadBest name = (readMaybe . fromMisoString =<<) <$> getItem (bestKey name)
 
 saveBest :: MisoString -> Double -> IO ()
 saveBest name = setItem (bestKey name) . ms . show
+
+-- | Whether the HUD shows frame timing (FrameStats).
+loadFramesShown :: IO Bool
+loadFramesShown = (== Just "1") <$> getItem "mparkour.frames"
+
+saveFramesShown :: Bool -> IO ()
+saveFramesShown on = setItem "mparkour.frames" (if on then "1" else "0")
 
 bestKey :: MisoString -> MisoString
 bestKey name = "mparkour.best." <> name

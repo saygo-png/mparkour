@@ -19,6 +19,8 @@ import Data.List (partition, (!?))
 import Data.Map qualified as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as Set
+import FrameStats (FrameStats, noFrames)
+import FrameStats qualified
 import Input (Input, Raw (..), RawKind (..))
 import Input qualified
 import Miso (DOMRef, Effect, Phase (BUBBLE), Sub, View, component, defaultEvents, get, modify, rAFSub, startApp, sync, sync_, text)
@@ -59,6 +61,8 @@ data Model = Model
   , camPitch :: Double
   , alpha :: Double
   , fps :: Double
+  , frames :: FrameStats
+  , showFrames :: Bool
   , sensitivity :: Double
   , best :: Maybe Double
   , mapName :: MisoString
@@ -80,16 +84,17 @@ instance Eq Course where
 
 data Msg
   = Frame Double
-  | Stepped Double [Raw] (Double, Double)
+  | Stepped Double [Raw] (Double, Double) Double
   | Play
   | SetSensitivity MisoString
   | SetCurve Knob MisoString
   | ResetCurve
   | Restart
+  | ShowFrames Bool
   | MapChanged MisoString
 
-initialModel :: Level -> MisoString -> Maybe Storage.Settings -> Maybe Double -> Model
-initialModel level name saved bestTime =
+initialModel :: Level -> MisoString -> Maybe Storage.Settings -> Maybe Double -> Bool -> Model
+initialModel level name saved bestTime framesShown =
   Model
     { playing = False
     , started = False
@@ -104,6 +109,8 @@ initialModel level name saved bestTime =
     , camPitch = 0
     , alpha = 0
     , fps = 0
+    , frames = noFrames
+    , showFrames = framesShown
     , sensitivity = maybe 2.2 (.sensitivity) saved
     , best = bestTime
     , mapName = name
@@ -126,12 +133,12 @@ restart m =
 maxTicksPerFrame :: Int
 maxTicksPerFrame = 24
 
-updateModel :: Input -> Sound.Audio -> Msg -> Effect () () Model Msg
-updateModel input audio = \case
-  Frame t -> sync (Stepped t <$> Input.drain input t <*> Input.currentLook input)
-  Stepped t raws (y, p) -> do
+updateModel :: Input -> Sound.Audio -> IORef Double -> Msg -> Effect () () Model Msg
+updateModel input audio drawMs = \case
+  Frame t -> sync (Stepped t <$> Input.drain input t <*> Input.currentLook input <*> readIORef drawMs)
+  Stepped t raws (y, p) draw -> do
     before <- get
-    modify (\m -> stepFrame t raws m{camYaw = y, camPitch = p, sounds = []})
+    modify (\m -> stepFrame t raws m{camYaw = y, camPitch = p, sounds = [], frames = FrameStats.record t draw m.frames})
     m <- get
     sync_ $ do
       forM_ m.best $ \b -> when (m.best /= before.best) (Storage.saveBest m.mapName b)
@@ -146,6 +153,7 @@ updateModel input audio = \case
   SetCurve k s -> modify (\m -> m{curve = k.knobSet (fromMisoString s) m.curve}) >> saveSettings
   ResetCurve -> modify (\m -> m{curve = defaultGaCurve}) >> saveSettings
   Restart -> modify restart
+  ShowFrames on -> modify (\m -> m{showFrames = on}) >> sync_ (Storage.saveFramesShown on)
   MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
     Left err -> m{mapError = Just (ms err)}
     Right level ->
@@ -252,8 +260,8 @@ gliding p = Set.member Jump p.held && not p.grounded && isNothing p.ga && p.vel.
 
 -- * View
 
-viewModel :: IORef (Maybe Render.Scene3D) -> Model -> View () () Model Msg
-viewModel sceneRef m =
+viewModel :: IORef (Maybe Render.Scene3D) -> IORef Double -> Model -> View () () Model Msg
+viewModel sceneRef drawMs m =
   div_
     [class_ "game"]
     ( Canvas.canvas_ [id_ "view"] initScene drawScene
@@ -264,7 +272,10 @@ viewModel sceneRef m =
     initScene :: DOMRef -> IO ()
     initScene dom = writeIORef sceneRef . Just =<< Render.setup dom
     drawScene :: () -> IO ()
-    drawScene () = readIORef sceneRef >>= mapM_ (`Render.draw` frame m)
+    drawScene () = do
+      start <- Web.performanceNow
+      readIORef sceneRef >>= mapM_ (`Render.draw` frame m)
+      writeIORef drawMs . subtract start =<< Web.performanceNow
 
 frame :: Model -> Render.Frame
 frame m =
@@ -291,11 +302,13 @@ hud m =
   [ div_ [class_ ("crosshair" <> if canGa (levelOf m) p then " ready" else "")] []
   , div_
       [class_ "status"]
-      [ div_ [] [text ("Checkpoint " <> ms (p.checkpoint + 1) <> " / " <> ms (length m.course.level.checkpoints))]
-      , div_ [] [text (ms (clock (runSeconds p)))]
-      , div_ [] [text ("Deaths " <> ms p.deaths)]
-      , div_ [] [text (ms (round m.fps :: Int) <> " fps")]
-      ]
+      ( [ div_ [] [text ("Checkpoint " <> ms (p.checkpoint + 1) <> " / " <> ms (length m.course.level.checkpoints))]
+        , div_ [] [text (ms (clock (runSeconds p)))]
+        , div_ [] [text ("Deaths " <> ms p.deaths)]
+        , div_ [] [text (ms (round m.fps :: Int) <> " fps")]
+        ]
+          ++ [FrameStats.view m.frames | m.showFrames]
+      )
   , -- The GA meter: charge while flying, else the cooldown.
     div_
       [class_ ("gameter " <> if isJust p.ga then "charge" else if p.cooldown > 0 then "cooldown" else "ready")]
@@ -357,6 +370,11 @@ menu m =
             , onInput SetSensitivity
             ]
         ]
+    , Html.label_
+        []
+        [ input_ [type_ "checkbox", checked_ m.showFrames, onChecked (\(Miso.Checked on) -> ShowFrames on)]
+        , text " Show frame timing"
+        ]
     , p_ [] [text (maybe "" (\b -> "Best: " <> ms (clock b)) m.best)]
     , tuning m
     ]
@@ -401,10 +419,12 @@ main = do
         saved <- Storage.loadSettings
         forM_ saved $ \s -> Input.setSensitivity input (s.sensitivity / 1000)
         bestTime <- Storage.loadBest (mapNameOf url)
+        framesShown <- Storage.loadFramesShown
         sceneRef <- newIORef Nothing
+        drawMs <- newIORef 0
         startApp
           (Map.insert "input" BUBBLE defaultEvents)
-          (component (initialModel level (mapNameOf url) saved bestTime) (updateModel input audio) (viewModel sceneRef))
+          (component (initialModel level (mapNameOf url) saved bestTime framesShown) (updateModel input audio drawMs) (viewModel sceneRef drawMs))
             { Miso.subs = rAFSub Frame : [watchMap url src | dev]
             }
   where

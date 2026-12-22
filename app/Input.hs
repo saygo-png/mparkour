@@ -146,7 +146,7 @@ push input e kind = do
 -- pointer-locked moves a bogus ~-9.2e15).
 eventTime :: JSVal -> IO Double
 eventTime e = do
-  now <- call (jsg "performance") "now" () >>= fromJSValUnchecked
+  now <- Web.performanceNow
   t <- get e "timeStamp"
   pure (if not (isNaN t || isInfinite t) && t > 0 && t <= now + 1000 then t else now)
 
