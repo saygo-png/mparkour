@@ -83,9 +83,9 @@ Keep all of these in one config file.
 | Glide fall clamp | 2 m/s | |
 | GA range / speed / cooldown | 30 m / 20 m/s / 1.5 s | sources give speeds of 17-25 m/s |
 | GA start acceleration | high | reaches full speed in a few frames [HYP] |
-| GA end window, camera blend w_max | MEASURE | see 6.1 |
+| GA end window | from about 7 m/s until landing | air control, see 6.1 [measured] |
 | GA arrival linger | 0.3 s | GA stays active after arrival [SITE] |
-| Crouch / uncrouch velocity | MEASURE | see 5.1 |
+| Crouch | 0.44 m lower, easing at 28/s | see 5.1 [measured] |
 | Launch speed range, cancel residual k_cancel, wall restitution | MEASURE | |
 | Beam range, LOS-loss grace | 15 m, 1.5 s | grace [SITE] |
 | GA buffer | while GA is held | GA starts the first tick a target and the cooldown allow (6.1) [USER] |
@@ -97,8 +97,7 @@ Keep all of these in one config file.
 - 3D kinematic capsule, collide-and-slide against 3D geometry. You own the velocity vector; each phase
   requests a desired velocity and the player accelerates toward it with a per-phase limit.
 - **Fixed-timestep sim, decoupled from rendering.** Render at the display rate and interpolate between the
-  last two sim states. Some behaviour depends on tick granularity (for example the crouch velocity lasting a
-  tick or two in 5.1), so the sim rate is a constant of the game and must not follow the monitor. If
+  last two sim states. Some behaviour depends on tick granularity, so the sim rate is a constant of the game and must not follow the monitor. If
   measurement shows the original behaves according to its own tick rate, pick yours to match.
 - **Timing windows (tech windows) are in milliseconds**, so feel is identical at any display
   rate.
@@ -145,8 +144,8 @@ collision shape must be exactly the shape the player sees.
 
 1. Read timestamped input events (sub-frame times from the event timestamp, not polled key states) and
    resolve them in timestamp order. Never reorder events that arrive in the same buffer window.
-2. Apply crouch and uncrouch velocity (5.1).
-3. Update GA: start, end window, arrival, cancel, expiry. GA start reads the velocity from step 2.
+2. Ease the crouch height (5.1).
+3. Update GA: start, end window, arrival, cancel, expiry. GA start reads the motion from step 2.
 4. Compute desired velocity for the current phase.
 5. Integrate: accelerate, apply gravity, apply the glide clamp.
 6. Move and collide.
@@ -157,15 +156,21 @@ collision shape must be exactly the shape the player sees.
 "A slightly before B" techs (crouch before GA, GA release before jump) need no detection code. The
 second event simply sees the state the first one left behind.
 
-### 5.1 Crouch is velocity
+### 5.1 Crouch
 
-- Crouch press sets `vel.y = min(vel.y, -c_down)`. Uncrouch sets `vel.y = max(vel.y, +c_up)`. [USER]
-- No crouching in the air. A crouch press in the air does nothing, except during GA (or its launch grace)
-  where it is the superjump (6.3). Crouch velocity therefore only comes from the ground. [USER]
-- GA does not read crouch state. It starts from whatever velocity the player has (6.1).
-- Ground contact removes the impulse a tick or two later, so GA only inherits it if it starts in the same
-  tick or the next. That creates the short "crouch slightly first" window with no timer. [HYP]
-- The capsule also shrinks and grows with crouch for collision, which is a separate effect.
+- Holding crouch on the ground eases the capsule height down 0.44 m (28/s, so about 0.1 s); letting go eases it
+  back up if there is room. The feet stay put and the velocity never changes. [measured]
+- No crouching in the air. In GA, crouch is the superjump (6.3). [USER]
+- **The body keeps the motion it had when GA starts.** While the height eases, the body is moving down (or
+  up). GA carries that speed along until it stops pulling: the body is displaced by it every tick, on top of
+  the velocity. The velocity itself doesn't include it. [measured: drift = the easing speed at GA start]
+- That one rule gives:
+  - Crouch GA: crouch and GA nearly together. The body keeps sinking, so the flight is pressed onto the ground
+    and passes under things like doorframes. GA steers ever more steeply up at its stop, so it ends in a hop.
+  - GA from a settled crouch: the height no longer moves, so it flies like a plain GA.
+  - Reverse crouch GA: stand up and GA nearly together. The flight is lifted, then comes down steeply.
+  - There is no timing window constant: the effect fades with the easing.
+- A pulling GA keeps the stance it started in, so the camera stays low for the whole crouch GA. [USER]
 
 ### 5.2 Landing jump (bunnyhop)
 
@@ -188,15 +193,18 @@ second event simply sees the state the first one left behind.
 - Start: GA key down, valid target, cooldown ready, and a GA left in this section (10). Latch the target.
 - GA buffer: while the GA key stays held, GA starts on the first tick a target is under the crosshair and
   the cooldown allows it. Releasing the key drops the buffered GA. [USER]
-- GA blends from the player's current velocity toward the flight direction. This is why crouch GA
-  (downward velocity), Walking Slant Jump (stepping down) and Reverse Crouch GA (upward velocity from
-  uncrouch) all change the path with no extra rules. [SITE, USER]
-- Main phase: steer toward the target with high acceleration. The direction ignores the camera. [USER]
-- End window: in the last part of the flight, where the player moves downward, the direction blends toward
-  the camera forward: `dir = normalize(lerp(dir_to_target, camera_forward, w))`, w ramping from 0 to
-  w_max. [USER] This is the dip that late slingshot and late superjump exploit. [SITE]
-- Held movement keys nudge the player sideways during and after GA. [SITE]
-- Arrival: stop just short of the target; GA stays active for the linger while the bar drains.
+- GA blends from the player's current velocity toward the flight direction, and carries along the motion of a
+  crouch in progress (5.1). [SITE, measured]
+- While GA pulls, it steers toward the target with high acceleration. The direction ignores the camera and the
+  movement keys. [USER, measured]
+- End window: once GA stops pulling, the player falls and keeps about 7 m/s, with GA still active. This is the
+  dip that late slingshot and late superjump exploit. [SITE] The movement keys turn the flight relative to the
+  camera with the normal air control, so holding forward and looking to the side bends the end of a GA. It
+  bends only sideways, never up or down. [USER, measured]
+- GA flies to a fixed point 2.8 m short of the target and steers at that point from wherever it is. The speed is
+  `min(17, a + 2.5 * distance left)`, where the arrival speed `a` is 7 m/s flying level and 5 m/s straight up or
+  down. A crouch GA ends going up, so its hop always peaks near 1.2 m. [measured]
+- Arrival: GA stops pulling at that point, or when it gets no closer; GA stays active for the linger while the bar drains.
 - GA ends on key release, linger expiry, or a launch action. Cooldown starts when it ends.
 - Flight is blocked by collision. If an obstacle blocks it, the player stays in GA pushing against it.
 
@@ -243,7 +251,7 @@ Y = falls out of the rules, L = likely but needs tuning, D = needs a designed ru
 | Cancel GA Slingshot / Superjump | event order + cancel residual | L |
 | Bunnyhop, GA Cancel Bhop | landing jump (5.2) | Y |
 | Pseudo Bunnyhop, Bhop Reset | sling velocity into a landing jump; touching a safe surface stores the bhop again (5.2) | Y |
-| Crouch GA (bhop / sling / sj), Walking Slant Jump, Reverse Crouch GA | crouch velocity inherited by GA | Y |
+| Crouch GA (bhop / sling / sj), Walking Slant Jump, Reverse Crouch GA | motion of the crouch carried into GA (5.1) | Y |
 | Propjump, Beamless Propjump | beam/latch + blocked flight + charge over time | L |
 | Instant Superjump | very short GA + cancel residual, target above | L / D |
 | Wall Bounce, Roll | collision response against exact edges and corners | L, Y |
@@ -266,11 +274,13 @@ difficulty (hard techs narrow, easy techs wide). Scripts use the same input form
 ```
 slingshot_basic:        GA to a raised crystal across a gap, JUMP at t=0.45, hold GA -> lands on the checkpoint.
 cancel_order:           GA up then JUMP (2 frames) vs JUMP then GA up -> clearly different distances.
-crouch_ga_farther:      CROUCH then GA vs plain GA -> farther flight, arrives lower.
-crouch_window:          sweep delay between CROUCH and GA from -3 to +6 frames -> extra distance only in a short window.
-uncrouch_ga_up:         release CROUCH and press GA in the same tick -> higher initial GA vertical velocity.
+crouch_moves_nothing:   CROUCH and release on the ground -> the feet and velocity never move, only the eyes.
+crouch_ga_matches_overwatch: the recorded spot, CROUCH then GA -> skims the floor, then hops to about 1.2 m.
+crouch_window:          sweep the delay between CROUCH and GA -> the effect fades out; a settled crouch does nothing.
+reverse_crouch_ga:      release CROUCH then GA -> flies higher than a plain GA.
+crouch_ga_under_doorframe: a low beam blocks a plain GA, a crouch GA passes under it.
 slant_jump_eq_crouch:   step down while pressing GA -> trajectory close to crouch GA.
-camera_end_window:      look sideways/up early in the flight (no effect) vs inside the end window (changes the end path).
+camera_end_window:      hold FORWARD and look away while GA pulls (no effect) vs after it stops (turns sideways, never up/down).
 late_sling_gain:        JUMP at several points in the final part of the flight -> launch peaks inside the end window.
 bunnyhop_speed:         walk off a ledge, hold JUMP through landing -> horizontal speed after >= 0.9 * before.
 propjump_height:        beam click, GA into a wall, CROUCH on contact -> large vertical gain, charge > 0 on contact.
@@ -289,12 +299,10 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 1. Normal jump: g and jump velocity.
 2. Plain GA at 5, 10, 20 and 30 m: speed profile, total time, the arrival dip.
-3. Camera held at different pitches and yaws only during the last part of the flight: where the end window
-   starts, how the blend ramps, w_max.
-4. Vertical velocity on the tick of crouch press and release, on the ground and in the air: c_down, c_up.
-   Open question: a true impulse, or the capsule center moving and producing velocity from the position
-   change. Both pass the same tests.
-5. Sweep the crouch-to-GA delay: the impulse lifetime, which also informs the sim rate.
+3. Camera turned during the last part of the flight. Done with forward held: no effect until GA stops pulling,
+   then normal air control (6.1). With no movement key held the camera does nothing. [USER]
+4. Crouch press and release on the ground. Done: no velocity, the body moves instead (5.1).
+5. Sweep the crouch-to-GA delay. Done: the effect fades with the height easing (5.1).
 6. Crouch GA vs plain GA at equal distances, and blocked GA: time-based vs distance-based charge.
 7. Slingshot and superjump at several charge levels: launch speeds and the curve.
 8. Velocity just before and after releasing GA: k_cancel and the minimum residual.
@@ -399,7 +407,7 @@ players as GA targets (a gameplay change that needs its own design, since in the
 
 ## 13. Build order
 
-1. Level records that generate both mesh and collider; controller, tick order, crouch velocity, landing
+1. Level records that generate both mesh and collider; controller, tick order, crouch, landing
    jump; sim as a pure step with an input log.
 2. GA flight, targeting, charge, hold/release, end window.
 3. Cancel residual and event ordering.

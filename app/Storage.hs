@@ -23,12 +23,12 @@ data Settings = Settings
 
 -- | The stored settings, if present and readable.
 loadSettings :: IO (Maybe Settings)
-loadSettings = (readMaybe . unwords . withoutPriority . words . fromMisoString =<<) <$> getItem "mparkour.settings"
+loadSettings = (readMaybe . unwords . withoutRemoved . words . fromMisoString =<<) <$> getItem "mparkour.settings"
   where
-    -- Settings saved before the GA target priority was removed still have it.
-    withoutPriority = \case
-      "priority" : "=" : _ : rest -> rest
-      w : rest -> w : withoutPriority rest
+    -- Settings saved by older versions still have fields that are gone now.
+    withoutRemoved = \case
+      field : "=" : _ : rest | field `elem` ["priority", "gcEndWindow", "gcEndBlend"] -> withoutRemoved rest
+      w : rest -> w : withoutRemoved rest
       [] -> []
 
 saveSettings :: Settings -> IO ()

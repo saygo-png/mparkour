@@ -19,7 +19,8 @@ tickMs = 1000 / simRate
 playerRadius, standHeight, crouchHeight, eyeBelowTop :: Double
 playerRadius = 0.5
 standHeight = 1.8
-crouchHeight = 1.2
+-- Crouching lowers the eyes by 0.44 m. [measured]
+crouchHeight = standHeight - 0.44
 eyeBelowTop = 0.15
 
 -- * Ground and air movement
@@ -54,10 +55,9 @@ glideFallSpeed = 2
 glideEase :: Double
 glideEase = 20
 
--- | Crouch and uncrouch vertical velocities (5.1).
-crouchDownVel, crouchUpVel :: Double
-crouchDownVel = 6
-crouchUpVel = 4
+-- | How fast the height eases between standing and crouched (per second). [measured]
+crouchEase :: Double
+crouchEase = 28
 
 -- * Collision
 
@@ -86,20 +86,35 @@ gaAccel = 400
 
 gaCooldown = 1.5
 
--- | Ease-out near the target: speed is @min gaSpeed (gaEase * distance)@.
+-- | Ease-out: the speed is @min gaSpeed (gaRelease + gaEase * distance left)@,
+-- less when it ends steeply ('gaSteepRelease').
+-- GA stops @gaRelease / gaEase@ metres short of the crystal. [measured]
 gaEase = 2.5
 
--- | Below this eased speed GA stops pulling (the dip).
+-- | The speed on arrival, where GA stops pulling (the dip). [measured]
 gaRelease = 7
+
+-- | GA has arrived this close to its stop. [measured]
+gaArrival :: Double
+gaArrival = 0.05
+
+-- | The arrival speed of a GA that ends straight up or down, where a level one
+-- has 'gaRelease'. A crouch GA ends that way. [measured]
+gaSteepRelease :: Double
+gaSteepRelease = 5
+
+-- | Near its stop, a GA that closes in slower than this (m/s) has arrived too.
+gaStall :: Double
+gaStall = 1
+
+-- | A GA this young is still getting up to speed, so stalling doesn't
+-- end it yet.
+gaSettle :: Double
+gaSettle = 0.1
 
 -- | Cosine of the half angle of the facing cone.
 facingCosine :: Double
 facingCosine = cos (20 * pi / 180)
-
--- | End window: near arrival the flight blends toward the camera forward.
-endWindowDistance, endWindowMaxBlend :: Double
-endWindowDistance = 7
-endWindowMaxBlend = 0.4
 
 -- | Charge per second while GA is active.
 chargeRate :: Double
