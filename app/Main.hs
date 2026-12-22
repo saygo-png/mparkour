@@ -31,7 +31,7 @@ import Miso.Html.Element qualified as Html
 import Miso.Html.Event
 import Miso.Html.Property
 import Miso.String (MisoString, fromMisoString, ms)
-import Mparkour.Config (gaCooldown, glideFallSpeed, tickMs)
+import Mparkour.Config (gaCooldown, glideFallSpeed, tickDt, tickMs)
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
@@ -63,6 +63,8 @@ data Model = Model
   , best :: Maybe Double
   , mapName :: MisoString
   , sounds :: [Sound]
+  , walked :: Double
+  -- ^ Metres walked since the last footstep.
   , curve :: GaCurve
   , course :: Course
   , mapError :: Maybe MisoString
@@ -106,6 +108,7 @@ initialModel level name saved bestTime =
     , best = bestTime
     , mapName = name
     , sounds = []
+    , walked = 0
     , curve = maybe defaultGaCurve (.curve) saved
     , course = Course 0 level
     , mapError = Nothing
@@ -186,6 +189,7 @@ runTicks m0 = finish (go m0 (0 :: Int))
       | otherwise =
           let (now, later) = partition ((< tickEnd m) . (.evTime)) m.pending
               next = tickPlayer (levelOf m) now m.cur
+              (walked, steps) = walk m.walked next
            in go
                 m
                   { prev = m.cur
@@ -193,7 +197,8 @@ runTicks m0 = finish (go m0 (0 :: Int))
                   , simTick = m.simTick + 1
                   , pending = later
                   , inputLog = reverse now ++ m.inputLog
-                  , sounds = m.sounds ++ soundsOf m.cur next
+                  , sounds = m.sounds ++ soundsOf m.cur next ++ steps
+                  , walked
                   }
                 (n + 1)
     finish m =
@@ -228,6 +233,19 @@ soundsOf before after
         ++ [GaStart | isNothing before.ga, isJust after.ga]
         ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
         ++ [CheckpointReached | after.checkpoint > before.checkpoint]
+
+-- | One tick of walking: the metres since the last footstep, and a footstep
+-- when they make a stride. Standing still or leaving the ground leaves half a
+-- stride, so that the first step comes soon after setting off.
+walk :: Double -> PlayerState -> (Double, [Sound])
+walk walked p
+  | not p.grounded || isJust p.ga || speed < 0.5 = (stride / 2, [])
+  | walked' < stride = (walked', [])
+  | otherwise = (walked' - stride, [Footstep volume])
+  where
+    speed = norm (horizontal p.vel)
+    walked' = walked + speed * tickDt
+    (stride, volume) = if p.crouched then (1.5, 0.15) else (2, 0.3)
 
 gliding :: PlayerState -> Bool
 gliding p = Set.member Jump p.held && not p.grounded && isNothing p.ga && p.vel.y <= 1e-6 - glideFallSpeed
