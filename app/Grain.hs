@@ -24,6 +24,7 @@ module Grain (
 
 import Control.Monad (unless)
 import Data.Bits (shiftR, (.&.))
+import Data.Fixed (mod')
 import Data.List (intercalate, sortOn, tails)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Miso.DSL (JSVal, isUndefined, jsg, setField, (!))
@@ -75,9 +76,7 @@ scattering = define ["GRAIN_SCATTERS" := True]
 -- shimmer. Three.js ignores a sprite's depth, so it can carry the time to the
 -- shader: from 1 to 2 over 64 seconds, then again.
 twinkle :: Double -> Double
-twinkle seconds = 1 + (t - fromIntegral (floor t :: Int))
-  where
-    t = seconds / 64
+twinkle seconds = 1 + (seconds / 64) `mod'` 1
 
 -- | Also draws its light and shade as noise: mixes of two colours of a palette
 -- that come closest to the material's own colour at every brightness.

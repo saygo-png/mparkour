@@ -3,7 +3,6 @@
 module Mparkour.Level (
   Material (..),
   Solid (..),
-  solid,
   Crystal (..),
   Turn (..),
   Checkpoint (..),
@@ -14,7 +13,7 @@ module Mparkour.Level (
   OrbKind (..),
   Orb (..),
   Level (..),
-  crystalShape,
+  crystalPoly,
 ) where
 
 import Mparkour.Config
@@ -30,13 +29,9 @@ data Material
   deriving stock (Show, Eq, Enum, Bounded)
 
 data Solid = Solid
-  { shape :: Shape
-  , material :: Material
+  { material :: Material
   , poly :: Poly
   }
-
-solid :: Material -> Shape -> Solid
-solid m s = Solid{shape = s, material = m, poly = shapePoly s}
 
 -- | A place where the crystal can be. Each player has one crystal, the only GA
 -- target, which moves between these ('Mparkour.Sim.activeCrystals'). It has no
@@ -56,8 +51,9 @@ data Turn = Turn
   }
   deriving stock (Show, Eq, Ord)
 
-crystalShape :: Vec -> Shape
-crystalShape centre = Diamond centre 0.45 0.75
+-- | What a crystal looks like, around its place.
+crystalPoly :: Poly
+crystalPoly = diamondPoly 0.45 0.75
 
 -- | A flat circle on the ground: safe to stand in; the next one is reached by standing in it.
 data Checkpoint = Checkpoint
@@ -102,7 +98,7 @@ defaultGaCurve =
     }
 
 data OrbKind
-  = -- | Resets the GA cooldown.
+  = -- | Gives a GA back and resets the cooldown.
     Refresh
   | -- | Must be collected before checkpoint n counts.
     RequiredFor Int

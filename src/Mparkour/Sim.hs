@@ -147,62 +147,58 @@ data GameState = GameState
   deriving stock (Show, Eq)
 
 newPlayer :: Level -> PlayerState
-newPlayer level =
-  respawn
-    level
-    PlayerState
-      { pos = 0
-      , vel = 0
-      , yaw = 0
-      , pitch = 0
-      , held = Set.empty
-      , grounded = False
-      , slipping = False
-      , crouched = False
-      , height = standHeight
-      , heightVel = 0
-      , ga = Nothing
-      , cooldown = 0
-      , launchHeld = False
-      , bhopStored = False
-      , beam = Nothing
-      , gaArmed = False
-      , gaLeft = Unlimited
-      , checkpoint = 0
-      , collected = Set.empty
-      , ticks = 0
-      , finishedAt = Nothing
-      , deaths = 0
-      , orbNotice = Nothing
-      }
+newPlayer level = respawn level unplaced
+
+-- | A player at the start of a run, before 'respawn' puts them on the course.
+unplaced :: PlayerState
+unplaced =
+  PlayerState
+    { pos = 0
+    , vel = 0
+    , yaw = 0
+    , pitch = 0
+    , held = Set.empty
+    , grounded = False
+    , slipping = False
+    , crouched = False
+    , height = standHeight
+    , heightVel = 0
+    , ga = Nothing
+    , cooldown = 0
+    , launchHeld = False
+    , bhopStored = False
+    , beam = Nothing
+    , gaArmed = False
+    , gaLeft = Unlimited
+    , checkpoint = 0
+    , collected = Set.empty
+    , ticks = 0
+    , finishedAt = Nothing
+    , deaths = 0
+    , orbNotice = Nothing
+    }
 
 -- | A new game with a number of players.
 newGame :: Level -> Int -> GameState
 newGame level n = GameState{tick = 0, players = replicate n (newPlayer level)}
 
--- | Back to the current checkpoint, with GA state and cooldown reset. Before
--- the first checkpoint this also restarts the timer.
+-- | Back to the current checkpoint. Only the look, the held keys and the run's
+-- progress stay. In the first section the timer restarts too.
 respawn :: Level -> PlayerState -> PlayerState
 respawn level p = case level.checkpoints !? p.checkpoint of
   Nothing -> p
   Just cp ->
-    p
+    unplaced
       { pos = cp.cpCentre
-      , vel = 0
-      , grounded = False
-      , slipping = False
-      , crouched = False
-      , height = standHeight
-      , heightVel = 0
-      , ga = Nothing
-      , cooldown = 0
-      , launchHeld = False
-      , bhopStored = False
-      , beam = Nothing
-      , gaArmed = False
+      , yaw = p.yaw
+      , pitch = p.pitch
+      , held = p.held
       , gaLeft = if isJust p.finishedAt then Unlimited else cp.cpGa
-      , collected = Set.empty
+      , checkpoint = p.checkpoint
       , ticks = if p.checkpoint == 0 && isNothing p.finishedAt then 0 else p.ticks
+      , finishedAt = p.finishedAt
+      , deaths = p.deaths
+      , orbNotice = p.orbNotice
       }
 
 -- * Queries
@@ -249,7 +245,11 @@ activeCrystals level p
   | isJust p.finishedAt = map (.crystalPos) level.crystals
   | otherwise = map (.crystalPos) . take 1 $ sortOn (Down . (.crystalTurn)) [c | c <- level.crystals, c.crystalTurn <= now]
   where
-    now = Turn p.checkpoint (length [() | (i, o) <- zip [0 ..] level.orbs, o.orbKind == Refresh, Set.member i p.collected])
+    now = Turn p.checkpoint (length (Set.intersection (orbsWhere (== Refresh) level) p.collected))
+
+-- | The orbs of some kinds, by their places in the level's list.
+orbsWhere :: (OrbKind -> Bool) -> Level -> Set Int
+orbsWhere wanted level = Set.fromDistinctAscList [i | (i, o) <- zip [0 ..] level.orbs, wanted o.orbKind]
 
 -- | Nothing solid between two points.
 lineOfSight :: Level -> Vec -> Vec -> Bool
@@ -340,11 +340,6 @@ applyEvent level p0 e = case e.evKind of
   where
     p = p0{yaw = e.evYaw, pitch = e.evPitch}
 
-launchCharge :: PlayerState -> Maybe Double
-launchCharge p = case p.ga of
-  Just g -> Just g.gaCharge
-  Nothing -> Nothing
-
 -- | Ends GA with a launch velocity.
 launch :: Vec -> PlayerState -> PlayerState
 launch v p =
@@ -361,13 +356,13 @@ press :: Level -> Action -> PlayerState -> PlayerState
 press level a p = case a of
   Jump
     -- Slingshot (6.3).
-    | Just c <- launchCharge p -> launch (lerp slingMin slingMax c *^ slingDir p) p
+    | Just g <- p.ga -> launch (lerp slingMin slingMax g.gaCharge *^ slingDir p) p
     | p.grounded -> p{vel = withY jumpVelocity (horizontal p.vel), grounded = False, bhopStored = False}
     -- In the air, jump only glides (while held).
     | otherwise -> p
   Crouch
     -- Superjump (6.3): straight up.
-    | Just c <- launchCharge p -> launch (lerp superjumpMin superjumpMax c *^ up) p
+    | Just g <- p.ga -> launch (lerp superjumpMin superjumpMax g.gaCharge *^ up) p
     -- Otherwise 'easeHeight' reads it from 'held'.
     | otherwise -> p
   GA -> p{gaArmed = isNothing p.ga}
@@ -377,23 +372,11 @@ press level a p = case a of
   StrafeLeft -> p
   StrafeRight -> p
 
+-- | Letting go of GA cancels it (6.3). The other keys only matter while held.
 release :: Action -> PlayerState -> PlayerState
-release a p = case a of
-  GA
-    | Just _ <- p.ga -> cancelGa p{gaArmed = False}
-    | p.launchHeld -> p{launchHeld = False, gaArmed = False}
-    | otherwise -> p{gaArmed = False}
-  Crouch -> p
-  Forward -> p
-  Back -> p
-  StrafeLeft -> p
-  StrafeRight -> p
-  Jump -> p
-  Beam -> p
-
--- | Cancel GA (6.3): the player keeps their velocity.
-cancelGa :: PlayerState -> PlayerState
-cancelGa p = p{ga = Nothing, cooldown = gaCooldown}
+release a p
+  | a == GA = endGa p{gaArmed = False, launchHeld = False}
+  | otherwise = p
 
 -- | Crouches while the key is held on the ground, stands up if there is room,
 -- and eases the height (5.1). A pulling GA keeps the stance it started in.
@@ -428,8 +411,11 @@ updateGa level p = case p.ga of
     | otherwise -> p
   Just g -> fly level g p
 
+-- | Ends an active GA. The player keeps their velocity.
 endGa :: PlayerState -> PlayerState
-endGa p = p{ga = Nothing, cooldown = gaCooldown}
+endGa p
+  | isJust p.ga = p{ga = Nothing, cooldown = gaCooldown}
+  | otherwise = p
 
 fly :: Level -> Ga -> PlayerState -> PlayerState
 fly level g p
@@ -592,11 +578,8 @@ triggers level onGround p
   | not onGround = (withOrbs, False)
   | reached <- reachCheckpoint withOrbs, reached.checkpoint /= p.checkpoint = (reached{orbNotice = Nothing}, False)
   | Just notice <- missingOrbs withOrbs = (withOrbs{orbNotice = Just notice}, True)
-  | any (inCircle p.pos) (drop p.checkpoint level.checkpoints) = (withOrbs, False)
-  -- Ground during GA doesn't reset.
-  | isJust p.ga = (withOrbs, False)
-  | bhopReady p = (withOrbs, False)
-  | otherwise = (withOrbs, True)
+  -- Outside the circles the ground kills, but not during a GA or on a landing jump.
+  | otherwise = (withOrbs, not (any (inCircle p.pos) (drop p.checkpoint level.checkpoints) || isJust p.ga || bhopReady p))
   where
     withOrbs = foldl' takeOrb p (zip [0 ..] level.orbs)
     cap = capsule p
@@ -605,23 +588,23 @@ triggers level onGround p
       | otherwise = case o.orbKind of
           Refresh -> q{collected = Set.insert i q.collected, cooldown = 0, gaLeft = addUses 1 q.gaLeft}
           RequiredFor _ -> q{collected = Set.insert i q.collected}
-    requiredFor q = [i | (i, o) <- zip [0 ..] level.orbs, o.orbKind == RequiredFor (q.checkpoint + 1)]
+    requiredFor q = orbsWhere (== RequiredFor (q.checkpoint + 1)) level
     missingOrbs q
       | Just cp <- level.checkpoints !? (q.checkpoint + 1)
       , inCircle q.pos cp
       , need <- requiredFor q
-      , have <- length (filter (`Set.member` q.collected) need)
+      , have <- length (Set.intersection need q.collected)
       , have < length need =
           Just OrbNotice{orbsHave = have, orbsNeed = length need, noticeLeft = orbNoticeTime}
       | otherwise = Nothing
     reachCheckpoint q
       | Just cp <- level.checkpoints !? next
       , inCircle q.pos cp
-      , all (`Set.member` q.collected) (requiredFor q) =
+      , requiredFor q `Set.isSubsetOf` q.collected =
           q
             { checkpoint = next
             , gaLeft = if finishing then Unlimited else cp.cpGa
-            , collected = Set.fromList [i | (i, o) <- zip [0 ..] level.orbs, Set.member i q.collected, laterRequirement o.orbKind]
+            , collected = Set.intersection (orbsWhere laterRequirement level) q.collected
             , finishedAt = if finishing then Just q.ticks else q.finishedAt
             }
       | otherwise = q
@@ -640,13 +623,11 @@ landingJump :: PlayerState -> PlayerState -> PlayerState
 landingJump before after
   | before.grounded || not after.grounded = after
   | bhopReady after =
-      after
+      (endGa after)
         { vel = withY jumpVelocity after.vel
         , grounded = False
         , slipping = False
         , bhopStored = False
-        , ga = Nothing
-        , cooldown = if isJust after.ga then gaCooldown else after.cooldown
         }
   | otherwise = after
 

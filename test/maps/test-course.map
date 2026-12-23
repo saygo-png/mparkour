@@ -4,7 +4,7 @@
 // entity 0
 {
 "classname" "worldspawn"
-"name" "Old course"
+"name" "Test course"
 // brush 0
 {
 ( -4800 -3520 -32 ) ( -4800 11200 0 ) ( -4800 -3520 0 ) mparkour/ground 0 0 0 1 1

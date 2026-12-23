@@ -16,6 +16,8 @@ import Control.Exception (evaluate)
 import Control.Monad (forM, forM_, guard, unless, when)
 import Data.Fixed (mod')
 import Data.IORef
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
 import Miso.DSL (JSVal, jsg, setField, toJSVal, (!))
 import Miso.String (MisoString)
@@ -52,25 +54,29 @@ data Synth = Synth
   { ctx :: JSVal
   , master :: JSVal
   , noise :: JSVal
-  , caw :: IORef (Maybe JSVal)
-  -- ^ The orb sound, once loaded.
-  , steps :: IORef (Maybe JSVal)
-  -- ^ The footsteps, once loaded: 'stepCount' of them, 'stepLength' seconds each.
-  , choir :: IORef (Maybe JSVal)
-  -- ^ The finish sound, once loaded.
-  , checkpoint :: IORef (Maybe JSVal)
-  , gaSample :: IORef (Maybe JSVal)
-  , launch :: IORef (Maybe JSVal)
-  , launchFull :: IORef (Maybe JSVal)
-  , bhop :: IORef (Maybe JSVal)
-  -- ^ The GA sound, once loaded.
-  , glideLoop :: IORef (Maybe JSVal)
-  -- ^ The glide sound, once loaded.
+  , samples :: IORef (Map Sample JSVal)
+  -- ^ The recorded sounds that have loaded.
   , flight :: IORef (Maybe Flight)
-  , glideAt :: IORef Double
-  -- ^ How far into its loop the glide sound was when it last stopped (s).
-  , glide :: IORef (Maybe Glide)
+  , glide :: IORef Glide
   }
+
+-- | A recorded sound.
+data Sample = Caw | Steps | Choir | Checkpoint | Ga | LaunchPart | LaunchFull | BhopNote | GlideLoop
+  deriving stock (Eq, Ord)
+
+-- | Their files in web/sounds.
+sampleFiles :: [(Sample, MisoString)]
+sampleFiles =
+  [ (Caw, "crow_caw.wav")
+  , (Steps, "footsteps.wav")
+  , (Choir, "lun.mp3")
+  , (Checkpoint, "checkpoint.mp3")
+  , (Ga, "ga.wav")
+  , (LaunchPart, "launch.wav")
+  , (LaunchFull, "launch_full.wav")
+  , (BhopNote, "bhop.wav")
+  , (GlideLoop, "glide.mp3")
+  ]
 
 -- | The GA sound that is playing.
 data Flight = Flight
@@ -80,15 +86,18 @@ data Flight = Flight
   -- ^ The bar's charge at the last frame.
   }
 
--- | The glide sound that is playing.
-data Glide = Glide
-  { volume :: JSVal
-  , source :: JSVal
-  , began :: Double
-  -- ^ When the loop would have started, to be where it is now.
-  , silentAt :: Maybe Double
-  -- ^ When it has faded out, if it is fading out.
-  }
+-- | The glide sound.
+data Glide
+  = -- | How far into its loop it was when it last stopped (s).
+    Silent Double
+  | Gliding
+      { volume :: JSVal
+      , source :: JSVal
+      , began :: Double
+      -- ^ When the loop would have started, to be where it is now.
+      , silentAt :: Maybe Double
+      -- ^ When it has faded out, if it is fading out.
+      }
 
 new :: IO Audio
 new = Audio <$> newIORef Nothing
@@ -109,29 +118,16 @@ makeSynth = do
   master <- gainNode ctx 0.5
   connect master =<< ctx ! "destination"
   noise <- noiseBuffer ctx
-  caw <- loadSample ctx "sounds/crow_caw.wav"
-  steps <- loadSample ctx "sounds/footsteps.wav"
-  choir <- loadSample ctx "sounds/lun.mp3"
-  checkpoint <- loadSample ctx "sounds/checkpoint.mp3"
-  gaSample <- loadSample ctx "sounds/ga.wav"
-  launch <- loadSample ctx "sounds/launch.wav"
-  launchFull <- loadSample ctx "sounds/launch_full.wav"
-  bhop <- loadSample ctx "sounds/bhop.wav"
-  glideLoop <- loadSample ctx "sounds/glide.mp3"
-  Synth ctx master noise caw steps choir checkpoint gaSample launch launchFull bhop glideLoop <$> newIORef Nothing <*> newIORef 0 <*> newIORef Nothing
-
--- | Loads a sound file in the background; empty until it has loaded.
-loadSample :: JSVal -> MisoString -> IO (IORef (Maybe JSVal))
-loadSample ctx url = do
-  sample <- newIORef Nothing
-  background $ do
-    response <- await =<< call (jsg "window") "fetch" [url]
+  samples <- newIORef Map.empty
+  forM_ sampleFiles $ \(sample, file) -> background $ do
+    response <- await =<< call (jsg "window") "fetch" ["sounds/" <> file]
     ok <- get response "ok"
     when ok $ do
       bytes <- await =<< call response "arrayBuffer" ()
       -- `await` is lazy: without `evaluate`, playing a sound too early would wait for it, and stop the game.
-      writeIORef sample . Just =<< evaluate =<< await =<< call ctx "decodeAudioData" [bytes]
-  pure sample
+      loaded <- evaluate =<< await =<< call ctx "decodeAudioData" [bytes]
+      modifyIORef' samples (Map.insert sample loaded)
+  Synth ctx master noise samples <$> newIORef Nothing <*> newIORef (Silent 0)
 
 stepCount :: Int
 stepCount = 5
@@ -147,30 +143,25 @@ play (Audio ref) sound = readIORef ref >>= mapM_ go
     go s = case sound of
       Land speed -> do
         let k = min 1 (speed / 14)
-        tone s "sine" 140 45 0.12 (0.25 + 0.45 * k) 0
+        tone s "sine" 140 45 0.12 (0.25 + 0.45 * k)
         noiseBurst s (0.08 + 0.08 * k) (500 + 1500 * k) (0.15 + 0.35 * k)
-      Footstep volume -> do
-        steps <- readIORef s.steps
-        forM_ steps $ \buf -> do
-          -- A random step at a random pitch, so that walking doesn't sound like a loop.
-          i <- randomRIO (0, stepCount - 1)
-          src <- sampleSource s buf =<< gainNode s.ctx volume
-          setParam src "playbackRate" =<< randomRIO (0.9, 1.1)
-          call_ src "start" (0 :: Double, fromIntegral i * stepLength, stepLength)
+      Footstep volume -> withSample s Steps $ \buf -> do
+        -- A random step at a random pitch, so that walking doesn't sound like a loop.
+        i <- randomRIO (0, stepCount - 1)
+        src <- sampleSource s buf =<< gainNode s.ctx volume
+        setParam src "playbackRate" =<< randomRIO (0.9, 1.1)
+        call_ src "start" (0 :: Double, fromIntegral i * stepLength, stepLength)
       Launch charge -> do
         t <- now s
         playing <- readIORef s.flight
         forM_ playing $ \f -> endFlight t f 1.26 0.3
         writeIORef s.flight Nothing
-        if charge >= 1
-          then playSample s s.launchFull 0.55 (pure ())
-          else playSample s s.launch (0.35 + 0.35 * charge) (pure ())
-      Bhop -> playSample s s.bhop 0.6 (pure ())
-      -- Until the caw loads, the orb beeps.
-      OrbPickup -> playSample s s.caw 0.8 (tone s "square" 900 600 0.12 0.1 0)
-      CheckpointReached -> playSample s s.checkpoint 0.8 (pure ())
-      CourseFinished -> playSample s s.choir 0.4 (pure ())
-      Death -> tone s "sawtooth" 300 60 0.35 0.12 0
+        if charge >= 1 then playSample s LaunchFull 0.55 else playSample s LaunchPart (0.35 + 0.35 * charge)
+      Bhop -> playSample s BhopNote 0.6
+      OrbPickup -> playSample s Caw 0.8
+      CheckpointReached -> playSample s Checkpoint 0.8
+      CourseFinished -> playSample s Choir 0.4
+      Death -> tone s "sawtooth" 300 60 0.35 0.12
 
 -- | The GA sound, for the bar's charge while GA is active: a choir that swells as
 -- the bar fills, then blooms into a steady chord (web/sounds/ga.wav, CC BY-NC 4.0
@@ -193,7 +184,7 @@ setGa (Audio ref) active = readIORef ref >>= mapM_ go
         Just f -> pure (Just f)
         Nothing -> maybe (pure Nothing) (start s t) active
     start s t charge = do
-      loaded <- readIORef s.gaSample
+      loaded <- Map.lookup Ga <$> readIORef s.samples
       forM loaded $ \buf -> do
         g <- gainNode s.ctx 0
         source <- sampleSource s buf g
@@ -255,34 +246,30 @@ setGlide (Audio ref) on = readIORef ref >>= mapM_ go
   where
     go s = do
       t <- now s
-      playing <- readIORef s.glide
-      case playing of
-        Nothing -> when on $ do
-          loaded <- readIORef s.glideLoop
-          forM_ loaded $ \buf -> do
-            at <- readIORef s.glideAt
-            g <- gainNode s.ctx 0
-            source <- sampleSource s buf g
-            setField source "loop" True
-            setField source "loopStart" glideLoopStart
-            setField source "loopEnd" (glideLoopStart + glideLoopLength)
-            call_ source "start" (t, glideLoopStart + at)
-            volume <- g ! "gain"
-            fade volume t 1.5 0.35
-            writeIORef s.glide (Just Glide{volume, source, began = t - at, silentAt = Nothing})
-        Just g -> case g.silentAt of
+      readIORef s.glide >>= \case
+        Silent at -> when on $ withSample s GlideLoop $ \buf -> do
+          g <- gainNode s.ctx 0
+          source <- sampleSource s buf g
+          setField source "loop" True
+          setField source "loopStart" glideLoopStart
+          setField source "loopEnd" (glideLoopStart + glideLoopLength)
+          call_ source "start" (t, glideLoopStart + at)
+          volume <- g ! "gain"
+          fadeIn volume t
+          writeIORef s.glide Gliding{volume, source, began = t - at, silentAt = Nothing}
+        Gliding{volume, source, began, silentAt} -> case silentAt of
           Nothing -> unless on $ do
-            fade g.volume t 0 fadeOut
-            writeIORef s.glide (Just g{silentAt = Just (t + fadeOut)})
+            fade volume t 0 fadeOut
+            writeIORef s.glide Gliding{volume, source, began, silentAt = Just (t + fadeOut)}
           Just end
             | t >= end -> do
-                call_ g.source "stop" ()
-                writeIORef s.glideAt ((end - g.began) `mod'` glideLoopLength)
-                writeIORef s.glide Nothing
+                call_ source "stop" ()
+                writeIORef s.glide (Silent ((end - began) `mod'` glideLoopLength))
             | on -> do
-                fade g.volume t 1.5 0.35
-                writeIORef s.glide (Just g{silentAt = Nothing})
+                fadeIn volume t
+                writeIORef s.glide Gliding{volume, source, began, silentAt = Nothing}
             | otherwise -> pure ()
+    fadeIn volume t = fade volume t 1.5 0.35
     fadeOut = 0.6
 
 -- | The part of glide.mp3 that repeats, in seconds. The file goes on for 0.1 s of
@@ -303,14 +290,15 @@ gainNode ctx level = do
   setParam g "gain" level
   pure g
 
--- | Plays a sample at a volume, or does something else if it hasn't loaded yet.
-playSample :: Synth -> IORef (Maybe JSVal) -> Double -> IO () -> IO ()
-playSample s sample volume notLoaded =
-  readIORef sample >>= \case
-    Just buf -> do
-      src <- sampleSource s buf =<< gainNode s.ctx volume
-      call_ src "start" ()
-    Nothing -> notLoaded
+-- | Does something with a sample, if it has loaded.
+withSample :: Synth -> Sample -> (JSVal -> IO ()) -> IO ()
+withSample s sample act = readIORef s.samples >>= mapM_ act . Map.lookup sample
+
+-- | Plays a sample at a volume.
+playSample :: Synth -> Sample -> Double -> IO ()
+playSample s sample volume = withSample s sample $ \buf -> do
+  src <- sampleSource s buf =<< gainNode s.ctx volume
+  call_ src "start" ()
 
 -- | A source that plays a loaded sound through a volume node, once started.
 sampleSource :: Synth -> JSVal -> JSVal -> IO JSVal
@@ -320,12 +308,6 @@ sampleSource s buf g = do
   connect src g
   connect g s.master
   pure src
-
-oscillator :: Synth -> MisoString -> IO JSVal
-oscillator s wave = do
-  o <- call s.ctx "createOscillator" ()
-  setField o "type" wave
-  pure o
 
 connect :: JSVal -> JSVal -> IO ()
 connect from to = call_ from "connect" [to]
@@ -351,11 +333,12 @@ envelope g t attack decay peak = do
   call_ v "linearRampToValueAtTime" (peak, t + attack)
   call_ v "exponentialRampToValueAtTime" (0.0001 :: Double, t + attack + decay)
 
--- | A sliding tone: wave, from, to (Hz), length (s), peak volume, delay (s).
-tone :: Synth -> MisoString -> Double -> Double -> Double -> Double -> Double -> IO ()
-tone s wave f0 f1 dur peak delay = do
-  t <- (+ delay) <$> now s
-  o <- oscillator s wave
+-- | A sliding tone: wave, from, to (Hz), length (s), peak volume.
+tone :: Synth -> MisoString -> Double -> Double -> Double -> Double -> IO ()
+tone s wave f0 f1 dur peak = do
+  t <- now s
+  o <- call s.ctx "createOscillator" ()
+  setField o "type" wave
   freq <- o ! "frequency"
   call_ freq "setValueAtTime" (f0, t)
   call_ freq "exponentialRampToValueAtTime" (f1, t + dur)
@@ -380,8 +363,7 @@ noiseBurst s dur cutoff peak = do
   connect src filt
   connect filt g
   connect g s.master
-  let offset = 0.8 * (t * 7.3 - fromIntegral (floor (t * 7.3) :: Int))
-  call_ src "start" (t, offset, dur)
+  call_ src "start" (t, 0.8 * ((t * 7.3) `mod'` 1), dur)
 
 -- | One second of crunchy sample-and-hold noise.
 noiseBuffer :: JSVal -> IO JSVal

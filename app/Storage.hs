@@ -5,6 +5,7 @@
 module Storage (
   Options (..),
   defaultOptions,
+  schemeOf,
   loadOptions,
   saveOptions,
   loadBest,
@@ -16,7 +17,7 @@ import Miso.DSL (fromJSValUnchecked, jsg)
 import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Bindings (Bindings, defaultBindings)
 import Mparkour.Level (GaCurve, defaultGaCurve)
-import Mparkour.Scheme (Scheme, defaultScheme)
+import Mparkour.Scheme (Scheme, builtIn, defaultScheme)
 import Text.Read (readMaybe)
 import Web qualified
 
@@ -49,25 +50,29 @@ defaultOptions phone =
     , ownSchemes = []
     }
 
+-- | The colorscheme in use.
+schemeOf :: Options -> Scheme
+schemeOf o = fromMaybe (concat (lookup defaultScheme builtIn)) (lookup o.scheme (builtIn ++ o.ownSchemes))
+
 -- | The saved options, and the defaults for those that aren't.
 loadOptions :: Options -> IO Options
 loadOptions defaults = do
-  settings <- fromMaybe (Settings defaults.sensitivity defaults.curve) <$> loadSettings
+  settings <- fromMaybe (Settings defaults.sensitivity defaults.curve) <$> loadShown "mparkour.settings"
   showFrames <- loadFlag "frames" defaults.showFrames
   noise <- loadFlag "noise" defaults.noise
   toggleGa <- loadFlag "toggle-ga" defaults.toggleGa
-  bindings <- fromMaybe defaults.bindings . (readMaybe . fromMisoString =<<) <$> getItem "mparkour.keys"
-  (scheme, ownSchemes) <- fromMaybe (defaults.scheme, defaults.ownSchemes) . (readMaybe . fromMisoString =<<) <$> getItem "mparkour.schemes"
+  bindings <- fromMaybe defaults.bindings <$> loadShown "mparkour.keys"
+  (scheme, ownSchemes) <- fromMaybe (defaults.scheme, defaults.ownSchemes) <$> loadShown "mparkour.schemes"
   pure Options{sensitivity = settings.sensitivity, curve = settings.curve, showFrames, noise, toggleGa, bindings, scheme, ownSchemes}
 
 saveOptions :: Options -> IO ()
 saveOptions o = do
-  setItem "mparkour.settings" (ms (show (Settings o.sensitivity o.curve)))
+  saveShown "mparkour.settings" (Settings o.sensitivity o.curve)
   saveFlag "frames" o.showFrames
   saveFlag "noise" o.noise
   saveFlag "toggle-ga" o.toggleGa
-  setItem "mparkour.keys" (ms (show o.bindings))
-  setItem "mparkour.schemes" (ms (show (o.scheme, o.ownSchemes)))
+  saveShown "mparkour.keys" o.bindings
+  saveShown "mparkour.schemes" (o.scheme, o.ownSchemes)
 
 -- | The options that are saved together. Its names are in the saved text.
 data Settings = Settings
@@ -76,21 +81,11 @@ data Settings = Settings
   }
   deriving stock (Show, Read)
 
--- | The stored settings, if present and readable.
-loadSettings :: IO (Maybe Settings)
-loadSettings = (readMaybe . unwords . withoutRemoved . words . fromMisoString =<<) <$> getItem "mparkour.settings"
-  where
-    -- Settings saved by older versions still have fields that are gone now.
-    withoutRemoved = \case
-      field : "=" : _ : rest | field `elem` ["priority", "gcEndWindow", "gcEndBlend"] -> withoutRemoved rest
-      w : rest -> w : withoutRemoved rest
-      [] -> []
-
 loadBest :: MisoString -> IO (Maybe Double)
-loadBest name = (readMaybe . fromMisoString =<<) <$> getItem (bestKey name)
+loadBest = loadShown . bestKey
 
 saveBest :: MisoString -> Double -> IO ()
-saveBest name = setItem (bestKey name) . ms . show
+saveBest = saveShown . bestKey
 
 -- | An on/off setting, by name, and what it is until it's saved.
 loadFlag :: MisoString -> Bool -> IO Bool
@@ -101,6 +96,13 @@ saveFlag name on = setItem ("mparkour." <> name) (if on then "1" else "0")
 
 bestKey :: MisoString -> MisoString
 bestKey name = "mparkour.best." <> name
+
+-- | What 'saveShown' saved, if it is there and readable.
+loadShown :: (Read a) => MisoString -> IO (Maybe a)
+loadShown k = (readMaybe . fromMisoString =<<) <$> getItem k
+
+saveShown :: (Show a) => MisoString -> a -> IO ()
+saveShown k = setItem k . ms . show
 
 -- | Local storage can be unavailable (private windows, files): then nothing is remembered.
 getItem :: MisoString -> IO (Maybe MisoString)

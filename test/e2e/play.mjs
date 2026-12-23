@@ -1,10 +1,9 @@
 // End-to-end test: the built site in a real browser. It binds a key in the
-// settings, clicks Play, then
-// plays the scripted course runs of test/CourseRuns.hs with synthetic input
-// on the test map they were recorded on (test/maps/old-course.map, served
-// alongside the site's own maps),
-// one section after another, and fails on any page error, if a section
-// doesn't reach its next checkpoint, or if the wand doesn't point at a crystal.
+// settings, clicks Play, then plays the scripted course runs of
+// test/CourseRuns.hs with synthetic input on the test map they were recorded on
+// (test/maps/test-course.map, served alongside the site's own maps), one
+// section after another. It fails on any page error, if a section doesn't reach
+// its next checkpoint, or if the wand doesn't point at a crystal.
 //
 // Usage: node test/e2e/play.mjs SITE_DIR
 // SITE_DIR is what web/build-site.sh made (`nix build`'s site, or CI's
@@ -58,7 +57,7 @@ async function courseRuns() {
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".map": "text/plain" };
 
-const testMap = "maps/old-course.map";
+const testMap = "maps/test-course.map";
 
 function serve(dir) {
   const server = createServer(async (req, res) => {
@@ -67,7 +66,7 @@ function serve(dir) {
     // The browser asks for it, and a 404 would count as a page error.
     if (path === "favicon.ico") return res.writeHead(204).end();
     try {
-      const body = await readFile(path === testMap ? new URL("../maps/old-course.map", import.meta.url) : join(dir, path));
+      const body = await readFile(path === testMap ? new URL("../maps/test-course.map", import.meta.url) : join(dir, path));
       res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
       res.end(body);
     } catch {
@@ -224,7 +223,7 @@ async function playSection(page, section, events, look) {
 async function main() {
   const runs = await courseRuns();
   const server = await serve(site);
-  const url = `http://127.0.0.1:${server.address().port}/?map=old-course`;
+  const url = `http://127.0.0.1:${server.address().port}/?map=test-course`;
   // Full Chromium in its new headless mode (Nix has no headless shell), with
   // SwiftShader for WebGL without a GPU.
   const browser = await chromium.launch({ channel: "chromium", args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });

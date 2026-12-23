@@ -90,7 +90,7 @@ merged into one mesh.
 
 **Checking it.** `cabal test` only checks that every map in `web/maps/`
 loads, so courses there can change freely; play them with `nix run .#dev`. The
-recorded runs in `test/CourseRuns.hs` play `test/maps/old-course.map`, a test
+recorded runs in `test/CourseRuns.hs` play `test/maps/test-course.map`, a test
 map that stays as it is.
 
 If TrenchBroom doesn't show the entities, load `editor/mparkour/mparkour.fgd`

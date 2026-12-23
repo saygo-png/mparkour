@@ -4,7 +4,7 @@ module Main (main) where
 import Control.Monad (void)
 import CourseRuns (sectionRuns)
 import Data.List (group, isInfixOf, isSuffixOf, maximumBy, minimumBy)
-import Data.Maybe (isJust, isNothing, listToMaybe)
+import Data.Maybe (fromJust, isJust, isNothing, listToMaybe)
 import Data.Ord (comparing)
 import Mparkour.Bindings
 import Mparkour.Config
@@ -21,11 +21,11 @@ import Text.Printf (printf)
 
 -- | Scenes run one after another; the slow capsule checks run in slices on the other cores.
 --
--- Course tests use test/maps/old-course.map, which must not change (its recorded
+-- Course tests use test/maps/test-course.map, which must not change (its recorded
 -- runs in test/CourseRuns.hs would break). The maps in web/maps are only checked to load.
 main :: IO ()
 main = do
-  course <- loadMap "test/maps/old-course.map"
+  course <- loadMap "test/maps/test-course.map"
   gameMaps <- map ("web/maps/" <>) . filter (".map" `isSuffixOf`) <$> listDirectory "web/maps"
   defaultMain $
     testGroup
@@ -123,11 +123,11 @@ scenes course =
 
 -- | A scene: solids, the crystal's places in the first section (it moves to the
 -- next at every refresh orb), and checkpoint circles given by their centres.
-scene :: [(Material, Shape)] -> [Vec] -> [Vec] -> Level
+scene :: [(Material, Poly)] -> [Vec] -> [Vec] -> Level
 scene solids crystalList cps =
   Level
     { levelName = "test"
-    , solids = map (uncurry solid) solids
+    , solids = [Solid{material, poly} | (material, poly) <- solids]
     , crystals = [Crystal c (Turn 0 i) | (i, c) <- zip [0 ..] crystalList]
     , checkpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpGa = Unlimited, cpHint = ""} | c <- cps]
     , orbs = []
@@ -136,12 +136,26 @@ scene solids crystalList cps =
     }
 
 -- | A scene whose whole floor is one checkpoint circle, so it is safe everywhere.
-safeScene :: [(Material, Shape)] -> [Vec] -> [Vec] -> Level
+safeScene :: [(Material, Poly)] -> [Vec] -> [Vec] -> Level
 safeScene solids crystalList cps =
   (scene solids crystalList cps){checkpoints = [Checkpoint{cpCentre = c, cpRadius = 1000, cpGa = Unlimited, cpHint = ""} | c <- cps]}
 
-floorAt :: Material -> Double -> (Material, Shape)
-floorAt m top = (m, Box (V3 0 (top - 1) (-50)) (V3 100 1 100) 0)
+-- | A box: centre and half extents.
+box :: Vec -> Vec -> Poly
+box middle half = brush middle half []
+
+-- | A ramp in the same box: low at -z, rising to full height at +z.
+ramp :: Vec -> Vec -> Poly
+ramp middle half = brush middle half [normalize (V3 0 half.z (-half.y))]
+
+-- | A box around a centre, cut through it by planes that face these ways.
+brush :: Vec -> Vec -> [Vec] -> Poly
+brush middle half cuts = fromJust (brushPoly ([Plane n (dot n middle + dot (abs n) half) | n <- sides <> map negate sides] <> [Plane n (dot n middle) | n <- cuts]))
+  where
+    sides = [V3 1 0 0, up, V3 0 0 1]
+
+floorAt :: Material -> Double -> (Material, Poly)
+floorAt m top = (m, box (V3 0 (top - 1) (-50)) (V3 100 1 100))
 
 at :: Double -> EventKind -> Event
 at t = lookAt t 0 0
@@ -209,7 +223,7 @@ cancelOrder = do
   assertBool "holding goes clearly farther" (a > 1.15 * b)
 
 -- | The spot of the Workshop log: GA stops 8.35 m away and 0.5 m up.
-crouchGaScene :: [(Material, Shape)] -> Level
+crouchGaScene :: [(Material, Poly)] -> Level
 crouchGaScene extra = safeScene (floorAt Ground 0 : extra) [V3 0 (standHeight / 2 + 0.67) (-11.15)] [0]
 
 -- | GA at 1.5 s, with crouch pressed or released some time before it.
@@ -269,7 +283,7 @@ reverseCrouchGa = do
 -- | A low beam across the way stops a plain GA and lets a crouch GA through.
 crouchGaDoorframe :: Assertion
 crouchGaDoorframe = do
-  let frame = (Ground, Box (V3 0 2.7 (-4)) (V3 5 1.2 0.2) 0)
+  let frame = (Ground, box (V3 0 2.7 (-4)) (V3 5 1.2 0.2))
       farthest events = maximum [-p.pos.z | p <- run (crouchGaScene [frame]) events 4]
   assertBool "plain is blocked" (farthest plainGa < 4)
   assertBool "crouch passes" (farthest (crouchGa 48) > 7)
@@ -307,7 +321,7 @@ lateSlingGain = do
 -- | Walk off a ledge, press and hold jump in the air through the landing.
 bunnyhopSpeed :: Assertion
 bunnyhopSpeed = do
-  let level = safeScene [floorAt Ground 0, (Ground, Box (V3 0 1 0) (V3 2 1 2) 0)] [] [V3 0 2 0]
+  let level = safeScene [floorAt Ground 0, (Ground, box (V3 0 1 0) (V3 2 1 2))] [] [V3 0 2 0]
       events = [at 0 (Press Forward), at 700 (Press Jump)]
       states = run level events 3
       landing = head [i | (i, (a, b)) <- zip [0 :: Int ..] (zip states (drop 1 states)), a.vel.y < 0, b.vel.y > 0]
@@ -323,7 +337,7 @@ propjumpHeight :: Assertion
 propjumpHeight = do
   let level =
         safeScene
-          [floorAt Ground 0, (Ground, Box (V3 4 4 (-5)) (V3 2.5 4 0.3) 0)]
+          [floorAt Ground 0, (Ground, box (V3 4 4 (-5)) (V3 2.5 4 0.3))]
           [V3 3 3 (-12)]
           [0]
       events =
@@ -345,7 +359,7 @@ propjumpHeight = do
 -- | Hit a wall at 30 degrees at slingshot speed.
 wallBounceSpeed :: Assertion
 wallBounceSpeed = do
-  let level = scene [(Ground, Box (V3 0 5 (-5)) (V3 50 50 0.5) 0)] [] [V3 0 0 10]
+  let level = scene [(Ground, box (V3 0 5 (-5)) (V3 50 50 0.5))] [] [V3 0 0 10]
       speed = 20
       v = V3 (speed * cos (pi / 6)) 0 (-(speed * sin (pi / 6)))
       start = (newPlayer level){pos = V3 0 0 (-3), vel = v, launchHeld = True}
@@ -400,7 +414,7 @@ oldCheckpointsAreGround = do
 -- | Standing on top of a ground obstacle outside the circles is a death too.
 obstaclesAreGround :: Assertion
 obstaclesAreGround = do
-  let level = scene [floorAt Ground 0, (Ground, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
+  let level = scene [floorAt Ground 0, (Ground, box (V3 0 1 (-10)) (V3 2 1 2))] [] [0]
       start = (newPlayer level){pos = V3 0 2.5 (-10)}
       states = runFrom level start [] 1
   assertEqual "died on the obstacle" 1 (last states).deaths
@@ -408,7 +422,7 @@ obstaclesAreGround = do
 -- | Standing still with the feet over a box's edge: nothing moves you (a slanted edge normal mustn't nudge it).
 noSlideOnEdge :: Assertion
 noSlideOnEdge = do
-  let level = safeScene [floorAt Ground 0, (Ground, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
+  let level = safeScene [floorAt Ground 0, (Ground, box (V3 0 1 (-10)) (V3 2 1 2))] [] [0]
       -- Edge at x = 2; the feet are 0.3 m past it.
       start = (newPlayer level){pos = V3 2.3 2.5 (-10)}
       states = runFrom level start [] 10
@@ -421,7 +435,7 @@ noSlideOnEdge = do
 -- | Standing still on a slope: no slide either.
 noSlideOnSlope :: Assertion
 noSlideOnSlope = do
-  let level = safeScene [floorAt Ground 0, (Ground, Ramp (V3 0 0.75 (-10)) (V3 3 0.75 2) 0)] [] [0]
+  let level = safeScene [floorAt Ground 0, (Ground, ramp (V3 0 0.75 (-10)) (V3 3 0.75 2))] [] [0]
       start = (newPlayer level){pos = V3 0 2 (-10)}
       states = runFrom level start [] 10
       settled = states !! 120
@@ -433,7 +447,7 @@ noSlideOnSlope = do
 -- | A slippery top is safe and you can stand on it, but not jump.
 slipperyIsSafe :: Assertion
 slipperyIsSafe = do
-  let level = scene [floorAt Ground 0, (Slippery, Box (V3 0 1 (-10)) (V3 2 1 2) 0)] [] [0]
+  let level = scene [floorAt Ground 0, (Slippery, box (V3 0 1 (-10)) (V3 2 1 2))] [] [0]
       start = (newPlayer level){pos = V3 0 2.5 (-10)}
       states = runFrom level start [at 1000 (Press Jump), at 1100 (Release Jump), at 1500 (Press Crouch)] 3
       final = last states
@@ -446,7 +460,7 @@ slipperyIsSafe = do
 -- | On a slippery top a little sideways speed carries you off; on ground it stops at once.
 slipperyKeepsSpeed :: Assertion
 slipperyKeepsSpeed = do
-  let top m = safeScene [floorAt Ground 0, (m, Box (V3 0 1 (-10)) (V3 0.6 1 3) 0)] [] [0]
+  let top m = safeScene [floorAt Ground 0, (m, box (V3 0 1 (-10)) (V3 0.6 1 3))] [] [0]
       ride m =
         let level = top m
          in last (runFrom level (newPlayer level){pos = V3 0 2 (-10), vel = V3 1 0 0} [] 3)
@@ -557,7 +571,7 @@ freeModeCrystals = do
   assertEqual "beam on the second" (Just second) (fst <$> final.beam)
   assertEqual "GA to the first" (Just first) ((.gaGoal) <$> final.ga)
 
-bhopScene :: [(Material, Shape)] -> Level
+bhopScene :: [(Material, Poly)] -> Level
 bhopScene extra = scene (floorAt Ground 0 : extra) [V3 0 3 (-16)] [0, V3 0 0 (-80)]
 
 -- | GA from the start circle, cancel, and press jump well after (not a launch).
@@ -595,7 +609,7 @@ jumpBeforeGaNoBhop = do
 -- | Bhop Reset: touching a safe surface (a slippery slab) after the bhop stores a new one.
 bhopReset :: Assertion
 bhopReset = do
-  let slab = (Slippery, Box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75) 0)
+  let slab = (Slippery, box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75))
       events = cancelScript <> [lookAt 1000 0 8 (Press Forward)]
       without = run (bhopScene []) events 6
       with = run (bhopScene [slab]) events 6
@@ -788,7 +802,7 @@ replayDeterministic course = do
       highest = maximumBy (comparing (.pos.y)) s
   printf "    on the course: furthest z %.1f, highest y %.1f\n" fastest.pos.z highest.pos.y
 
--- * View rotations ("Mparkour.Rotation", used by the renderer)
+-- * View rotations ("Mparkour.Math", used by the renderer)
 
 near :: Vec -> Vec -> Bool
 near a b = norm (a - b) < 1e-9

@@ -50,10 +50,12 @@ executable mparkour
     FrameStats
     Grain
     Input
+    Model
     Render
     Sound
     Storage
     Three
+    View
     Web
 
   build-depends:

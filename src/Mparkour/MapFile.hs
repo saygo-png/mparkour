@@ -1,19 +1,19 @@
 -- | Courses made in TrenchBroom: reads a Quake @.map@ file into a 'Level'.
--- editor/README.md covers setup; editor/mparkour.fgd defines the entities.
+-- editor/README.md covers setup; editor/mparkour/mparkour.fgd defines the entities.
 --
 -- * Brushes of @worldspawn@, @func_group@ and @func_detail@ are solids;
 --   'Slippery' if any face has the @slippery@ texture.
 -- * @trigger_kill@ brushes are kill zones.
 -- * @checkpoint@, @orb_refresh@ and @orb_required@ are brushes sized like
---   their circle or sphere; @crystal@ is a point
---   the crystal moves between; @checkpoint@ and @orbs@ say when it is there.
+--   their circle or sphere.
+-- * @crystal@ is a place for the crystal; its @checkpoint@ and @orbs@ say when
+--   it is there.
 -- * @worldspawn@'s @name@ is the course's name.
 --
 -- Map units are 32 to a metre, z up; the map's +y is the game's -z.
 -- Quake and Valve 220 faces both work.
 module Mparkour.MapFile (
   parseMap,
-  unitsPerMetre,
 ) where
 
 import Control.Monad (unless, when, zipWithM_)
@@ -283,8 +283,6 @@ part e = case lookup "classname" e.keys of
     baseName = map toLower . reverse . takeWhile (/= '/') . reverse
 
 solidOf :: ([String] -> Material) -> RawBrush -> Either String Solid
-solidOf material (RawBrush n faces) = case brushPoly planes of
-  Just poly -> Right Solid{shape = Brush planes, material = material (map snd faces), poly}
+solidOf material (RawBrush n faces) = case brushPoly (map fst faces) of
+  Just poly -> Right Solid{material = material (map snd faces), poly}
   Nothing -> Left (at n "this brush doesn't close a solid")
-  where
-    planes = map fst faces
