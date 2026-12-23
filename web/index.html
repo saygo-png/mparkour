@@ -2,13 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>mparkour</title>
     <style>
       /* gruvbox dark */
       :root { --bg: #282828; --bg1: #3c3836; --bg2: #504945; --bg3: #665c54; --fg: #ebdbb2; --fg4: #a89984;
               --red: #fb4934; --green: #b8bb26; --yellow: #fabd2f; --blue: #83a598; --purple: #d3869b; --aqua: #8ec07c; --orange: #fe8019; }
-      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); font: 15px/1.4 ui-monospace, "JetBrains Mono", monospace; color: var(--fg); user-select: none; }
-      #view { position: fixed; inset: 0; display: block; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); font: 15px/1.4 ui-monospace, "JetBrains Mono", monospace; color: var(--fg); -webkit-user-select: none; user-select: none; }
+      #view { touch-action: none; position: fixed; inset: 0; display: block; }
       .game > div { position: fixed; text-shadow: 0 1px 2px #1d2021; }
       .crosshair { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1px #1d2021; }
       .crosshair.ready { width: 14px; height: 14px; margin: -7px 0 0 -7px; background: none; border: 2px solid var(--yellow); box-sizing: border-box; }
@@ -56,6 +57,12 @@
       .menu input::-moz-range-thumb { width: 8px; height: 18px; border: none; border-radius: 0; background: var(--yellow); }
       .menu input[type="checkbox"] { width: 16px; height: 16px; border: 1px solid var(--fg4); background: none; }
       .menu input[type="checkbox"]:checked { background: var(--yellow); box-shadow: inset 0 0 0 2px var(--bg); }
+      .touch { display: none; inset: auto 12px 12px; grid: repeat(2, 64px) / 136px 1fr repeat(3, 64px); gap: 8px; pointer-events: none; }
+      .touch button { touch-action: none; pointer-events: auto; font: inherit; font-size: 13px; padding: 0; color: var(--fg); background: #28282890; border: 1px solid var(--fg4); }
+      #pause { position: fixed; top: 12px; left: 12px; width: 40px; height: 40px; font-size: 20px; }
+      #BackToCheckpoint { grid-column: 3; } #BackToCheckpoint ~ :nth-child(6) { grid-column: 4; }
+      #joystick { grid-area: 1 / 1 / 3 / 2; border-radius: 50%; }
+      @media (pointer: coarse) { .touch { display: grid; } .hint { max-width: 34vw; font-size: 11px; pointer-events: none; } }
     </style>
   </head>
   <body>

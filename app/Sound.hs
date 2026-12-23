@@ -10,6 +10,7 @@ module Sound (
   setGlide,
 ) where
 
+import Control.Exception (evaluate)
 import Control.Monad (forM, forM_, unless, when)
 import Data.IORef
 import Miso.DSL (JSVal, jsg, setField, toJSVal, (!))
@@ -78,7 +79,8 @@ loadSample ctx url = do
     ok <- get response "ok"
     when ok $ do
       bytes <- await =<< call response "arrayBuffer" ()
-      writeIORef sample . Just =<< await =<< call ctx "decodeAudioData" [bytes]
+      -- `await` is lazy: without `evaluate`, playing a sound too early would wait for it, and stop the game.
+      writeIORef sample . Just =<< evaluate =<< await =<< call ctx "decodeAudioData" [bytes]
   pure sample
 
 stepCount :: Int

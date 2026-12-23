@@ -18,7 +18,8 @@ Controls (the menu's settings change the keys): mouse to look, `WASD` to move, h
 the crosshair, or the beamed one), `Space` to jump (in GA: slingshot where you
 look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
 beam the crystal, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
-restart the run, `Esc` to pause. Holding `Shift` with nothing targeted starts
+restart the run, `Esc` to pause. Phones get a joystick and buttons, and dragging on the
+right half of the screen looks around. Holding `Shift` with nothing targeted starts
 GA as soon as the crystal comes under the crosshair. There is one crystal; it
 moves on when you reach a checkpoint or pick up a refresh orb, and the places it
 can be show in gray until free mode. Most sections allow one GA;
@@ -31,8 +32,8 @@ can be used and GA is unlimited, until you restart the run.
 the sliders change the flight live. When it feels right, copy the values shown
 under them into `src/Mparkour/Config.hs` to make them the default.
 
-**Settings.** The menu's settings page has the mouse sensitivity, toggling GA
-instead of holding it, the frame timing display, the noise effects (off draws smooth shading instead) and the keys. Every action takes any number of bindings: `+` adds one,
+**Settings.** The menu's settings page has the look sensitivity, toggling GA
+instead of holding it (on by default on phones), the frame timing display, the noise effects (off draws smooth shading instead) and the keys. Every action takes any number of bindings: `+` adds one,
 clicking one removes it. A binding is a key or a mouse button, or several held
 together, like `Shift` + `F` + `E`. The browser remembers them. Reset puts
 all of the settings page back to its defaults.
