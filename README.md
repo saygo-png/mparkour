@@ -201,6 +201,10 @@ web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.rel
   by newagesoup ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), the
   footsteps: `web/sounds/footsteps.wav`. Changed: cut into five separate steps,
   evened out in volume, and converted to 16-bit mono.
+- [Lun.wav](https://freesound.org/people/HuntersCrossbow/sounds/156058/) by
+  HuntersCrossbow ([CC BY-NC 3.0](https://creativecommons.org/licenses/by-nc/3.0/),
+  so not for commercial use), the sound of finishing the course:
+  `web/sounds/lun.mp3`. Changed: converted to MP3.
 - [Surface-Stable Fractal Dithering](https://runevision.com/tech/dither3d/) by
   Rune Skovbo Johansen (runevision), which the game's noise shading
   (`app/Grain.hs`) is modelled on. Its source:

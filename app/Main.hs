@@ -271,7 +271,7 @@ soundsOf before after
       [Land (negate before.vel.y) | not before.grounded, after.grounded, before.vel.y < -1]
         ++ [GaStart | isNothing before.ga, isJust after.ga]
         ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
-        ++ [CheckpointReached | after.checkpoint > before.checkpoint]
+        ++ [if isJust after.finishedAt then CourseFinished else CheckpointReached | after.checkpoint > before.checkpoint]
 
 -- | One tick of walking: the metres since the last footstep, and a footstep
 -- when they make a stride. Standing still or leaving the ground leaves half a

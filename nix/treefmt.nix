@@ -33,7 +33,7 @@
       command = lib.getExe (pkgs.writers.writeHaskellBin "trim-newlines" {ghc = pkgs.haskell.packages.ghc912.ghc;} (builtins.readFile ./trim-newlines.hs));
       includes = ["*"];
       # Not text: a trailing newline byte there is data.
-      excludes = ["*.wav"];
+      excludes = ["*.wav" "*.mp3"];
     };
   };
 }
