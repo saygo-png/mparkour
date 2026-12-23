@@ -7,10 +7,8 @@ module Storage (
   saveSettings,
   loadBest,
   saveBest,
-  loadFramesShown,
-  saveFramesShown,
-  loadNoise,
-  saveNoise,
+  loadFlag,
+  saveFlag,
   loadBindings,
   saveBindings,
 ) where
@@ -48,19 +46,12 @@ loadBest name = (readMaybe . fromMisoString =<<) <$> getItem (bestKey name)
 saveBest :: MisoString -> Double -> IO ()
 saveBest name = setItem (bestKey name) . ms . show
 
--- | Whether the HUD shows frame timing (FrameStats).
-loadFramesShown :: IO Bool
-loadFramesShown = (== Just "1") <$> getItem "mparkour.frames"
+-- | An on/off setting, by name, and what it is until it's saved.
+loadFlag :: MisoString -> Bool -> IO Bool
+loadFlag name unsaved = maybe unsaved (== "1") <$> getItem ("mparkour." <> name)
 
-saveFramesShown :: Bool -> IO ()
-saveFramesShown on = setItem "mparkour.frames" (if on then "1" else "0")
-
--- | Whether the game is drawn with noise ("Grain"); it is unless turned off.
-loadNoise :: IO Bool
-loadNoise = (/= Just "0") <$> getItem "mparkour.noise"
-
-saveNoise :: Bool -> IO ()
-saveNoise on = setItem "mparkour.noise" (if on then "1" else "0")
+saveFlag :: MisoString -> Bool -> IO ()
+saveFlag name on = setItem ("mparkour." <> name) (if on then "1" else "0")
 
 loadBindings :: IO Bindings
 loadBindings = fromMaybe defaultBindings . (readMaybe . fromMisoString =<<) <$> getItem "mparkour.keys"

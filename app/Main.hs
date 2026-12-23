@@ -66,6 +66,8 @@ data Model = Model
   , frames :: FrameStats
   , showFrames :: Bool
   , noise :: Bool
+  , toggleGa :: Bool
+  -- ^ A GA press starts it and the next one cancels it, instead of holding.
   , sensitivity :: Double
   , bindings :: Bindings
   , page :: Page
@@ -107,13 +109,14 @@ data Msg
   | Restart
   | ShowFrames Bool
   | SetNoise Bool
+  | SetToggleGa Bool
   | Open Page
   | SetBindings Bindings
   | ResetSettings
   | MapChanged MisoString
 
-initialModel :: Level -> MisoString -> Maybe Storage.Settings -> Bindings -> Maybe Double -> Bool -> Bool -> Model
-initialModel level name saved keys bestTime framesShown noise =
+initialModel :: Level -> MisoString -> Maybe Storage.Settings -> Bindings -> Maybe Double -> Bool -> Bool -> Bool -> Model
+initialModel level name saved keys bestTime framesShown noise toggleGa =
   Model
     { playing = False
     , started = False
@@ -131,6 +134,7 @@ initialModel level name saved keys bestTime framesShown noise =
     , frames = noFrames
     , showFrames = framesShown
     , noise
+    , toggleGa
     , sensitivity = maybe defaultSensitivity (.sensitivity) saved
     , bindings = keys
     , page = MainMenu
@@ -177,9 +181,10 @@ updateModel input audio drawMs = \case
   Restart -> modify restart
   ShowFrames on -> change (\m -> m{showFrames = on})
   SetNoise on -> change (\m -> m{noise = on})
+  SetToggleGa on -> change (\m -> m{toggleGa = on})
   Open page -> modify (\m -> m{page}) >> sync_ (case page of Rebinding _ -> Input.captureKeys input; _other -> pure ())
   SetBindings bindings -> change (\m -> m{bindings})
-  ResetSettings -> change (\m -> m{sensitivity = defaultSensitivity, showFrames = False, noise = True, bindings = defaultBindings, page = Settings})
+  ResetSettings -> change (\m -> m{sensitivity = defaultSensitivity, showFrames = False, noise = True, toggleGa = False, bindings = defaultBindings, page = Settings})
   MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
     Left err -> m{mapError = Just (ms err)}
     Right level ->
@@ -195,8 +200,9 @@ updateModel input audio drawMs = \case
         Input.setSensitivity input (m.sensitivity / 1000)
         Input.setBindings input m.bindings
         Storage.saveSettings (Storage.Settings m.sensitivity m.curve)
-        Storage.saveFramesShown m.showFrames
-        Storage.saveNoise m.noise
+        Storage.saveFlag "frames" m.showFrames
+        Storage.saveFlag "noise" m.noise
+        Storage.saveFlag "toggle-ga" m.toggleGa
         Storage.saveBindings m.bindings
 
 stepFrame :: Double -> [Raw] -> Model -> Model
@@ -218,8 +224,14 @@ stepFrame t raws m0 =
       Restarted -> restart m
       Captured chord -> m{page = Settings, bindings = case m.page of Rebinding c -> bind c chord m.bindings; _other -> m.bindings}
       RawEvent k
-        | m.playing -> m{pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch k]}
+        | m.playing -> m{pending = m.pending ++ map (Event (runTime m r) r.rawYaw r.rawPitch) (if m.toggleGa then toggled k else [k])}
         | otherwise -> m
+      where
+        -- After a launch the sim still holds GA, so let go before pressing again.
+        toggled = \case
+          Release GA -> []
+          Press GA -> Release GA : [Press GA | isNothing m.cur.ga, not m.cur.gaArmed]
+          k -> [k]
 
 runTicks :: Model -> Model
 runTicks m0 = finish (go m0 (0 :: Int))
@@ -393,7 +405,7 @@ menu m =
             | (k, v) <-
                 [ ("Mouse", "Look")
                 , (Miso.String.unwords (map ((`keysFor` m) . Act) [Forward, StrafeLeft, Back, StrafeRight]), "Move")
-                , (keysFor (Act GA) m <> " (hold)", "fly to the crystal. This is called GA")
+                , (keysFor (Act GA) m <> (if m.toggleGa then "" else " (hold)"), "fly to the crystal. This is called GA")
                 , (keysFor (Act Jump) m, "Jump. Hold in the air to glide. in GA: slingshot where you are looking. ")
                 , (keysFor (Act Crouch) m, "Crouch. in GA: superjump")
                 , (keysFor (Act Beam) m, "Beam the crystal to keep it targeted without sight for 1.5s")
@@ -428,6 +440,7 @@ settings m =
               , span_ [] [text (ms m.sensitivity)]
               ]
           , row "Show frame timing" [checkbox m.showFrames ShowFrames]
+          , row "Toggle GA" [checkbox m.toggleGa SetToggleGa]
           , row "Noise effects" [checkbox m.noise SetNoise]
           , div_ [class_ "head"] [h2_ [] [text "Keys"], span_ [class_ "note"] [text "Click a key to remove it"]]
           ]
@@ -519,13 +532,14 @@ main = do
         keys <- Storage.loadBindings
         Input.setBindings input keys
         bestTime <- Storage.loadBest (mapNameOf url)
-        framesShown <- Storage.loadFramesShown
-        noise <- Storage.loadNoise
+        framesShown <- Storage.loadFlag "frames" False
+        noise <- Storage.loadFlag "noise" True
+        toggleGa <- Storage.loadFlag "toggle-ga" False
         sceneRef <- newIORef Nothing
         drawMs <- newIORef 0
         startApp
           (Map.insert "input" BUBBLE defaultEvents)
-          (component (initialModel level (mapNameOf url) saved keys bestTime framesShown noise) (updateModel input audio drawMs) (viewModel sceneRef drawMs))
+          (component (initialModel level (mapNameOf url) saved keys bestTime framesShown noise toggleGa) (updateModel input audio drawMs) (viewModel sceneRef drawMs))
             { Miso.subs = rAFSub Frame : [watchMap url src | dev]
             }
   where
