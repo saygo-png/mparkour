@@ -72,6 +72,8 @@ data Model = Model
   , sounds :: [Sound]
   , walked :: Double
   -- ^ Metres walked since the last footstep.
+  , bhop :: Maybe (Double, Int)
+  -- ^ The height of the ground at the last bhop, and its tick.
   , course :: Course
   , mapError :: Maybe MisoString
   -- ^ Why the latest map didn't load; the previous course stays.
@@ -133,6 +135,7 @@ initialModel level name options bestTime =
     , mapName = name
     , sounds = []
     , walked = 0
+    , bhop = Nothing
     , course = Course 0 level
     , mapError = Nothing
     }
@@ -141,7 +144,7 @@ initialModel level name options bestTime =
 
 restart :: Model -> Model
 restart m =
-  m{prev = p, cur = p, simTick = 0, simClock = 0, pending = [], inputLog = []}
+  m{prev = p, cur = p, simTick = 0, simClock = 0, pending = [], inputLog = [], bhop = Nothing}
   where
     p = newPlayer m.course.level
 
@@ -239,6 +242,7 @@ runTicks m0 = finish (go m0 (0 :: Int))
                   , inputLog = reverse now ++ m.inputLog
                   , sounds = m.sounds ++ soundsOf m.cur next ++ steps
                   , walked
+                  , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
                   }
                 (n + 1)
     finish m =
@@ -271,6 +275,7 @@ soundsOf before after
   | otherwise =
       [Land (negate before.vel.y) | not before.grounded, after.grounded, before.vel.y < -1]
         ++ [Launch g.gaCharge | isNothing after.ga, after.launchHeld, Just g <- [before.ga]]
+        ++ [Bhop | bhopped before after]
         ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
         ++ [if isJust after.finishedAt then CourseFinished else CheckpointReached | after.checkpoint > before.checkpoint]
 
@@ -325,6 +330,8 @@ frame m =
     , checkpoint = m.cur.checkpoint
     , collected = m.cur.collected
     , sinceGa = (.gaTime) <$> m.cur.ga
+    , bhop = (\(ground, at) -> (ground, (fromIntegral (m.simTick - at) - 1 + m.alpha) * tickDt)) <$> m.bhop
+    , bhopStored = m.cur.bhopStored
     , gaReady = isNothing m.cur.ga && m.cur.cooldown <= 0 && hasUse m.cur
     , noise = m.options.noise
     }

@@ -386,12 +386,20 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   grains when they go and gather from them when they come (0.45 s, crystals 0.35 s). A reached checkpoint sends two waves of
   noise out over the ground, a green one and an aqua one. Its green grains turn aqua as the first passes. Only the look takes time: the rules change at once.
   With the noise effects off, they fade smoothly instead.
+- Bhop: a green leaf on the wand shows that a bhop is stored. It grows from root to tip when one is
+  stored, leans and swings as the player flies, and falls off when the bhop is used (also by a jump from the
+  ground). A landing jump sends a wave of the same green out over the ground from under the player's feet, which
+  keeps up with them, and the wand casts it: it strikes down and swings back. The yellow glow on the wand's tip
+  is only about GA. [USER, Dec 2026]
+- The wand sways too, but it is heavier than the leaf and held in a hand: it lags a little when the player
+  speeds up, stops, lands or turns, and settles slowly without swinging. [USER, Dec 2026]
 - Sounds, low-fi: ground hit, footsteps while walking on the ground, a GA sound (a choir), a pleasant
   glide sound (a looping choir that pauses between glides), checkpoint reached (the choir backwards, let
-  go as a singing bowl), a choir when the course is finished, and a crow caw on orb pickup. The GA sound
-  follows the GA bar: it swells while the bar fills and blooms into a steady chord when it is full. When
-  GA ends without a launch it trails off, sinking in pitch. A slingshot or superjump ends it upwards
-  with a burst of the choir, a bigger and brighter one at full charge.
+  go as a singing bowl), a choir when the course is finished, one note of the choir on a bhop, and a
+  crow caw on orb pickup. The GA sound follows the GA bar: it swells while the bar fills and blooms into
+  a steady chord when it is full. When GA ends without a launch it trails off, sinking in pitch. A
+  slingshot or superjump ends it upwards with a burst of the choir, a bigger and brighter one at full
+  charge.
 
 ---
 

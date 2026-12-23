@@ -37,6 +37,8 @@ data Scene3D = Scene3D
   , wand :: Wand
   , beam :: Mesh
   -- ^ A stretched cylinder from the wand's tip to the beamed crystal.
+  , bhopWave :: Wave
+  , leaf :: Leaf
   , stars :: Stars
   , size :: IORef (Int, Int)
   , levelView :: IORef (Maybe LevelView)
@@ -53,7 +55,7 @@ data LevelView = LevelView
   , orbs :: [Dissolve]
   , checkpointViews :: [[CheckpointView]]
   , crystalViews :: [CrystalView]
-  , waves :: [(Mesh, MeshBasicMaterial)]
+  , waves :: [Wave]
   , reached :: IORef (Int, Double)
   -- ^ The checkpoint the player is at, and when they reached it, in seconds.
   }
@@ -94,6 +96,10 @@ data Frame = Frame
   , collected :: Set Int
   , sinceGa :: Maybe Double
   -- ^ Seconds since GA started (the wand and the crystal wiggle).
+  , bhop :: Maybe (Double, Double)
+  -- ^ The height of the ground at the last bhop, and the seconds since.
+  , bhopStored :: Bool
+  -- ^ The leaf on the wand is there.
   , gaReady :: Bool
   -- ^ GA is available: the wand's tip glows.
   , noise :: Bool
@@ -127,6 +133,10 @@ setup canvas = do
   add camera wand.group
   beam <- makeBeam
   add scene beam
+  bhopWave <- makeWave green
+  add scene (fst bhopWave)
+  leaf <- makeLeaf
+  add scene leaf.blade
   stars <- makeStars
   add scene stars.sky
 
@@ -134,7 +144,7 @@ setup canvas = do
   levelView <- newIORef Nothing
   noiseSet <- newIORef Nothing
   drawnAt <- newIORef =<< seconds
-  pure Scene3D{renderer, scene, camera, wand, beam, stars, size, levelView, noiseSet, drawnAt}
+  pure Scene3D{renderer, scene, camera, wand, beam, bhopWave, leaf, stars, size, levelView, noiseSet, drawnAt}
 
 buildLevel :: Int -> Level -> IO LevelView
 buildLevel shown level = do
@@ -219,7 +229,7 @@ fogNear, fogFar :: Double
 fogNear = 40
 fogFar = 120
 
-bg, fg, red, green, yellow, blue, purple, aqua, gray :: Int
+bg, fg, red, green, yellow, blue, purple, aqua, gray, darkGreen :: Int
 bg = 0x282828
 fg = 0xebdbb2
 red = 0xfb4934
@@ -229,6 +239,7 @@ blue = 0x83a598
 purple = 0xd3869b
 aqua = 0x8ec07c
 gray = 0x928374
+darkGreen = 0x98971a
 
 -- | The greys, dark to light, of the dark and light modes.
 greys :: [Int]
@@ -471,8 +482,15 @@ waveTime, waveReach :: Double
 waveTime = 0.7
 waveReach = 2.2
 
+-- | How long the wave of a bhop runs, in seconds, and how far, in metres.
+bhopTime, bhopReach :: Double
+bhopTime = 0.7
+bhopReach = 6
+
+type Wave = (Mesh, MeshBasicMaterial)
+
 -- | A ring of noise with a crest near its edge, that runs outward over the ground.
-makeWave :: Int -> IO (Mesh, MeshBasicMaterial)
+makeWave :: Int -> IO Wave
 makeWave colour = do
   density <- radialMask [(0.6, 0), (0.8, 0.2), (0.92, 1), (1, 0)]
   paint <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "alphaMap" := density, "transparent" := True, "depthWrite" := False]
@@ -480,7 +498,17 @@ makeWave colour = do
   call_ geo "rotateX" [-(pi / 2) :: Double]
   ring <- newMesh geo paint
   setField ring "renderOrder" (1 :: Int) -- Over the checkpoint's circle.
+  setVisible ring False
   pure (ring, paint)
+
+-- | Shows a wave around a point on the ground: its radius now, and how much of its
+-- time has passed (0 to 1; it is hidden outside that).
+runWave :: Wave -> Vec -> Double -> Double -> IO ()
+runWave (ring, paint) from radius t = do
+  setVisible ring (t > 0 && t < 1)
+  setPosition ring (from + V3 0 0.04 0)
+  setScale ring (V3 radius 1 radius)
+  (Three.opacity .= (1 - t)) paint
 
 -- | Densities from the middle (0) to the edge (1) of a texture, and on to its corners.
 radialMask :: [(Double, Double)] -> IO CanvasTexture
@@ -505,6 +533,8 @@ data Wand = Wand
   , tipAt :: IORef Vec
   -- ^ The tip, in the wand's space.
   , turn :: IORef Quaternion
+  , sway :: IORef Sway
+  -- ^ Of the whole wand, in the world.
   , glow :: IORef Double
   }
 
@@ -536,7 +566,11 @@ makeWand = do
   add group wiggle
   main <- stick 0.02 0.009 wandLength
   add wiggle main
-  forM_ [(0.3, 0.7, 0.12), (0.42, -0.8, 0.1), (0.5, 0.5, 0.07)] $ \(y, angle, len) -> do
+  branch <- stick 0.007 0.003 (norm (leafRoot - V3 0 0.2 0))
+  setPosition branch (V3 0 0.2 0)
+  setQuaternion branch (fromUnitVectors up (normalize (leafRoot - V3 0 0.2 0)))
+  add main branch
+  forM_ [(0.42, -0.8, 0.1), (0.5, 0.5, 0.07)] $ \(y, angle, len) -> do
     twig <- stick 0.007 0.003 len
     setPosition twig (V3 0 y 0)
     rot <- twig ! "rotation"
@@ -554,7 +588,7 @@ makeWand = do
   add main tip
   setPosition group wandBase
   setQuaternion group wandRest
-  wand <- Wand group wiggle tip tipMaterial tipOverMaterial <$> newIORef (V3 0 wandLength 0) <*> newIORef wandRest <*> newIORef 0
+  wand <- Wand group wiggle tip tipMaterial tipOverMaterial <$> newIORef (V3 0 wandLength 0) <*> newIORef wandRest <*> newIORef (Sway 0 0 0 0) <*> newIORef 0
   background $ do
     models <- modelList
     when ("wand.glb" `elem` models) $
@@ -612,6 +646,128 @@ descendants :: JSVal -> IO [JSVal]
 descendants o = do
   children :: [JSVal] <- fromJSValUnchecked =<< o ! "children"
   (o :) . concat <$> mapM descendants children
+
+-- * Swaying
+
+-- | Something on a spring that leans as it is moved.
+data Sway = Sway
+  { place :: Vec
+  , speed :: Vec
+  -- ^ Smoothed, since frames are never evenly spaced.
+  , lean :: Vec
+  -- ^ How far its end is from where it rests, in its own lengths.
+  , leaning :: Vec
+  }
+
+-- | How a leaf leans, as an acceleration, from its speed and acceleration: air drags
+-- it back for as long as it moves, and it swings around loosely.
+leafSway :: Vec -> Vec -> Sway -> Vec
+leafSway v _ s = (-150) *^ (0.045 *^ v + s.lean) - 10 *^ s.leaning
+
+-- | The wand is heavy and held in a hand: air does nothing to it, but it lags behind
+-- when the hand speeds up, stops or turns, and the hand brings it back slowly.
+wandSway :: Vec -> Vec -> Sway -> Vec
+wandSway _ a s = (-0.3) *^ a - 60 *^ s.lean - 12 *^ s.leaning
+
+-- | Moves it on by the seconds since the last frame, to where it is now.
+swaying :: (Vec -> Vec -> Sway -> Vec) -> Double -> Vec -> Sway -> Sway
+swaying how dt now was = Sway now speed (was.lean + step *^ leaning) leaning
+  where
+    step = max 0.001 (min 0.05 dt)
+    change = min 1 (20 * step) *^ (speedOf dt was.place now - was.speed)
+    speed = was.speed + change
+    leaning = was.leaning + step *^ how speed (change ^/ step) was
+
+-- | The speed between two points, up to 20 m/s, so that a respawn isn't a jolt.
+speedOf :: Double -> Vec -> Vec -> Vec
+speedOf dt a b = v ^* min 1 (20 / max 1 (norm v))
+  where
+    v = (b - a) ^/ max 0.001 dt
+
+-- | The rotation of something that points along a direction and leans.
+leant :: Vec -> Sway -> Quaternion
+leant along sway = fromUnitVectors along (normOr along (along + sway.lean))
+
+-- * The leaf
+
+-- | A leaf on the wand while a bhop is stored. It leans away from where it
+-- moves, on a spring, and falls off when the bhop is used.
+data Leaf = Leaf
+  { blade :: Group
+  , halves :: [MeshBasicMaterial]
+  , growth :: CanvasTexture
+  -- ^ Slides along the leaf to show it from its root to its tip.
+  , state :: IORef LeafState
+  }
+
+data LeafState = LeafState
+  { bend :: Sway
+  , eyeWas :: Vec
+  , from :: Vec
+  -- ^ The leaf's root, seen from the eye.
+  , falling :: Vec
+  -- ^ How fast it falls, seen from the eye.
+  , grown :: Double
+  -- ^ From 0 to 1.
+  , fallen :: Double
+  -- ^ How much of its fall has passed, from 0 (still on the wand) to 1 (gone).
+  }
+
+-- | On top of the stick of 'wandModel', just before it forks, in the wand's space.
+leafRoot :: Vec
+leafRoot = V3 0 0.275 (-0.05)
+
+leafLength :: Double
+leafLength = 0.15
+
+-- | How long the leaf takes to grow, and to fall, in seconds.
+growTime, fallTime :: Double
+growTime = 0.35
+fallTime = 0.8
+
+-- | A leaf that points down from the origin, in two greens.
+makeLeaf :: IO Leaf
+makeLeaf = do
+  blade <- new Group "Group" ()
+  setField blade "renderOrder" (2 :: Int) -- Over the waves.
+  growth <- canvasTexture 4 64 $ do
+    g <- Canvas.createLinearGradient (0, 64, 0, 0)
+    densityStops [(0.4, 1), (0.6, 0)] g
+    fillGradient g
+    Canvas.fillRect (0, 0, 4, 64)
+  -- 'polygonMesh' has 10 m to a texture unit. The leaf is as long as 0.4 of the texture.
+  stretch <- growth ! "repeat"
+  call_ stretch "set" (0 :: Double, -(4 / leafLength))
+  halves <- forM [(1, green), (-1, darkGreen)] $ \(side, colour) -> do
+    paint <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "alphaMap" := growth, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
+    let edge = [(0, 0), (0.17, 0.18), (0.25, 0.4), (0.18, 0.7), (0, 1)]
+    add blade =<< polygonMesh [[leafLength *^ V3 (side * x) (-y) (0.3 * x) | (x, y) <- edge]] paint
+    pure paint
+  state <- newIORef (LeafState (Sway 0 0 0 0) 0 0 0 0 1)
+  pure Leaf{blade, halves, growth, state}
+
+-- | Moves the leaf on by a time: whether it is on the wand, the eye, where its root
+-- is on the wand, and its rotation when it is still.
+moveLeaf :: Leaf -> Double -> Bool -> Vec -> Vec -> Quaternion -> IO ()
+moveLeaf leaf dt held eye root still = do
+  was <- readIORef leaf.state
+  let step = min 0.05 dt
+      now
+        | held && was.fallen > 0 = LeafState (Sway root 0 0 0) eye (root - eye) 0 0 0
+        | held = was{bend = swaying leafSway dt root was.bend, eyeWas = eye, from = root - eye, grown = min 1 (was.grown + step / growTime)}
+        | otherwise =
+            -- Mostly carried along with the player, or it would be gone at once.
+            let falling = was.falling + step *^ (V3 0 (-3) 0 - 0.25 *^ speedOf dt was.eyeWas eye - 2 *^ was.falling)
+             in was{eyeWas = eye, falling, from = was.from + step *^ falling, fallen = min 1 (was.fallen + step / fallTime)}
+      -- It turns over as it falls.
+      flutter = axisAngle (V3 0 0 1) (2 * now.fallen + 0.6 * sin (8 * now.fallen))
+  writeIORef leaf.state now
+  setVisible leaf.blade (now.fallen < 1)
+  setPosition leaf.blade (eye + now.from)
+  setQuaternion leaf.blade (leant (rotate still (V3 0 (-1) 0)) now.bend <> still <> flutter)
+  offset <- leaf.growth ! "offset"
+  call_ offset "set" (0 :: Double, 0.6 * (1 - now.grown))
+  forM_ leaf.halves (Three.opacity .= 1 - now.fallen ^ (2 :: Int))
 
 vec3 :: JSVal -> IO Vec
 vec3 v = V3 <$> get v "x" <*> get v "y" <*> get v "z"
@@ -681,13 +837,15 @@ draw s f = do
         let k = 5 / (c.cpRadius * waveReach * max 0.001 ran)
         stretch <- (! "repeat") =<< v.circle.paint ! "alphaMap"
         call_ stretch "set" (k, k)
-    when current $ forM_ (zip [0, 0.3] lv.waves) $ \(behind, (ring, paint)) -> do
+    when current $ forM_ (zip [0, 0.3] lv.waves) $ \(behind, wave) -> do
       let t = ran - behind
-          radius = c.cpRadius * waveReach * t
-      setVisible ring (t > 0 && t < 1)
-      setPosition ring (c.cpCentre + V3 0 0.04 0)
-      setScale ring (V3 radius 1 radius)
-      (Three.opacity .= (1 - t)) paint
+      runWave wave c.cpCentre (c.cpRadius * waveReach * t) t
+
+  -- A bhop's wave bursts out and slows down. It keeps up with the player, who would
+  -- outrun it.
+  forM_ f.bhop $ \(ground, since) -> do
+    let t = since / bhopTime
+    runWave s.bhopWave (withY ground f.eye) (bhopReach * (1 - (1 - t) ^ (2 :: Int))) t
 
   -- The wand and the target crystal wiggle together when a GA starts.
   let left = maybe 0 (\t -> max 0 (1 - t / 0.45)) f.sinceGa
@@ -711,6 +869,10 @@ draw s f = do
         then axisAngle (normOr up (f.eye - c.at)) (1.6 * wiggle) <> axisAngle up (pi * left ^ (3 :: Int))
         else mempty
 
+  -- The wand casts a bhop: it strikes down at the ground and swings back in a loop.
+  let cast = maybe 0 (\(_, t) -> max 0 (1 - t / 0.5)) f.bhop
+      swing = sqrt (1 - cast)
+      strike = axisAngle up (0.35 * cast * sin (2 * pi * swing)) <> axisAngle (V3 1 0 0) (-(0.9 * cast * sin (pi * swing)))
   glow <- ease s.wand.glow (\a b t -> a + (b - a) * t) (if f.gaReady then 1 else 0)
   (Three.opacity .= glow) s.wand.tipMaterial
   (Three.opacity .= glow * tipOverShare) s.wand.tipOverMaterial
@@ -723,14 +885,20 @@ draw s f = do
 
   let toView p = rotate (conjugate view) (p - f.eye)
       aim = maybe wandRest (\b -> fromUnitVectors up (normalize (toView b - wandBase))) f.target
-  turn <- ease s.wand.turn slerp aim
+  steady <- (strike <>) <$> ease s.wand.turn slerp aim
+  let along = rotate (view <> steady) up
+      end = f.eye + rotate view wandBase + wandLength *^ along
+  sway <- atomicModifyIORef' s.wand.sway (\was -> let now = swaying wandSway dt end was in (now, now))
+  let turn = conjugate view <> leant along sway <> view <> steady
   setQuaternion s.wand.group turn
+  -- Where a point of the wand is in the world.
+  let onWand p = f.eye + rotate view (wandBase + rotate turn (rotate (axisAngle (V3 0 0 1) wiggle) p))
+  moveLeaf s.leaf dt f.bhopStored f.eye (onWand leafRoot) (view <> strike <> axisAngle (V3 0 0 1) (pi + 0.1))
 
   case f.beamed of
     Just b -> do
       tipAt <- readIORef s.wand.tipAt
-      let tipInView = wandBase + rotate turn (rotate (axisAngle (V3 0 0 1) wiggle) tipAt)
-          from = f.eye + rotate view tipInView
+      let from = onWand tipAt
           d = b - from
           len = norm d
       setPosition s.beam (from + 0.5 *^ d)

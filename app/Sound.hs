@@ -32,6 +32,9 @@ data Sound
   | -- | A slingshot or superjump, with its charge (web/sounds/launch.wav, and
     -- launch_full.wav for a full bar, CC BY-NC 4.0 by GregorQuendel).
     Launch Double
+  | -- | A landing jump: one note of the GA sound's recording (web/sounds/bhop.wav,
+    -- CC BY-NC 4.0 by GregorQuendel).
+    Bhop
   | -- | Picking up an orb: a crow's caw (web/sounds/crow_caw.wav, CC0 by zeroisnotnull).
     OrbPickup
   | -- | The choir backwards, let go as a singing bowl (web/sounds/checkpoint.mp3,
@@ -59,6 +62,7 @@ data Synth = Synth
   , gaSample :: IORef (Maybe JSVal)
   , launch :: IORef (Maybe JSVal)
   , launchFull :: IORef (Maybe JSVal)
+  , bhop :: IORef (Maybe JSVal)
   -- ^ The GA sound, once loaded.
   , glideLoop :: IORef (Maybe JSVal)
   -- ^ The glide sound, once loaded.
@@ -112,8 +116,9 @@ makeSynth = do
   gaSample <- loadSample ctx "sounds/ga.wav"
   launch <- loadSample ctx "sounds/launch.wav"
   launchFull <- loadSample ctx "sounds/launch_full.wav"
+  bhop <- loadSample ctx "sounds/bhop.wav"
   glideLoop <- loadSample ctx "sounds/glide.mp3"
-  Synth ctx master noise caw steps choir checkpoint gaSample launch launchFull glideLoop <$> newIORef Nothing <*> newIORef 0 <*> newIORef Nothing
+  Synth ctx master noise caw steps choir checkpoint gaSample launch launchFull bhop glideLoop <$> newIORef Nothing <*> newIORef 0 <*> newIORef Nothing
 
 -- | Loads a sound file in the background; empty until it has loaded.
 loadSample :: JSVal -> MisoString -> IO (IORef (Maybe JSVal))
@@ -160,6 +165,7 @@ play (Audio ref) sound = readIORef ref >>= mapM_ go
         if charge >= 1
           then playSample s s.launchFull 0.55 (pure ())
           else playSample s s.launch (0.35 + 0.35 * charge) (pure ())
+      Bhop -> playSample s s.bhop 0.6 (pure ())
       -- Until the caw loads, the orb beeps.
       OrbPickup -> playSample s s.caw 0.8 (tone s "square" 900 600 0.12 0.1 0)
       CheckpointReached -> playSample s s.checkpoint 0.8 (pure ())

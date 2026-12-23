@@ -571,6 +571,7 @@ gaCancelBhop = do
   let states = run (bhopScene []) cancelScript 3.5
       hops = landingJumps states
   assertBool "bhopped on landing" (not (null hops))
+  assertEqual "the feedback comes on that tick only" (take 1 hops) [i | (i, (a, b)) <- zip [0 ..] (zip states (drop 1 states)), bhopped a b]
   assertEqual "no death on that landing" 0 (states !! (head hops + 1)).deaths
 
 -- | Only one: the next landing, jump still held, is a death.
@@ -585,6 +586,7 @@ jumpBeforeGaNoBhop :: Assertion
 jumpBeforeGaNoBhop = do
   let states = run (bhopScene []) [lookAt 300 0 8 (Press Jump), lookAt 400 0 8 (Press GA), lookAt 800 0 8 (Release GA)] 3.5
   assertEqual "no bhop" 0 (length (landingJumps states))
+  assertBool "no bhop feedback for a jump off the ground" (not (or (zipWith bhopped states (drop 1 states))))
   assertBool "died on landing" ((last states).deaths >= 1)
 
 -- | Bhop Reset: touching a safe surface (a slippery slab) after the bhop stores a new one.
