@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Helpers over miso's JS DSL for browser APIs.
@@ -11,6 +12,10 @@ module Web (
   get,
   keepForever,
   performanceNow,
+
+  -- * The page
+  setText,
+  setAttribute,
 
   -- * Promises and errors
   orElse,
@@ -98,3 +103,30 @@ fillGradient :: Gradient -> Canvas ()
 fillGradient g = do
   ctx <- ask
   liftIO (setField ctx "fillStyle" g)
+
+-- | Sets the text of the element with an id, if it is there and has another text.
+setText :: MisoString -> MisoString -> IO ()
+setText name value = do
+  n <- toJSVal name
+  v <- toJSVal value
+  jsSetText n v
+
+-- | Sets an attribute of the element with an id, if it is there: its name and value.
+setAttribute :: MisoString -> MisoString -> MisoString -> IO ()
+setAttribute name attribute value = do
+  n <- toJSVal name
+  a <- toJSVal attribute
+  v <- toJSVal value
+  jsSetAttribute n a v
+
+#ifdef wasm32_HOST_ARCH
+foreign import javascript unsafe "const e = document.getElementById($1); if (e && e.textContent !== $2) e.textContent = $2;" jsSetText :: JSVal -> JSVal -> IO ()
+foreign import javascript unsafe "const e = document.getElementById($1); if (e && e.getAttribute($2) !== $3) e.setAttribute($2, $3);" jsSetAttribute :: JSVal -> JSVal -> JSVal -> IO ()
+#else
+-- Native builds are only for the editor and the linters.
+jsSetText :: JSVal -> JSVal -> IO ()
+jsSetText _ _ = pure ()
+
+jsSetAttribute :: JSVal -> JSVal -> JSVal -> IO ()
+jsSetAttribute _ _ _ = pure ()
+#endif

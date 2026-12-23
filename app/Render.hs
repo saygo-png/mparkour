@@ -27,7 +27,7 @@ import Mparkour.Math
 import System.Random (mkStdGen, randomRs)
 import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Points (..), PointsMaterial (..), Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, setOffset, setPosition, setQuaternion, setRepeat, setScale, (.=))
 import Three qualified
-import Web hiding (new)
+import Web hiding (new, setAttribute)
 import Web qualified
 
 data Scene3D = Scene3D
