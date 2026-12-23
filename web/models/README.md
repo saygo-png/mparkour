@@ -37,3 +37,5 @@ model didn't load.
    with "tip" works, so `Tip.001` is fine too.
 
 It can be parented to the stick or not; the game only uses where it is.
+The wand can be crooked: the game aims the last fifth of it, up to the tip, at
+the crystal.

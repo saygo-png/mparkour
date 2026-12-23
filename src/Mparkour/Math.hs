@@ -26,6 +26,7 @@ module Mparkour.Math (
   rotate,
   conjugate,
   fromUnitVectors,
+  aiming,
   slerp,
 ) where
 
@@ -139,6 +140,16 @@ fromUnitVectors a b
   | otherwise = unit (Quaternion r (cross a b))
   where
     r = dot a b + 1
+
+-- | Turns something held at the origin, from a rotation, so that a ray that leaves it
+-- at a point along a unit direction goes through the target.
+aiming :: Vec -> Vec -> Quaternion -> Vec -> Quaternion
+aiming point along from target = fromUnitVectors (rotate from (normOr up hit)) (normOr up target) <> from
+  where
+    -- Where the ray is as far from the origin as the target is, before turning.
+    -- (A target closer than the point can't be hit.)
+    near = dot point along
+    hit = point + (sqrt (max 0 (near * near + dot target target - dot point point)) - near) *^ along
 
 -- | Spherical interpolation, the short way round.
 slerp :: Quaternion -> Quaternion -> Double -> Quaternion

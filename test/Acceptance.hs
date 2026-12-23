@@ -32,6 +32,7 @@ main = do
       [ testGroup "game maps load" [testCase path (void (loadMap path)) | path <- gameMaps]
       , testGroup "bindings" bindingTests
       , sequentialTestGroup "scenes" AllFinish (scenes course)
+      , testCase "a crooked wand's tip aims at the target" crookedAim
       , testGroup "no_invisible_walls" [testCaseInfo ("x = " <> show x) (noInvisibleWalls course x) | x <- [-10, -7.5 .. 10]]
       ]
 
@@ -922,3 +923,15 @@ gaTouchingGroundIsSafe = do
   assertBool "was flying" (not (null flying))
   assertBool "touched the ground while flying" (any (.grounded) flying)
   assertEqual "no death during the flight" 0 (maximum [p.deaths | p <- take (length flying + 1) states])
+
+-- | The ray out of the tip of web/models/wand.glb, which leans away from the hand,
+-- goes through the target wherever it is.
+crookedAim :: Assertion
+crookedAim = sequence_ [passes from target | from <- [mempty, axisAngle (V3 1 0 0) (-1.2)], target <- [V3 0 0 (-10), V3 (-3) 1 (-2), V3 4 (-6) 5, V3 0.5 (-0.6) (-0.3)]]
+  where
+    point = V3 0 0.613 (-0.089)
+    along = normalize (V3 0 0.94 (-0.34))
+    passes from target = do
+      let turn = aiming point along from target
+          toTarget = target - rotate turn point
+      assertBool ("misses " <> show target) (norm (normalize toTarget - rotate turn along) < 1e-6)

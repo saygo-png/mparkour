@@ -3,8 +3,8 @@
 // plays the scripted course runs of test/CourseRuns.hs with synthetic input
 // on the test map they were recorded on (test/maps/old-course.map, served
 // alongside the site's own maps),
-// one section after another, and fails on any page error or if a section
-// doesn't reach its next checkpoint.
+// one section after another, and fails on any page error, if a section
+// doesn't reach its next checkpoint, or if the wand doesn't point at a crystal.
 //
 // Usage: node test/e2e/play.mjs SITE_DIR
 // SITE_DIR is what web/build-site.sh made (`nix build`'s site, or CI's
@@ -151,6 +151,45 @@ async function everyFrameShows(page) {
   return true;
 }
 
+/* True if a ray out of the wand's tip, the way the end of the wand points, hits the
+targeted crystal. three.js calls updateMatrixWorld on what it draws, which gets the
+test the scene and the camera. */
+async function tipHitsCrystal(page) {
+  await page.evaluate(async () => {
+    const { Object3D } = await import("three");
+    const original = Object3D.prototype.updateMatrixWorld;
+    window.drawn = {};
+    Object3D.prototype.updateMatrixWorld = function (...args) {
+      if (this.isScene) window.drawn.scene = this;
+      if (this.isCamera) window.drawn.camera = this;
+      return original.apply(this, args);
+    };
+  });
+  await page.clock.runFor(500);
+  return page.evaluate(async () => {
+    const { Raycaster, Vector3 } = await import("three");
+    const { scene, camera } = window.drawn;
+    const marker = camera.getObjectByName("Tip");
+    const tip = marker.getWorldPosition(new Vector3());
+    const reach = tip.distanceTo(marker.parent.getWorldPosition(new Vector3())) / 5;
+    const end = [];
+    marker.parent.traverse((o) => {
+      const positions = o.geometry?.attributes.position;
+      for (let i = 0; i < (positions?.count ?? 0); i++) {
+        const p = new Vector3().fromBufferAttribute(positions, i).applyMatrix4(o.matrixWorld);
+        if (p.distanceTo(tip) < reach) end.push(p);
+      }
+    });
+    const middle = end.reduce((a, b) => a.add(b), new Vector3()).divideScalar(end.length);
+    // The targeted crystal is the one with a visible glow, a sprite.
+    const crystal = [];
+    scene.traverse((o) => {
+      if (o.isMesh && o.parent.children.some((c) => c.isSprite && c.visible)) crystal.push(o);
+    });
+    return new Raycaster(tip, tip.clone().sub(middle).normalize()).intersectObjects(crystal, false).length > 0;
+  });
+}
+
 /* Plays one section's run on the page's clock, which is paused: time only
 moves when the test moves it, one animation frame at a time, so the run
 doesn't depend on how fast the browser draws (software WebGL is slow and
@@ -214,6 +253,10 @@ async function main() {
     await page.clock.runFor(500);
     if (await everyFrameShows(page)) console.log("ok: every frame shows the game moving on");
     else fail("some frames don't show the game moving on");
+
+    // The run starts with the first crystal targeted.
+    if (await tipHitsCrystal(page)) console.log("ok: the wand's tip points at the targeted crystal");
+    else fail("the wand's tip doesn't point at the targeted crystal");
 
     let look = [0, 0];
     for (const { section, events } of runs) {
