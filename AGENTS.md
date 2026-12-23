@@ -67,7 +67,7 @@ Definitions [SITE]:
 Default inputs (all rebindable): GA = Shift (hold to fly, release to cancel), jump/glide = Space,
 crouch = C, beam = left click, move = WASD, look = mouse, R = back to the last checkpoint, Shift+F+E =
 restart the whole run. Ctrl is avoided because it collides with browser shortcuts such as Ctrl+W. [USER]
-A setting makes GA a toggle: one press starts or buffers it, the next cancels it. [USER]
+A setting makes GA a toggle: one press starts or buffers it, the next cancels it. It is the default on phones. [USER]
 
 ---
 
@@ -359,6 +359,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - Input: pointer lock with raw (unadjusted) mouse movement, because slingshot direction depends on the look
   direction. Take timestamps from the input events. Where available, the Keyboard Lock API in fullscreen
   avoids shortcut conflicts.
+- Touch: phones play too, simply: an on-screen joystick and buttons, dragging to look, no pointer lock. [USER]
 - No allocations in the tick or render loop (typed arrays, preallocated vectors), to avoid garbage
   collection hitches.
 - Language: the sim is small enough for any language. If it runs in wasm, keep the boundary narrow: send

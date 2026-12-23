@@ -22,7 +22,8 @@ import Data.List (delete, isInfixOf, isPrefixOf, partition, (\\))
 import Miso.DSL hiding (call, new, (!!))
 import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Bindings
-import Mparkour.Sim (EventKind (..))
+import Mparkour.Sim (Action (..), EventKind (..))
+import Text.Read (readMaybe)
 import Web
 
 data RawKind
@@ -50,6 +51,12 @@ data Input = Input
   , sensitivity :: IORef Double
   -- ^ Radians per pixel of mouse movement.
   , locked :: IORef Bool
+  , touch :: IORef Bool
+  -- ^ The last press on the page was a finger's: it plays without the lock.
+  , finger :: IORef (Double, Double)
+  -- ^ Where the finger that looks around was last.
+  , steering :: IORef [Action]
+  -- ^ Where the touch joystick goes.
   , bindings :: IORef Bindings
   , down :: IORef [Key]
   -- ^ The keys and mouse buttons held, in the order they were pressed.
@@ -61,7 +68,7 @@ data Input = Input
 
 install :: IO Input
 install = do
-  input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0.0022 <*> newIORef False <*> newIORef defaultBindings <*> newIORef [] <*> newIORef False <*> newIORef False
+  input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0.0022 <*> newIORef False <*> newIORef False <*> newIORef (0, 0) <*> newIORef [] <*> newIORef defaultBindings <*> newIORef [] <*> newIORef False <*> newIORef False
   win <- jsg "window"
   doc <- jsg "document"
   let listen target name handler = do
@@ -74,7 +81,37 @@ install = do
         keyChanged input e pressed isRepeat code
       button pressed e = do
         b <- get e "button"
-        keyChanged input e pressed False ("Mouse" <> show (b + 1 :: Int))
+        unlessTouch $ keyChanged input e pressed False ("Mouse" <> show (b + 1 :: Int))
+      -- A touch sends mouse events too.
+      unlessTouch act = byTouch >>= (`unless` act)
+      byTouch = (&&) <$> readIORef input.locked <*> readIORef input.touch
+      turn e dx dy = do
+        s <- readIORef input.sensitivity
+        (y, p) <- atomicModifyIORef' input.look $ \(y, p) ->
+          let turned = (wrap (y - dx * s), max (-limit) (min limit (p - dy * s))) in (turned, turned)
+        t <- eventTime e
+        -- Collapse consecutive look changes.
+        modifyIORef' input.queue $ \case
+          Raw{rawKind = RawEvent Look} : rest -> Raw t (RawEvent Look) y p : rest
+          rest -> Raw t (RawEvent Look) y p : rest
+      -- The touch buttons (Main) have their command as id.
+      touchButton pressed e = do
+        name <- targetId e
+        case name of
+          -- On release, so that the click still finds the button.
+          "pause" -> unless pressed $ setLocked input e False
+          "joystick" -> steer e =<< if pressed then directions e else pure []
+          _ -> mapM_ (pushCommand input e pressed) (readMaybe name)
+      targetId e = fromMisoString <$> get (e ! "target") "id" :: IO String
+      steer e going = do
+        before <- atomicModifyIORef' input.steering (going,)
+        mapM_ (pushCommand input e False . Act) (before \\ going)
+        mapM_ (pushCommand input e True . Act) (going \\ before)
+      -- Fingers on the right half look around, also from a button.
+      dragFinger handler e = do
+        at@(x, _) <- (,) <$> get e "clientX" <*> get e "clientY"
+        width <- get win "innerWidth"
+        when (x > width / 2) $ readIORef input.finger >>= handler at >> writeIORef input.finger at
   listen win "keydown" (key True)
   listen win "keyup" (key False)
   listen win "mousedown" (button True)
@@ -85,23 +122,27 @@ install = do
   listen win "blur" $ \_ -> writeIORef input.down []
   listen win "mousemove" $ \e -> do
     isLocked <- readIORef input.locked
-    when isLocked $ do
+    when isLocked $ unlessTouch $ do
       dx <- get e "movementX"
       dy <- get e "movementY"
-      s <- readIORef input.sensitivity
-      (y, p) <- atomicModifyIORef' input.look $ \(y, p) ->
-        let turned = (wrap (y - dx * s), max (-limit) (min limit (p - dy * s))) in (turned, turned)
-      t <- eventTime e
-      -- Collapse consecutive look changes.
-      modifyIORef' input.queue $ \case
-        Raw{rawKind = RawEvent Look} : rest -> Raw t (RawEvent Look) y p : rest
-        rest -> Raw t (RawEvent Look) y p : rest
+      turn e dx dy
+  listen win "pointerdown" $ \e -> do
+    device <- get e "pointerType"
+    writeIORef input.touch (device == ("touch" :: MisoString))
+    dragFinger (\_ _ -> pure ()) e
+    touchButton True e
+  listen win "pointermove" $ \e -> do
+    isTouch <- byTouch
+    -- A thumb has less room than a mouse.
+    when isTouch $ dragFinger (\(x, y) (x0, y0) -> turn e (3 * (x - x0)) (3 * (y - y0))) e
+    name <- targetId e
+    when (isTouch && name == "joystick") $ touchButton True e
+  listen win "pointerup" (touchButton False)
+  listen win "pointercancel" (touchButton False)
   listen doc "pointerlockchange" $ \e -> do
     isLocked <- pointerLocked
-    writeIORef input.locked isLocked
     when isLocked $ writeIORef input.lockWanted False
-    writeIORef input.down []
-    push input e (LockChanged isLocked)
+    setLocked input e isLocked
   listen doc "fullscreenchange" $ \_ -> do
     fullscreen <- isFullscreen
     wanted <- readIORef input.lockWanted
@@ -113,6 +154,25 @@ install = do
       | a > pi = a - 2 * pi
       | a < -pi = a + 2 * pi
       | otherwise = a
+
+-- | The way from the joystick's centre to the finger, in eight directions like the keys.
+directions :: JSVal -> IO [Action]
+directions e = do
+  box <- call (e ! "target") "getBoundingClientRect" ()
+  let fromCentre at start size = (\x x0 w -> x - x0 - w / 2 :: Double) <$> get e at <*> get box start <*> get box size
+  x <- fromCentre "clientX" "left" "width"
+  y <- fromCentre "clientY" "top" "height"
+  -- Two directions overlap on the diagonals. Near the centre it rests.
+  let far d = d > max 10 (0.38 * sqrt (x * x + y * y))
+  pure [a | (a, d) <- [(Forward, -y), (Back, y), (StrafeLeft, -x), (StrafeRight, x)], far d]
+
+-- | Playing starts or stops.
+setLocked :: Input -> JSVal -> Bool -> IO ()
+setLocked input e isLocked = do
+  writeIORef input.locked isLocked
+  writeIORef input.down []
+  writeIORef input.steering []
+  push input e (LockChanged isLocked)
 
 -- | A key or mouse button went down (or repeats) or up.
 keyChanged :: Input -> JSVal -> Bool -> Bool -> Key -> IO ()
@@ -136,12 +196,14 @@ keyChanged input e pressed isRepeat key = do
     | isRepeat || not (capturing || isLocked) -> pure ()
     | otherwise -> do
         writeIORef input.down after
-        unless capturing $ mapM_ (push input e) (concatMap rawKinds changed)
-  where
-    rawKinds = \case
-      Act a -> [RawEvent ((if pressed then Press else Release) a)]
-      BackToCheckpoint -> [RawEvent Respawn | pressed]
-      RestartRun -> [Restarted | pressed]
+        unless capturing $ mapM_ (pushCommand input e pressed) changed
+
+pushCommand :: Input -> JSVal -> Bool -> Command -> IO ()
+pushCommand input e pressed =
+  mapM_ (push input e) . \case
+    Act a -> [RawEvent ((if pressed then Press else Release) a)]
+    BackToCheckpoint -> [RawEvent Respawn | pressed]
+    RestartRun -> [Restarted | pressed]
 
 push :: Input -> JSVal -> RawKind -> IO ()
 push input e kind = do
@@ -187,8 +249,9 @@ captureKeys input = writeIORef input.down [] >> writeIORef input.capturing True
 -- @unadjustedMovement@ down, and a retry comes too late, so Linux asks without it.
 requestLock :: Input -> IO ()
 requestLock input = do
-  writeIORef input.lockWanted True
-  lockPointer
+  isTouch <- readIORef input.touch
+  writeIORef input.lockWanted (not isTouch)
+  if isTouch then new "Event" ["play" :: MisoString] >>= \e -> setLocked input e True else lockPointer
   doc <- jsg "document"
   root <- doc ! "documentElement"
   fullscreen <- isFullscreen

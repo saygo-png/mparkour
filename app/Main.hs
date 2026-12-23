@@ -162,8 +162,8 @@ restart m =
 maxTicksPerFrame :: Int
 maxTicksPerFrame = 24
 
-updateModel :: Input -> Sound.Audio -> IORef Double -> Msg -> Effect () () Model Msg
-updateModel input audio drawMs = \case
+updateModel :: Input -> Sound.Audio -> IORef Double -> Bool -> Msg -> Effect () () Model Msg
+updateModel input audio drawMs phone = \case
   Frame t -> sync (Stepped t <$> Input.drain input t <*> Input.currentLook input <*> readIORef drawMs)
   Stepped t raws (y, p) draw -> do
     before <- get
@@ -184,7 +184,7 @@ updateModel input audio drawMs = \case
   SetToggleGa on -> change (\m -> m{toggleGa = on})
   Open page -> modify (\m -> m{page}) >> sync_ (case page of Rebinding _ -> Input.captureKeys input; _other -> pure ())
   SetBindings bindings -> change (\m -> m{bindings})
-  ResetSettings -> change (\m -> m{sensitivity = defaultSensitivity, showFrames = False, noise = True, toggleGa = False, bindings = defaultBindings, page = Settings})
+  ResetSettings -> change (\m -> m{sensitivity = defaultSensitivity, showFrames = False, noise = True, toggleGa = phone, bindings = defaultBindings, page = Settings})
   MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
     Left err -> m{mapError = Just (ms err)}
     Right level ->
@@ -312,6 +312,7 @@ viewModel sceneRef drawMs m =
     [class_ "game"]
     ( Canvas.canvas_ [id_ "view"] initScene drawScene
         : hud m
+        ++ [touchButtons | m.playing]
         ++ [if m.page == MainMenu then menu m else settings m | not m.playing]
     )
   where
@@ -343,6 +344,21 @@ frame m =
     }
   where
     lerpV a b t = a + t *^ (b - a)
+
+-- | Shown on touch screens. "Input" reads the commands from the ids.
+touchButtons :: View () () Model Msg
+touchButtons =
+  div_
+    [class_ "touch"]
+    ( button_ [id_ "pause", onClick (Open Settings)] [text "☰"]
+        : [ button_ [id_ name] [text label]
+          | (name, label) <-
+              [("joystick", "Move"), (command BackToCheckpoint, "Reset"), (command (Act Beam), "Beam"), (command (Act Crouch), "Crouch")]
+                ++ [(command (Act GA), "GA"), (command (Act Jump), "Jump")]
+          ]
+    )
+  where
+    command = ms . show
 
 hud :: Model -> [View () () Model Msg]
 hud m =
@@ -428,7 +444,7 @@ settings m =
         [class_ "panel"]
         ( [ div_ [class_ "head"] [h1_ [] [text "Settings"], button_ [class_ "back", onClick (Open MainMenu)] [text "Back"]]
           , row
-              "Mouse sensitivity"
+              "Look sensitivity"
               [ input_
                   [ type_ "range"
                   , min_ "0.5"
@@ -534,12 +550,13 @@ main = do
         bestTime <- Storage.loadBest (mapNameOf url)
         framesShown <- Storage.loadFlag "frames" False
         noise <- Storage.loadFlag "noise" True
-        toggleGa <- Storage.loadFlag "toggle-ga" False
+        phone <- flip Web.get "matches" =<< Web.call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
+        toggleGa <- Storage.loadFlag "toggle-ga" phone
         sceneRef <- newIORef Nothing
         drawMs <- newIORef 0
         startApp
           (Map.insert "input" BUBBLE defaultEvents)
-          (component (initialModel level (mapNameOf url) saved keys bestTime framesShown noise toggleGa) (updateModel input audio drawMs) (viewModel sceneRef drawMs))
+          (component (initialModel level (mapNameOf url) saved keys bestTime framesShown noise toggleGa) (updateModel input audio drawMs phone) (viewModel sceneRef drawMs))
             { Miso.subs = rAFSub Frame : [watchMap url src | dev]
             }
   where
