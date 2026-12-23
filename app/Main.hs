@@ -65,6 +65,7 @@ data Model = Model
   , fps :: Double
   , frames :: FrameStats
   , showFrames :: Bool
+  , noise :: Bool
   , sensitivity :: Double
   , bindings :: Bindings
   , page :: Page
@@ -105,13 +106,14 @@ data Msg
   | ResetCurve
   | Restart
   | ShowFrames Bool
+  | SetNoise Bool
   | Open Page
   | SetBindings Bindings
   | ResetSettings
   | MapChanged MisoString
 
-initialModel :: Level -> MisoString -> Maybe Storage.Settings -> Bindings -> Maybe Double -> Bool -> Model
-initialModel level name saved keys bestTime framesShown =
+initialModel :: Level -> MisoString -> Maybe Storage.Settings -> Bindings -> Maybe Double -> Bool -> Bool -> Model
+initialModel level name saved keys bestTime framesShown noise =
   Model
     { playing = False
     , started = False
@@ -128,6 +130,7 @@ initialModel level name saved keys bestTime framesShown =
     , fps = 0
     , frames = noFrames
     , showFrames = framesShown
+    , noise
     , sensitivity = maybe defaultSensitivity (.sensitivity) saved
     , bindings = keys
     , page = MainMenu
@@ -173,9 +176,10 @@ updateModel input audio drawMs = \case
   ResetCurve -> change (\m -> m{curve = defaultGaCurve})
   Restart -> modify restart
   ShowFrames on -> change (\m -> m{showFrames = on})
+  SetNoise on -> change (\m -> m{noise = on})
   Open page -> modify (\m -> m{page}) >> sync_ (case page of Rebinding _ -> Input.captureKeys input; _other -> pure ())
   SetBindings bindings -> change (\m -> m{bindings})
-  ResetSettings -> change (\m -> m{sensitivity = defaultSensitivity, showFrames = False, bindings = defaultBindings, page = Settings})
+  ResetSettings -> change (\m -> m{sensitivity = defaultSensitivity, showFrames = False, noise = True, bindings = defaultBindings, page = Settings})
   MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
     Left err -> m{mapError = Just (ms err)}
     Right level ->
@@ -192,6 +196,7 @@ updateModel input audio drawMs = \case
         Input.setBindings input m.bindings
         Storage.saveSettings (Storage.Settings m.sensitivity m.curve)
         Storage.saveFramesShown m.showFrames
+        Storage.saveNoise m.noise
         Storage.saveBindings m.bindings
 
 stepFrame :: Double -> [Raw] -> Model -> Model
@@ -322,6 +327,7 @@ frame m =
     , collected = m.cur.collected
     , sinceGa = (.gaTime) <$> m.cur.ga
     , gaReady = isNothing m.cur.ga && m.cur.cooldown <= 0 && hasUse m.cur
+    , noise = m.noise
     }
   where
     lerpV a b t = a + t *^ (b - a)
@@ -421,7 +427,8 @@ settings m =
                   ]
               , span_ [] [text (ms m.sensitivity)]
               ]
-          , row "Show frame timing" [input_ [type_ "checkbox", checked_ m.showFrames, onChecked (\(Miso.Checked on) -> ShowFrames on)]]
+          , row "Show frame timing" [checkbox m.showFrames ShowFrames]
+          , row "Noise effects" [checkbox m.noise SetNoise]
           , div_ [class_ "head"] [h2_ [] [text "Keys"], span_ [class_ "note"] [text "Click a key to remove it"]]
           ]
             ++ [row name (map (key c) (chordsOf c m.bindings) ++ [add c]) | (c, name) <- commandNames]
@@ -448,6 +455,7 @@ settings m =
     )
   where
     row name controls = div_ [class_ "row"] [span_ [] [text name], div_ [class_ "controls"] controls]
+    checkbox on set = input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> set new)]
     key c chord =
       button_
         [class_ (if isShared m.bindings chord then "key shared" else "key"), onClick (SetBindings (delete (c, chord) m.bindings))]
@@ -512,11 +520,12 @@ main = do
         Input.setBindings input keys
         bestTime <- Storage.loadBest (mapNameOf url)
         framesShown <- Storage.loadFramesShown
+        noise <- Storage.loadNoise
         sceneRef <- newIORef Nothing
         drawMs <- newIORef 0
         startApp
           (Map.insert "input" BUBBLE defaultEvents)
-          (component (initialModel level (mapNameOf url) saved keys bestTime framesShown) (updateModel input audio drawMs) (viewModel sceneRef drawMs))
+          (component (initialModel level (mapNameOf url) saved keys bestTime framesShown noise) (updateModel input audio drawMs) (viewModel sceneRef drawMs))
             { Miso.subs = rAFSub Frame : [watchMap url src | dev]
             }
   where

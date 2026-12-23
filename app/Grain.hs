@@ -15,17 +15,31 @@ module Grain (
   grainedSprite,
   scattering,
   shaded,
+  shadedAlong,
   twinkle,
+  setGrain,
 ) where
 
+import Control.Monad (unless)
 import Data.Bits (shiftR, (.&.))
 import Data.List (intercalate, sortOn, tails)
 import Data.Maybe (fromMaybe, listToMaybe)
-import Miso.DSL (jsg, setField, (!))
+import Miso.DSL (JSVal, isUndefined, jsg, setField, (!))
 import Miso.String (MisoString)
 import Mparkour.Math
 import Three qualified
 import Web
+
+-- | Turns the noise of a material on or off. Without it, 'shadedAlong' materials
+-- blend the same palette colours smoothly, and three.js draws the others as usual.
+-- Does nothing to materials that never had it.
+setGrain :: Bool -> JSVal -> IO ()
+setGrain on material = do
+  defines <- material ! "defines"
+  none <- isUndefined defines
+  unless none $ do
+    setField defines "GRAIN" on -- Three.js leaves out a define that is false.
+    setField material "needsUpdate" True
 
 -- | Adds the noise to three.js's fog shader chunks, which every material includes.
 -- Only 'grained' materials use it. Call it before anything is drawn.
@@ -35,7 +49,7 @@ installGrain = do
   extend chunks "fog_pars_vertex" (<> vertexInputs)
   extend chunks "fog_vertex" (<> vertexMain)
   extend chunks "fog_pars_fragment" (<> fragmentFunctions)
-  extend chunks "fog_fragment" (\fog -> "#ifdef GRAIN\n" <> fragmentMain <> "\n#else\n" <> fog <> "\n#endif\n")
+  extend chunks "fog_fragment" (\fog -> "#ifdef GRAIN\n" <> fragmentMain <> "\n#else\n" <> smoothMain <> fog <> "\n#endif\n")
   where
     extend chunks name f = setField chunks name . f . (<> "\n") =<< get chunks name
 
@@ -63,13 +77,22 @@ twinkle seconds = 1 + (t - fromIntegral (floor t :: Int))
 -- | Also draws its light and shade as noise: mixes of two colours of a palette
 -- that come closest to the material's own colour at every brightness.
 shaded :: (Three.Material m) => [Int] -> Int -> m -> IO m
-shaded palette colour =
-  define
+shaded = shadedWith []
+
+-- | 'shaded', with a palette that goes evenly from dark to light. With the noise off,
+-- its colours blend smoothly; other palettes would change hue from shade to shade.
+shadedAlong :: (Three.Material m) => [Int] -> Int -> m -> IO m
+shadedAlong = shadedWith ["GRAIN_RAMP" := True]
+
+shadedWith :: (Three.Material m) => [Field] -> [Int] -> Int -> m -> IO m
+shadedWith fields palette colour =
+  define $
     [ "GRAIN_LEVELS" := length mixes
     , "GRAIN_FIRST" := vectors [first | (first, _, _) <- mixes]
     , "GRAIN_SECOND" := vectors [second | (_, second, _) <- mixes]
     , "GRAIN_SHARE" := commas [show share | (_, _, share) <- mixes]
     ]
+      ++ fields
   where
     mixes = [mix (map rgb palette) (shadeOf (rgb colour) (level / 32)) | level <- [0 .. 32]]
     vectors vs = commas ["vec3(" <> commas (map show [x, y, z]) <> ")" | V3 x y z <- vs]
@@ -142,6 +165,12 @@ vertexMain =
 fragmentFunctions :: MisoString
 fragmentFunctions =
   """
+  #ifdef GRAIN_LEVELS
+  const vec3 grainFirst[ GRAIN_LEVELS ] = vec3[ GRAIN_LEVELS ]( GRAIN_FIRST );
+  const vec3 grainSecond[ GRAIN_LEVELS ] = vec3[ GRAIN_LEVELS ]( GRAIN_SECOND );
+  const float grainShare[ GRAIN_LEVELS ] = float[ GRAIN_LEVELS ]( GRAIN_SHARE );
+  #endif
+
   #ifdef GRAIN
   varying vec3 vGrainAt;
   varying vec3 vGrainNormal;
@@ -226,10 +255,6 @@ fragmentFunctions =
   }
 
   #ifdef GRAIN_LEVELS
-  const vec3 grainFirst[ GRAIN_LEVELS ] = vec3[ GRAIN_LEVELS ]( GRAIN_FIRST );
-  const vec3 grainSecond[ GRAIN_LEVELS ] = vec3[ GRAIN_LEVELS ]( GRAIN_SECOND );
-  const float grainShare[ GRAIN_LEVELS ] = float[ GRAIN_LEVELS ]( GRAIN_SHARE );
-
   // One of the two colours that mix to the material's colour at this brightness.
   vec3 grainShade( vec3 wanted, vec2 random ) {
     float light = dot( wanted, vec3( 0.3, 0.6, 0.1 ) ) * float( GRAIN_LEVELS - 1 );
@@ -237,6 +262,19 @@ fragmentFunctions =
     return random.x < grainShare[ level ] ? grainSecond[ level ] : grainFirst[ level ];
   }
   #endif
+  #endif
+
+  #if defined( GRAIN_RAMP ) && ! defined( GRAIN )
+  // What the noise's colours look like from afar: the two mixed evenly.
+  vec3 grainMix( int level ) {
+    return mix( grainFirst[ level ], grainSecond[ level ], grainShare[ level ] );
+  }
+
+  vec3 grainSmooth( vec3 wanted ) {
+    float light = min( dot( wanted, vec3( 0.3, 0.6, 0.1 ) ), 1.0 ) * float( GRAIN_LEVELS - 1 );
+    int level = min( int( light ), GRAIN_LEVELS - 2 );
+    return mix( grainMix( level ), grainMix( level + 1 ), light - float( level ) );
+  }
   #endif
   """
 
@@ -254,4 +292,14 @@ fragmentMain =
   #endif
   gl_FragColor.a = 1.0;
   if ( grain.z < smoothstep( fogNear, fogFar, vFogDepth ) ) gl_FragColor.rgb = fogColor;
+  """
+
+-- | Used instead of 'fragmentMain' when the noise is off, before three.js's own fog.
+smoothMain :: MisoString
+smoothMain =
+  """
+  #ifdef GRAIN_RAMP
+    gl_FragColor.rgb = grainSmooth( gl_FragColor.rgb );
+  #endif
+
   """

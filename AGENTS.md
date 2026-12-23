@@ -365,7 +365,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 ### 11.1 Presentation [USER]
 
-- Settings: a page of the menu, with mouse sensitivity, frame timing and the key bindings. Every action takes any
+- Settings: a page of the menu, with mouse sensitivity, frame timing, noise effects (on by default) and the key bindings. Every action takes any
   number of bindings, each a key, a mouse button, or several held together. [USER]
 - Look: gruvbox dark palette, with a grid on the ground.
 - HUD: a vertical GA meter to the right of the crosshair, no beam meter. GA uses left are not counted on
@@ -379,6 +379,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - Dissolves: orbs, crystals and checkpoints never just appear or disappear. They scatter into flying noise
   grains when they go and gather from them when they come (0.45 s). A reached checkpoint sends two waves of
   noise out over the ground, a green one and an aqua one. Its green grains turn aqua as the first passes. Only the look takes time: the rules change at once.
+  With the noise effects off, they fade smoothly instead.
 - Sounds, low-fi: ground hit, footsteps while walking on the ground, GA start, a pleasant glide sound,
   checkpoint reached, and a crow caw on orb pickup.
 
