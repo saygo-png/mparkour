@@ -138,17 +138,20 @@ const checkpointShown = (page) =>
   page.evaluate(() => Number(/Checkpoint (\d+)/.exec(document.querySelector(".status")?.textContent ?? "")?.[1]));
 
 /* True if the game moves on in every animation frame, seen on its timer: drawn late
-and several at a time, frames would still count as 144 fps but look like fewer. */
+and several at a time, frames would still count as 144 fps but look like fewer.
+The timer shows hundredths of a second and a tick is shorter (1/120 s), so in a
+frame with one tick instead of two, about one in 12, it may stay the same. */
 async function everyFrameShows(page) {
   const time = () => page.evaluate(() => document.querySelector("#time")?.textContent);
   let before = await time();
+  let same = 0;
   for (let i = 0; i < 30; i++) {
     await page.clock.runFor(17);
     const now = await time();
-    if (now === before) return false;
+    if (now === before) same++;
     before = now;
   }
-  return true;
+  return same <= 3;
 }
 
 /* True if a ray out of the wand's tip, the way the end of the wand points, hits the
