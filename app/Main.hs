@@ -23,7 +23,7 @@ import FrameStats (FrameStats, noFrames)
 import FrameStats qualified
 import Input (Input, Raw (..), RawKind (..))
 import Input qualified
-import Miso (DOMRef, Effect, Phase (BUBBLE), Sub, View, component, defaultEvents, get, modify, rAFSub, startApp, sync, sync_, text)
+import Miso (DOMRef, Effect, Phase (BUBBLE), Sub, View, component, defaultEvents, mountUseContext, noop, put, putContext, rAFSub, startAppWithContext, sync, text, withContext)
 import Miso qualified
 import Miso.CSS qualified as CSS
 import Miso.Canvas qualified as Canvas
@@ -78,7 +78,44 @@ data Model = Model
   , mapError :: Maybe MisoString
   -- ^ Why the latest map didn't load; the previous course stays.
   }
+
+-- | The game as the page shows it: equal while the page looks the same, apart from
+-- what is in 'Live'. Miso builds the whole page again when this changes, which takes
+-- longer than the rest of a frame.
+newtype Screen = Screen Model
+
+instance Eq Screen where
+  Screen a == Screen b = shown a == shown b
+    where
+      shown m =
+        ( (m.playing, m.started, m.page, m.options, m.best, m.course, m.mapError)
+        , (canGa (levelOf m) m.cur, m.cur.checkpoint, m.cur.deaths, m.cur.gaLeft, (\n -> (n.orbsHave, n.orbsNeed)) <$> m.cur.orbNotice, m.cur.finishedAt)
+        )
+
+-- | What changes on the page in almost every frame. The parts that show it are
+-- small components of their own ('live').
+data Live = Live
+  { time :: MisoString
+  , frameRate :: Int
+  , meter :: (MisoString, Int)
+  -- ^ The state of the GA meter, and how full it is, in percent.
+  , timing :: FrameStats
+  }
   deriving stock (Eq)
+
+-- | Everything the game loop works on.
+data Game = Game
+  { model :: IORef Model
+  , input :: Input
+  , audio :: Sound.Audio
+  , scene :: IORef (Maybe Render.Scene3D)
+  -- ^ Once the canvas is there.
+  , drawMs :: IORef Double
+  -- ^ How long the last frame took to draw.
+  , defaults :: Options
+  , phone :: Bool
+  -- ^ The main pointer is a finger: show the touch buttons.
+  }
 
 -- | What the menu shows.
 data Page
@@ -98,7 +135,8 @@ instance Eq Course where
 
 data Msg
   = Frame Double
-  | Stepped Double [Raw] (Double, Double) Double
+  | -- | The game changed: show it.
+    Show Model
   | Play
   | SetSensitivity MisoString
   | SetCurve Knob MisoString
@@ -152,30 +190,43 @@ restart m =
 maxTicksPerFrame :: Int
 maxTicksPerFrame = 24
 
-updateModel :: Input -> Sound.Audio -> IORef Double -> Options -> Msg -> Effect () () Model Msg
-updateModel input audio drawMs defaults = \case
-  Frame t -> sync (Stepped t <$> Input.drain input t <*> Input.currentLook input <*> readIORef drawMs)
-  Stepped t raws (y, p) draw -> do
-    before <- get
-    modify (\m -> stepFrame t raws m{camYaw = y, camPitch = p, sounds = [], frames = FrameStats.record t draw m.frames})
-    m <- get
+-- | The game's own model changes in every frame, so it is kept here, not in miso.
+update :: Game -> Msg -> Effect Live () Screen Msg
+update game = \case
+  Show m -> put (Screen m) >> putContext (liveOf m)
+  msg -> sync (run game msg >> Show <$> readIORef game.model)
+
+run :: Game -> Msg -> IO ()
+run game = \case
+  Frame t -> do
+    before <- readIORef game.model
+    raws <- Input.drain game.input t
+    (y, p) <- Input.currentLook game.input
+    lastDraw <- readIORef game.drawMs
+    modify $ \m -> stepFrame t raws m{camYaw = y, camPitch = p, sounds = [], frames = if m.options.showFrames then FrameStats.record t lastDraw m.frames else noFrames}
+    m <- readIORef game.model
     when (m.options.bindings /= before.options.bindings) (change id)
-    sync_ $ do
-      forM_ m.best $ \b -> when (m.best /= before.best) (Storage.saveBest m.mapName b)
-      mapM_ (Sound.play audio) m.sounds
-      Sound.setGa audio (if m.playing then (.gaCharge) <$> m.cur.ga else Nothing)
-      Sound.setGlide audio (m.playing && gliding m.cur)
-  Play -> sync_ (Sound.resume audio >> Input.requestLock input)
+    forM_ m.best $ \b -> when (m.best /= before.best) (Storage.saveBest m.mapName b)
+    mapM_ (Sound.play game.audio) m.sounds
+    Sound.setGa game.audio (if m.playing then (.gaCharge) <$> m.cur.ga else Nothing)
+    Sound.setGlide game.audio (m.playing && gliding m.cur)
+    start <- Web.performanceNow
+    readIORef game.scene >>= mapM_ (`Render.draw` frame m)
+    writeIORef game.drawMs . subtract start =<< Web.performanceNow
+  Show _ -> pure ()
+  Play -> Sound.resume game.audio >> Input.requestLock game.input
   SetSensitivity s -> change (\o -> o{sensitivity = fromMisoString s})
   SetCurve k s -> change (\o -> o{curve = k.knobSet (fromMisoString s) o.curve})
-  ResetCurve -> change (\o -> o{curve = defaults.curve})
+  ResetCurve -> change (\o -> o{curve = game.defaults.curve})
   Restart -> modify restart
   ShowFrames on -> change (\o -> o{showFrames = on})
   SetNoise on -> change (\o -> o{noise = on})
   SetToggleGa on -> change (\o -> o{toggleGa = on})
-  Open page -> modify (\m -> m{page}) >> sync_ (case page of Rebinding _ -> Input.captureKeys input; _other -> pure ())
+  Open page -> do
+    modify (\m -> m{page})
+    case page of Rebinding _ -> Input.captureKeys game.input; _other -> pure ()
   SetBindings bindings -> change (\o -> o{bindings})
-  ResetSettings -> modify (\m -> m{page = Settings}) >> change (\o -> defaults{curve = o.curve})
+  ResetSettings -> modify (\m -> m{page = Settings}) >> change (\o -> game.defaults{curve = o.curve})
   MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
     Left err -> m{mapError = Just (ms err)}
     Right level ->
@@ -183,11 +234,13 @@ updateModel input audio drawMs defaults = \case
        in -- Keep going unless the checkpoint is gone.
           if m.cur.checkpoint < length level.checkpoints then m' else restart m'
   where
+    modify = modifyIORef' game.model
     -- Changes options, and applies and remembers them.
     change f = do
       modify (\m -> m{options = f m.options})
-      m <- get
-      sync_ (applyOptions input m.options >> Storage.saveOptions m.options)
+      m <- readIORef game.model
+      applyOptions game.input m.options
+      Storage.saveOptions m.options
 
 applyOptions :: Input -> Options -> IO ()
 applyOptions input o = do
@@ -297,23 +350,31 @@ gliding p = Set.member Jump p.held && not p.grounded && isNothing p.ga && p.vel.
 
 -- * View
 
-viewModel :: IORef (Maybe Render.Scene3D) -> IORef Double -> Model -> View () () Model Msg
-viewModel sceneRef drawMs m =
+viewScreen :: Game -> Screen -> View Live () Screen Msg
+viewScreen game (Screen m) =
   div_
     [class_ "game"]
-    ( Canvas.canvas_ [id_ "view"] initScene drawScene
+    ( Canvas.canvas_ [id_ "view"] initScene pure
         : hud m
-        ++ [touchButtons | m.playing]
+        ++ [touchButtons | game.phone, m.playing]
         ++ [if m.page == MainMenu then menu m else settings m | not m.playing]
     )
   where
     initScene :: DOMRef -> IO ()
-    initScene dom = writeIORef sceneRef . Just =<< Render.setup dom
-    drawScene :: () -> IO ()
-    drawScene () = do
-      start <- Web.performanceNow
-      readIORef sceneRef >>= mapM_ (`Render.draw` frame m)
-      writeIORef drawMs . subtract start =<< Web.performanceNow
+    initScene dom = writeIORef game.scene . Just =<< Render.setup dom
+
+-- | A part of the page that is drawn again when 'Live' changes, on its own.
+live :: (Live -> View Live () () ()) -> View Live () Screen Msg
+live part = mountUseContext (component () noop (\() -> withContext part))
+
+liveOf :: Model -> Live
+liveOf m = Live{time = ms (clock (runSeconds p)), frameRate = round m.fps, meter, timing = m.frames}
+  where
+    p = m.cur
+    percent x = round (100 * clamp01 x)
+    meter = case p.ga of
+      Just g -> ("charge", percent g.gaCharge)
+      Nothing -> (if p.cooldown > 0 then "cooldown" else "ready", percent (1 - p.cooldown / gaCooldown))
 
 frame :: Model -> Render.Frame
 frame m =
@@ -338,8 +399,8 @@ frame m =
   where
     lerpV a b t = a + t *^ (b - a)
 
--- | Shown on touch screens. "Input" reads the commands from the ids.
-touchButtons :: View () () Model Msg
+-- | Only for touch screens. "Input" reads the commands from the ids.
+touchButtons :: View Live () Screen Msg
 touchButtons =
   div_
     [class_ "touch"]
@@ -353,22 +414,22 @@ touchButtons =
   where
     command = ms . show
 
-hud :: Model -> [View () () Model Msg]
+hud :: Model -> [View Live () Screen Msg]
 hud m =
   [ div_ [class_ ("crosshair" <> if canGa (levelOf m) p then " ready" else "")] []
   , div_
       [class_ "status"]
       ( [ div_ [] [text ("Checkpoint " <> ms (p.checkpoint + 1) <> " / " <> ms (length m.course.level.checkpoints))]
-        , div_ [] [text (ms (clock (runSeconds p)))]
+        , live (\l -> div_ [] [text l.time])
         , div_ [] [text ("Deaths " <> ms p.deaths)]
-        , div_ [] [text (ms (round m.fps :: Int) <> " fps")]
+        , live (\l -> div_ [] [text (ms l.frameRate <> " fps")])
         ]
-          ++ [FrameStats.view m.frames | m.options.showFrames]
+          ++ [live (FrameStats.view . (.timing)) | m.options.showFrames]
       )
   , -- The GA meter: charge while flying, else the cooldown.
-    div_
-      [class_ ("gameter " <> if isJust p.ga then "charge" else if p.cooldown > 0 then "cooldown" else "ready")]
-      [div_ [class_ "fill", CSS.style_ [CSS.height (ms (round (100 * clamp01 gaFill) :: Int) <> "%")]] []]
+    live $ \l ->
+      let (state, percent) = l.meter
+       in div_ [class_ ("gameter " <> state)] [div_ [class_ "fill", CSS.style_ [CSS.height (ms percent <> "%")]] []]
   ]
     ++ [div_ [class_ "gaunlimited"] [text "∞"] | p.gaLeft == Unlimited]
     ++ [div_ [class_ "hint"] [text (ms hintText)] | m.playing, not (null hintText)]
@@ -379,9 +440,6 @@ hud m =
     ++ [div_ [class_ "hint"] [text ("Finished in " <> ms (clock (runSeconds p)) <> ". Free mode: the ground is safe and GA is unlimited. " <> keysFor RestartRun m <> " to run again")] | m.playing, isJust p.finishedAt]
   where
     p = m.cur
-    gaFill = case p.ga of
-      Just g -> g.gaCharge
-      Nothing -> 1 - p.cooldown / gaCooldown
     hintText = unwords (map onKeys (words (maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint))))
     -- Hints name the default keys.
     onKeys = \case
@@ -398,7 +456,7 @@ clock s = printf "%d:%05.2f" minutes seconds
   where
     (minutes, seconds) = s `divMod'` 60 :: (Int, Double)
 
-menu :: Model -> View () () Model Msg
+menu :: Model -> View Live () Screen Msg
 menu m =
   div_
     [class_ "menu"]
@@ -429,7 +487,7 @@ menu m =
     ]
 
 -- | The settings: another page of the menu.
-settings :: Model -> View () () Model Msg
+settings :: Model -> View Live () Screen Msg
 settings m =
   div_
     [class_ "menu"]
@@ -500,7 +558,7 @@ commandNames =
   ]
 
 -- | The GA curve tuning panel, with the values as Haskell to paste into "Mparkour.Config".
-tuning :: Model -> View () () Model Msg
+tuning :: Model -> View Live () Screen Msg
 tuning m =
   details_
     [class_ "tuning"]
@@ -543,11 +601,13 @@ main = do
         bestTime <- Storage.loadBest (mapNameOf url)
         sceneRef <- newIORef Nothing
         drawMs <- newIORef 0
-        startApp
+        let start = initialModel level (mapNameOf url) options bestTime
+        model <- newIORef start
+        let game = Game{model, input, audio, scene = sceneRef, drawMs, defaults, phone}
+        startAppWithContext
           (Map.insert "input" BUBBLE defaultEvents)
-          (component (initialModel level (mapNameOf url) options bestTime) (updateModel input audio drawMs defaults) (viewModel sceneRef drawMs))
-            { Miso.subs = rAFSub Frame : [watchMap url src | dev]
-            }
+          (liveOf start)
+          (component (Screen start) (update game) (viewScreen game)){Miso.subs = rAFSub Frame : [watchMap url src | dev]}
   where
     failure msg = do
       body <- jsg "document" ! ("body" :: MisoString)
@@ -577,7 +637,7 @@ fetchMap url = (`Web.orElse` pure Nothing) $ do
   pure (if ok then Just (text', dev) else Nothing)
 
 -- | In development, polls the map and sends its text when it changes.
-watchMap :: MisoString -> MisoString -> Sub Model Msg
+watchMap :: MisoString -> MisoString -> Sub Screen Msg
 watchMap url initial sink _ = go initial
   where
     go lastText = do

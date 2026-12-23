@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -12,6 +13,11 @@ module Three (
   -- * Properties
   Property,
   (.=),
+  setPosition,
+  setQuaternion,
+  setScale,
+  setRepeat,
+  setOffset,
 
   -- * Rendering
   setSize,
@@ -42,22 +48,25 @@ module Three (
 ) where
 
 import Control.Monad (void)
-import Miso.DSL (JSVal, ToArgs, ToJSVal, ToObject, jsg, setField, (!), (#))
+import Data.Coerce (Coercible, coerce)
+import Miso.DSL (JSVal, ToArgs, ToJSVal, ToObject, jsg, (!), (#))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
+import Mparkour.Math (Quaternion (..), V3 (..), Vec)
 
 -- | Things that can be placed in the scene.
-class (ToObject o, ToJSVal o) => Object3D o where
+class (Coercible o JSVal, ToObject o, ToJSVal o) => Object3D o where
   visible, frustumCulled :: Property o Bool
-  visible = Property "visible"
-  frustumCulled = Property "frustumCulled"
+  visible = Property jsVisible
+  frustumCulled = Property jsFrustumCulled
 
 -- | What a mesh is painted with.
-class (ToObject m, ToJSVal m) => Material m where
+class (Coercible m JSVal, ToObject m, ToJSVal m) => Material m where
   opacity :: Property m Double
-  opacity = Property "opacity"
-  depthWrite :: Property m Bool
-  depthWrite = Property "depthWrite"
+  opacity = Property jsOpacity
+  depthWrite, forceSinglePass :: Property m Bool
+  depthWrite = Property jsDepthWrite
+  forceSinglePass = Property jsForceSinglePass
 
 newtype WebGLRenderer = WebGLRenderer JSVal
   deriving newtype (ToObject, ToJSVal)
@@ -138,14 +147,26 @@ newMesh geometry material = new Mesh "Mesh" (geometry, material)
 newPerspectiveCamera :: Double -> Double -> Double -> Double -> IO PerspectiveCamera
 newPerspectiveCamera fov aspect near far = new PerspectiveCamera "PerspectiveCamera" (fov, aspect, near, far)
 
--- | The name of a property that objects of type @o@ have, holding an @a@.
-newtype Property o a = Property MisoString
+-- | A property that objects of type @o@ have, holding an @a@: how to set it.
+newtype Property o a = Property (JSVal -> a -> IO ())
 
 -- | Sets a property: @(opacity .= 0.5) material@.
-(.=) :: (ToObject o, ToJSVal a) => Property o a -> a -> o -> IO ()
-(Property name .= value) o = setField o name value
+(.=) :: (Coercible o JSVal) => Property o a -> a -> o -> IO ()
+(Property set .= value) o = set (coerce o) value
 
 infixr 4 .=
+
+setPosition, setScale :: (Object3D o) => o -> Vec -> IO ()
+setPosition o (V3 x y z) = jsPosition (coerce o) x y z
+setScale o (V3 x y z) = jsScale (coerce o) x y z
+
+setQuaternion :: (Object3D o) => o -> Quaternion -> IO ()
+setQuaternion o (Quaternion w (V3 x y z)) = jsQuaternion (coerce o) x y z w
+
+-- | How often a texture repeats over a unit of its coordinates, and where it starts.
+setRepeat, setOffset :: CanvasTexture -> Double -> Double -> IO ()
+setRepeat (CanvasTexture t) = jsRepeat t
+setOffset (CanvasTexture t) = jsOffset t
 
 -- | Width and height of the canvas, in CSS pixels.
 setSize :: WebGLRenderer -> Int -> Int -> IO ()
@@ -153,3 +174,42 @@ setSize renderer width height = void (renderer # "setSize" $ (width, height, Tru
 
 render :: WebGLRenderer -> Scene -> PerspectiveCamera -> IO ()
 render renderer scene camera = void (renderer # "render" $ (scene, camera))
+
+-- * What 'Render.draw' sets every frame
+
+-- Each is one call from wasm to JS. Miso's DSL makes ten or more for the same: one
+-- for every string, number, argument list and lookup. Hundreds of those a frame cost
+-- more time than everything else in it.
+#ifdef wasm32_HOST_ARCH
+foreign import javascript unsafe "$1.visible = !!$2" jsVisible :: JSVal -> Bool -> IO ()
+foreign import javascript unsafe "$1.frustumCulled = !!$2" jsFrustumCulled :: JSVal -> Bool -> IO ()
+foreign import javascript unsafe "$1.opacity = $2" jsOpacity :: JSVal -> Double -> IO ()
+foreign import javascript unsafe "$1.depthWrite = !!$2" jsDepthWrite :: JSVal -> Bool -> IO ()
+foreign import javascript unsafe "$1.forceSinglePass = !!$2" jsForceSinglePass :: JSVal -> Bool -> IO ()
+foreign import javascript unsafe "$1.position.set($2, $3, $4)" jsPosition :: JSVal -> Double -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.scale.set($2, $3, $4)" jsScale :: JSVal -> Double -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.quaternion.set($2, $3, $4, $5)" jsQuaternion :: JSVal -> Double -> Double -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.repeat.set($2, $3)" jsRepeat :: JSVal -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.offset.set($2, $3)" jsOffset :: JSVal -> Double -> Double -> IO ()
+#else
+-- Native builds are only for the editor and the linters.
+jsVisible, jsFrustumCulled, jsDepthWrite, jsForceSinglePass :: JSVal -> Bool -> IO ()
+jsVisible _ _ = pure ()
+jsFrustumCulled _ _ = pure ()
+jsDepthWrite _ _ = pure ()
+jsForceSinglePass _ _ = pure ()
+
+jsOpacity :: JSVal -> Double -> IO ()
+jsOpacity _ _ = pure ()
+
+jsRepeat, jsOffset :: JSVal -> Double -> Double -> IO ()
+jsRepeat _ _ _ = pure ()
+jsOffset _ _ _ = pure ()
+
+jsPosition, jsScale :: JSVal -> Double -> Double -> Double -> IO ()
+jsPosition _ _ _ _ = pure ()
+jsScale _ _ _ _ = pure ()
+
+jsQuaternion :: JSVal -> Double -> Double -> Double -> Double -> IO ()
+jsQuaternion _ _ _ _ _ = pure ()
+#endif
