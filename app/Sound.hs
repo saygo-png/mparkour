@@ -34,7 +34,9 @@ data Sound
     Launch Double
   | -- | Picking up an orb: a crow's caw (web/sounds/crow_caw.wav, CC0 by zeroisnotnull).
     OrbPickup
-  | CheckpointReached
+  | -- | The choir backwards, let go as a singing bowl (web/sounds/checkpoint.mp3,
+    -- CC BY-NC 4.0 by GregorQuendel; the bowl is synthesized).
+    CheckpointReached
   | -- | Reaching the last checkpoint: a choir (web/sounds/lun.mp3, CC BY-NC 3.0 by HuntersCrossbow).
     CourseFinished
   | Death
@@ -53,6 +55,7 @@ data Synth = Synth
   -- ^ The footsteps, once loaded: 'stepCount' of them, 'stepLength' seconds each.
   , choir :: IORef (Maybe JSVal)
   -- ^ The finish sound, once loaded.
+  , checkpoint :: IORef (Maybe JSVal)
   , gaSample :: IORef (Maybe JSVal)
   , launch :: IORef (Maybe JSVal)
   , launchFull :: IORef (Maybe JSVal)
@@ -105,11 +108,12 @@ makeSynth = do
   caw <- loadSample ctx "sounds/crow_caw.wav"
   steps <- loadSample ctx "sounds/footsteps.wav"
   choir <- loadSample ctx "sounds/lun.mp3"
+  checkpoint <- loadSample ctx "sounds/checkpoint.mp3"
   gaSample <- loadSample ctx "sounds/ga.wav"
   launch <- loadSample ctx "sounds/launch.wav"
   launchFull <- loadSample ctx "sounds/launch_full.wav"
   glideLoop <- loadSample ctx "sounds/glide.mp3"
-  Synth ctx master noise caw steps choir gaSample launch launchFull glideLoop <$> newIORef Nothing <*> newIORef 0 <*> newIORef Nothing
+  Synth ctx master noise caw steps choir checkpoint gaSample launch launchFull glideLoop <$> newIORef Nothing <*> newIORef 0 <*> newIORef Nothing
 
 -- | Loads a sound file in the background; empty until it has loaded.
 loadSample :: JSVal -> MisoString -> IO (IORef (Maybe JSVal))
@@ -158,14 +162,9 @@ play (Audio ref) sound = readIORef ref >>= mapM_ go
           else playSample s s.launch (0.35 + 0.35 * charge) (pure ())
       -- Until the caw loads, the orb beeps.
       OrbPickup -> playSample s s.caw 0.8 (tone s "square" 900 600 0.12 0.1 0)
-      CheckpointReached -> checkpointChime s
-      -- Until the choir loads, the finish sounds like any checkpoint.
-      CourseFinished -> playSample s s.choir 0.4 (checkpointChime s)
+      CheckpointReached -> playSample s s.checkpoint 0.8 (pure ())
+      CourseFinished -> playSample s s.choir 0.4 (pure ())
       Death -> tone s "sawtooth" 300 60 0.35 0.12 0
-
-checkpointChime :: Synth -> IO ()
-checkpointChime s =
-  forM_ (zip [0 ..] [523, 659, 784, 1047]) $ \(i, f) -> tone s "square" f f 0.12 0.1 (i * 0.07)
 
 -- | The GA sound, for the bar's charge while GA is active: a choir that swells as
 -- the bar fills, then blooms into a steady chord (web/sounds/ga.wav, CC BY-NC 4.0
