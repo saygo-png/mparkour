@@ -357,9 +357,11 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - Loop: render on `requestAnimationFrame` (it follows the monitor's refresh rate, so 144 fps needs a 144 Hz
   display). Run the fixed sim in an accumulator loop and interpolate.
 - Input: pointer lock with raw (unadjusted) mouse movement, because slingshot direction depends on the look
-  direction. Take timestamps from the input events. Where available, the Keyboard Lock API in fullscreen
-  avoids shortcut conflicts.
-- Touch: phones play too, simply: an on-screen joystick and buttons, dragging to look, no pointer lock. [USER]
+  direction. Take timestamps from the input events.
+- Window: the game never goes fullscreen by itself on a PC. For fullscreen, use the browser's own (F11):
+  pausing and the settings don't leave it. [USER]
+- Touch: phones play too, simply: an on-screen joystick and buttons, dragging to look, no pointer lock, in
+  fullscreen where the browser has it. [USER]
 - No allocations in the tick or render loop (typed arrays, preallocated vectors), to avoid garbage
   collection hitches.
 - Language: the sim is small enough for any language. If it runs in wasm, keep the boundary narrow: send
