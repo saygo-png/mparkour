@@ -367,7 +367,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 ### 11.1 Presentation [USER]
 
-- Settings: a page of the menu, with mouse sensitivity, frame timing, noise effects (on by default) and the key bindings. Every action takes any
+- Settings: a page of the menu, with mouse sensitivity, frame timing, noise effects (off by default) and the key bindings. Every action takes any
   number of bindings, each a key, a mouse button, or several held together. [USER]
 - Look: gruvbox dark palette, with a grid on the ground.
 - HUD: a vertical GA meter to the right of the crosshair, no beam meter. GA uses left are not counted on

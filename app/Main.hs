@@ -43,6 +43,7 @@ import Mparkour.Sim
 import Render qualified
 import Sound (Sound (..))
 import Sound qualified
+import Storage (Options (..), defaultOptions)
 import Storage qualified
 import Text.Printf (printf)
 import Web qualified
@@ -64,19 +65,13 @@ data Model = Model
   , alpha :: Double
   , fps :: Double
   , frames :: FrameStats
-  , showFrames :: Bool
-  , noise :: Bool
-  , toggleGa :: Bool
-  -- ^ A GA press starts it and the next one cancels it, instead of holding.
-  , sensitivity :: Double
-  , bindings :: Bindings
+  , options :: Options
   , page :: Page
   , best :: Maybe Double
   , mapName :: MisoString
   , sounds :: [Sound]
   , walked :: Double
   -- ^ Metres walked since the last footstep.
-  , curve :: GaCurve
   , course :: Course
   , mapError :: Maybe MisoString
   -- ^ Why the latest map didn't load; the previous course stays.
@@ -115,8 +110,8 @@ data Msg
   | ResetSettings
   | MapChanged MisoString
 
-initialModel :: Level -> MisoString -> Maybe Storage.Settings -> Bindings -> Maybe Double -> Bool -> Bool -> Bool -> Model
-initialModel level name saved keys bestTime framesShown noise toggleGa =
+initialModel :: Level -> MisoString -> Options -> Maybe Double -> Model
+initialModel level name options bestTime =
   Model
     { playing = False
     , started = False
@@ -132,25 +127,17 @@ initialModel level name saved keys bestTime framesShown noise toggleGa =
     , alpha = 0
     , fps = 0
     , frames = noFrames
-    , showFrames = framesShown
-    , noise
-    , toggleGa
-    , sensitivity = maybe defaultSensitivity (.sensitivity) saved
-    , bindings = keys
+    , options
     , page = MainMenu
     , best = bestTime
     , mapName = name
     , sounds = []
     , walked = 0
-    , curve = maybe defaultGaCurve (.curve) saved
     , course = Course 0 level
     , mapError = Nothing
     }
   where
     p0 = newPlayer level
-
-defaultSensitivity :: Double
-defaultSensitivity = 2.2
 
 restart :: Model -> Model
 restart m =
@@ -162,29 +149,29 @@ restart m =
 maxTicksPerFrame :: Int
 maxTicksPerFrame = 24
 
-updateModel :: Input -> Sound.Audio -> IORef Double -> Bool -> Msg -> Effect () () Model Msg
-updateModel input audio drawMs phone = \case
+updateModel :: Input -> Sound.Audio -> IORef Double -> Options -> Msg -> Effect () () Model Msg
+updateModel input audio drawMs defaults = \case
   Frame t -> sync (Stepped t <$> Input.drain input t <*> Input.currentLook input <*> readIORef drawMs)
   Stepped t raws (y, p) draw -> do
     before <- get
     modify (\m -> stepFrame t raws m{camYaw = y, camPitch = p, sounds = [], frames = FrameStats.record t draw m.frames})
     m <- get
-    when (m.bindings /= before.bindings) (change id)
+    when (m.options.bindings /= before.options.bindings) (change id)
     sync_ $ do
       forM_ m.best $ \b -> when (m.best /= before.best) (Storage.saveBest m.mapName b)
       mapM_ (Sound.play audio) m.sounds
       Sound.setGlide audio (m.playing && gliding m.cur)
   Play -> sync_ (Sound.resume audio >> Input.requestLock input)
-  SetSensitivity s -> change (\m -> m{sensitivity = fromMisoString s})
-  SetCurve k s -> change (\m -> m{curve = k.knobSet (fromMisoString s) m.curve})
-  ResetCurve -> change (\m -> m{curve = defaultGaCurve})
+  SetSensitivity s -> change (\o -> o{sensitivity = fromMisoString s})
+  SetCurve k s -> change (\o -> o{curve = k.knobSet (fromMisoString s) o.curve})
+  ResetCurve -> change (\o -> o{curve = defaults.curve})
   Restart -> modify restart
-  ShowFrames on -> change (\m -> m{showFrames = on})
-  SetNoise on -> change (\m -> m{noise = on})
-  SetToggleGa on -> change (\m -> m{toggleGa = on})
+  ShowFrames on -> change (\o -> o{showFrames = on})
+  SetNoise on -> change (\o -> o{noise = on})
+  SetToggleGa on -> change (\o -> o{toggleGa = on})
   Open page -> modify (\m -> m{page}) >> sync_ (case page of Rebinding _ -> Input.captureKeys input; _other -> pure ())
-  SetBindings bindings -> change (\m -> m{bindings})
-  ResetSettings -> change (\m -> m{sensitivity = defaultSensitivity, showFrames = False, noise = True, toggleGa = phone, bindings = defaultBindings, page = Settings})
+  SetBindings bindings -> change (\o -> o{bindings})
+  ResetSettings -> modify (\m -> m{page = Settings}) >> change (\o -> defaults{curve = o.curve})
   MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
     Left err -> m{mapError = Just (ms err)}
     Right level ->
@@ -192,18 +179,16 @@ updateModel input audio drawMs phone = \case
        in -- Keep going unless the checkpoint is gone.
           if m.cur.checkpoint < length level.checkpoints then m' else restart m'
   where
-    -- Changes settings, and applies and remembers them.
+    -- Changes options, and applies and remembers them.
     change f = do
-      modify f
+      modify (\m -> m{options = f m.options})
       m <- get
-      sync_ $ do
-        Input.setSensitivity input (m.sensitivity / 1000)
-        Input.setBindings input m.bindings
-        Storage.saveSettings (Storage.Settings m.sensitivity m.curve)
-        Storage.saveFlag "frames" m.showFrames
-        Storage.saveFlag "noise" m.noise
-        Storage.saveFlag "toggle-ga" m.toggleGa
-        Storage.saveBindings m.bindings
+      sync_ (applyOptions input m.options >> Storage.saveOptions m.options)
+
+applyOptions :: Input -> Options -> IO ()
+applyOptions input o = do
+  Input.setSensitivity input (o.sensitivity / 1000)
+  Input.setBindings input o.bindings
 
 stepFrame :: Double -> [Raw] -> Model -> Model
 stepFrame t raws m0 =
@@ -222,9 +207,9 @@ stepFrame t raws m0 =
       LockChanged False ->
         m{playing = False, pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch (Release a) | a <- Set.toList m.cur.held]}
       Restarted -> restart m
-      Captured chord -> m{page = Settings, bindings = case m.page of Rebinding c -> bind c chord m.bindings; _other -> m.bindings}
+      Captured chord -> m{page = Settings, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
       RawEvent k
-        | m.playing -> m{pending = m.pending ++ map (Event (runTime m r) r.rawYaw r.rawPitch) (if m.toggleGa then toggled k else [k])}
+        | m.playing -> m{pending = m.pending ++ map (Event (runTime m r) r.rawYaw r.rawPitch) (if m.options.toggleGa then toggled k else [k])}
         | otherwise -> m
       where
         -- After a launch the sim still holds GA, so let go before pressing again.
@@ -267,7 +252,7 @@ runTicks m0 = finish (go m0 (0 :: Int))
             }
 
 levelOf :: Model -> Level
-levelOf m = m.course.level{gaCurve = m.curve}
+levelOf m = m.course.level{gaCurve = m.options.curve}
 
 data Knob = Knob {knobLabel :: MisoString, lo :: Double, hi :: Double, stepBy :: Double, knobGet :: GaCurve -> Double, knobSet :: Double -> GaCurve -> GaCurve}
 
@@ -340,7 +325,7 @@ frame m =
     , collected = m.cur.collected
     , sinceGa = (.gaTime) <$> m.cur.ga
     , gaReady = isNothing m.cur.ga && m.cur.cooldown <= 0 && hasUse m.cur
-    , noise = m.noise
+    , noise = m.options.noise
     }
   where
     lerpV a b t = a + t *^ (b - a)
@@ -370,7 +355,7 @@ hud m =
         , div_ [] [text ("Deaths " <> ms p.deaths)]
         , div_ [] [text (ms (round m.fps :: Int) <> " fps")]
         ]
-          ++ [FrameStats.view m.frames | m.showFrames]
+          ++ [FrameStats.view m.frames | m.options.showFrames]
       )
   , -- The GA meter: charge while flying, else the cooldown.
     div_
@@ -392,13 +377,13 @@ hud m =
     hintText = unwords (map onKeys (words (maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint))))
     -- Hints name the default keys.
     onKeys = \case
-      "Shift" -> shortNames (Act GA) m.bindings
-      "Space" -> shortNames (Act Jump) m.bindings
+      "Shift" -> shortNames (Act GA) m.options.bindings
+      "Space" -> shortNames (Act Jump) m.options.bindings
       w -> w
 
 -- | A command's keys, for text.
 keysFor :: Command -> Model -> MisoString
-keysFor c m = ms (shortNames c m.bindings)
+keysFor c m = ms (shortNames c m.options.bindings)
 
 clock :: Double -> String
 clock s = printf "%d:%05.2f" minutes seconds
@@ -421,7 +406,7 @@ menu m =
             | (k, v) <-
                 [ ("Mouse", "Look")
                 , (Miso.String.unwords (map ((`keysFor` m) . Act) [Forward, StrafeLeft, Back, StrafeRight]), "Move")
-                , (keysFor (Act GA) m <> (if m.toggleGa then "" else " (hold)"), "fly to the crystal. This is called GA")
+                , (keysFor (Act GA) m <> (if m.options.toggleGa then "" else " (hold)"), "fly to the crystal. This is called GA")
                 , (keysFor (Act Jump) m, "Jump. Hold in the air to glide. in GA: slingshot where you are looking. ")
                 , (keysFor (Act Crouch) m, "Crouch. in GA: superjump")
                 , (keysFor (Act Beam) m, "Beam the crystal to keep it targeted without sight for 1.5s")
@@ -450,18 +435,18 @@ settings m =
                   , min_ "0.5"
                   , max_ "6"
                   , step_ "0.1"
-                  , value_ (ms m.sensitivity)
+                  , value_ (ms m.options.sensitivity)
                   , onInput SetSensitivity
                   ]
-              , span_ [] [text (ms m.sensitivity)]
+              , span_ [] [text (ms m.options.sensitivity)]
               ]
-          , row "Show frame timing" [checkbox m.showFrames ShowFrames]
-          , row "Toggle GA" [checkbox m.toggleGa SetToggleGa]
-          , row "Noise effects" [checkbox m.noise SetNoise]
+          , row "Show frame timing" [checkbox m.options.showFrames ShowFrames]
+          , row "Toggle GA" [checkbox m.options.toggleGa SetToggleGa]
+          , row "Noise effects" [checkbox m.options.noise SetNoise]
           , div_ [class_ "head"] [h2_ [] [text "Keys"], span_ [class_ "note"] [text "Click a key to remove it"]]
           ]
-            ++ [row name (map (key c) (chordsOf c m.bindings) ++ [add c]) | (c, name) <- commandNames]
-            ++ [p_ [] [text "Orange keys do more than one thing."] | any (isShared m.bindings . snd) m.bindings]
+            ++ [row name (map (key c) (chordsOf c m.options.bindings) ++ [add c]) | (c, name) <- commandNames]
+            ++ [p_ [] [text "Orange keys do more than one thing."] | any (isShared m.options.bindings . snd) m.options.bindings]
             ++ [ div_ [class_ "foot"] $
                    if m.page == ConfirmReset
                      then -- Cancel is where Reset was, so that a double click resets nothing.
@@ -487,7 +472,7 @@ settings m =
     checkbox on set = input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> set new)]
     key c chord =
       button_
-        [class_ (if isShared m.bindings chord then "key shared" else "key"), onClick (SetBindings (delete (c, chord) m.bindings))]
+        [class_ (if isShared m.options.bindings chord then "key shared" else "key"), onClick (SetBindings (delete (c, chord) m.options.bindings))]
         [text (ms (chordName chord))]
     add c = button_ [class_ "add", onClick (Open (Rebinding c))] [text "+"]
 
@@ -515,13 +500,13 @@ tuning m =
     , div_
         [class_ "settings"]
         ( concat
-            [ [ Html.label_ [] [text (k.knobLabel <> ": " <> ms (show (k.knobGet m.curve)))]
+            [ [ Html.label_ [] [text (k.knobLabel <> ": " <> ms (show (k.knobGet m.options.curve)))]
               , input_
                   [ type_ "range"
                   , min_ (ms (show k.lo))
                   , max_ (ms (show k.hi))
                   , step_ (ms (show k.stepBy))
-                  , value_ (ms (show (k.knobGet m.curve)))
+                  , value_ (ms (show (k.knobGet m.options.curve)))
                   , onInput (SetCurve k)
                   ]
               ]
@@ -529,7 +514,7 @@ tuning m =
             ]
         )
     , button_ [onClick ResetCurve] [text "Reset"]
-    , pre_ [] [text (ms (unlines [name <> " = " <> show (k.knobGet m.curve) | (name, k) <- curveKnobs]))]
+    , pre_ [] [text (ms (unlines [name <> " = " <> show (k.knobGet m.options.curve) | (name, k) <- curveKnobs]))]
     ]
 
 main :: IO ()
@@ -543,20 +528,16 @@ main = do
       Right level -> do
         input <- Input.install
         audio <- Sound.new
-        saved <- Storage.loadSettings
-        forM_ saved $ \s -> Input.setSensitivity input (s.sensitivity / 1000)
-        keys <- Storage.loadBindings
-        Input.setBindings input keys
-        bestTime <- Storage.loadBest (mapNameOf url)
-        framesShown <- Storage.loadFlag "frames" False
-        noise <- Storage.loadFlag "noise" True
         phone <- flip Web.get "matches" =<< Web.call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
-        toggleGa <- Storage.loadFlag "toggle-ga" phone
+        let defaults = defaultOptions phone
+        options <- Storage.loadOptions defaults
+        applyOptions input options
+        bestTime <- Storage.loadBest (mapNameOf url)
         sceneRef <- newIORef Nothing
         drawMs <- newIORef 0
         startApp
           (Map.insert "input" BUBBLE defaultEvents)
-          (component (initialModel level (mapNameOf url) saved keys bestTime framesShown noise toggleGa) (updateModel input audio drawMs phone) (viewModel sceneRef drawMs))
+          (component (initialModel level (mapNameOf url) options bestTime) (updateModel input audio drawMs defaults) (viewModel sceneRef drawMs))
             { Miso.subs = rAFSub Frame : [watchMap url src | dev]
             }
   where
