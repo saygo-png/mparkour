@@ -137,6 +137,20 @@ async function bindGa(page) {
 const checkpointShown = (page) =>
   page.evaluate(() => Number(/Checkpoint (\d+)/.exec(document.querySelector(".status")?.textContent ?? "")?.[1]));
 
+/* True if the game moves on in every animation frame, seen on its timer: drawn late
+and several at a time, frames would still count as 144 fps but look like fewer. */
+async function everyFrameShows(page) {
+  const time = () => page.evaluate(() => document.querySelector("#time")?.textContent);
+  let before = await time();
+  for (let i = 0; i < 30; i++) {
+    await page.clock.runFor(17);
+    const now = await time();
+    if (now === before) return false;
+    before = now;
+  }
+  return true;
+}
+
 /* Plays one section's run on the page's clock, which is paused: time only
 moves when the test moves it, one animation frame at a time, so the run
 doesn't depend on how fast the browser draws (software WebGL is slow and
@@ -198,6 +212,8 @@ async function main() {
     console.log("ok: Play starts the game");
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     await page.clock.runFor(500);
+    if (await everyFrameShows(page)) console.log("ok: every frame shows the game moving on");
+    else fail("some frames don't show the game moving on");
 
     let look = [0, 0];
     for (const { section, events } of runs) {

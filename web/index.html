@@ -13,10 +13,10 @@
       .game > div { position: fixed; text-shadow: 0 1px 2px #1d2021; }
       .crosshair { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1px #1d2021; }
       .crosshair.ready { width: 14px; height: 14px; margin: -7px 0 0 -7px; background: none; border: 2px solid var(--yellow); box-sizing: border-box; }
-      .gameter { left: calc(50% + 28px); top: 50%; width: 7px; height: 64px; margin-top: -32px; background: #1d2021b0; border: 1px solid var(--bg3); overflow: hidden; }
-      .gameter .fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--yellow); }
-      .gameter.cooldown .fill { background: var(--fg4); }
-      .gameter.charge .fill { background: var(--orange); }
+      #gameter { left: calc(50% + 28px); top: 50%; width: 7px; height: 64px; margin-top: -32px; background: #1d2021b0; border: 1px solid var(--bg3); overflow: hidden; }
+      #gafill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--yellow); }
+      .cooldown #gafill { background: var(--fg4); }
+      .charge #gafill { background: var(--orange); }
       .gaunlimited { left: calc(50% + 40px); top: 50%; margin-top: -11px; font-size: 18px; color: var(--yellow); }
       .tuning { max-width: 560px; color: var(--fg4); }
       .tuning summary { cursor: pointer; color: var(--fg); }
