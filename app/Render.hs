@@ -797,7 +797,7 @@ draw s f = do
   time <- seconds
   dt <- (time -) <$> atomicModifyIORef' s.drawnAt (time,)
 
-  forM_ (zip [0 ..] lv.orbs) $ \(i, orb) -> dissolve dt (if Set.member i f.collected then 0 else 0.9) orb
+  forM_ (zip [0 ..] lv.orbs) $ \(i, orb) -> dissolve dt (if Set.member i f.collected then 0 else 1) orb
   -- A reached checkpoint sends out waves; going back to an earlier one doesn't.
   start <- atomicModifyIORef' lv.reached $ \(was, began) ->
     let start = case compare f.checkpoint was of GT -> time; LT -> -1000; EQ -> began
