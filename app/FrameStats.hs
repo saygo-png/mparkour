@@ -45,7 +45,8 @@ record t draw s =
     , drawMs = draw
     }
   where
-    gap = maybe 0 ((t -) . fst) (headMay s.gaps)
+    -- The first frame has none before it: call it one refresh, as 0 would be the budget.
+    gap = maybe (budget s) ((t -) . fst) (headMay s.gaps)
     -- A gap of one and a half refreshes means one was skipped. Long ones
     -- (pauses, a hidden tab) aren't counted.
     miss = length s.gaps >= 30 && gap > 1.5 * budget s && gap < 1000
