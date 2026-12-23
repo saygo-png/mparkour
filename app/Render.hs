@@ -62,7 +62,7 @@ data LevelView = LevelView
 data CrystalView = CrystalView
   { at :: Vec
   , body :: Group
-  -- ^ Holds the rest, to wiggle together.
+  -- ^ Holds the rest, to wiggle and spin together.
   , inactive :: Mesh
   -- ^ Gray, behind the active one while that comes or goes.
   , active :: Dissolve
@@ -93,7 +93,7 @@ data Frame = Frame
   , checkpoint :: Int
   , collected :: Set Int
   , sinceGa :: Maybe Double
-  -- ^ Seconds since GA started (the wand wiggles).
+  -- ^ Seconds since GA started (the wand and the crystal wiggle).
   , gaReady :: Bool
   -- ^ GA is available: the wand's tip glows.
   , noise :: Bool
@@ -690,7 +690,8 @@ draw s f = do
       (Three.opacity .= (1 - t)) paint
 
   -- The wand and the target crystal wiggle together when a GA starts.
-  let wiggle = maybe 0 (\t -> if t < 0.45 then sin (t * 45) * 0.3 * (1 - t / 0.45) else 0) f.sinceGa
+  let left = maybe 0 (\t -> max 0 (1 - t / 0.45)) f.sinceGa
+      wiggle = 0.3 * left * sin (20 * (1 - left))
   wiggleRot <- s.wand.wiggle ! "rotation"
   setField wiggleRot "z" wiggle
   let shimmer = twinkle time
@@ -703,8 +704,12 @@ draw s f = do
     setVisible c.inactive (there < 1)
     setVisible c.halo targeted
     setScale c.halo (V3 1.9 2.5 shimmer)
-    rot <- c.body ! "rotation"
-    setField rot "z" (if targeted then wiggle * 1.6 else 0)
+    -- It rocks about the line to the eye, so it looks the same from everywhere, and
+    -- spins half a turn, which ends looking as it began. Its centre stays put.
+    setQuaternion c.body $
+      if targeted
+        then axisAngle (normOr up (f.eye - c.at)) (1.6 * wiggle) <> axisAngle up (pi * left ^ (3 :: Int))
+        else mempty
 
   glow <- ease s.wand.glow (\a b t -> a + (b - a) * t) (if f.gaReady then 1 else 0)
   (Three.opacity .= glow) s.wand.tipMaterial
