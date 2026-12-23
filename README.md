@@ -32,7 +32,7 @@ the sliders change the flight live. When it feels right, copy the values shown
 under them into `src/Mparkour/Config.hs` to make them the default.
 
 **Settings.** The menu's settings page has the mouse sensitivity, the frame timing
-display and the keys. Every action takes any number of bindings: `+` adds one,
+display, the noise effects (off draws smooth shading instead) and the keys. Every action takes any number of bindings: `+` adds one,
 clicking one removes it. A binding is a key or a mouse button, or several held
 together, like `Shift` + `F` + `E`. The browser remembers them. Reset puts
 all of the settings page back to its defaults.

@@ -16,7 +16,7 @@ import Data.IORef
 import Data.List (isPrefixOf)
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Grain (grained, grainedSprite, installGrain, scattering, shaded, twinkle)
+import Grain (grained, grainedSprite, installGrain, scattering, setGrain, shaded, shadedAlong, twinkle)
 import Miso.CSS.Color (hex, rgba)
 import Miso.Canvas qualified as Canvas
 import Miso.DSL (FromJSVal (..), JSVal, ToJSVal (..), isUndefined, jsg, setField, (!))
@@ -40,6 +40,8 @@ data Scene3D = Scene3D
   , stars :: Stars
   , size :: IORef (Int, Int)
   , levelView :: IORef (Maybe LevelView)
+  , noiseSet :: IORef (Maybe (Int, Bool))
+  -- ^ The level whose materials have the noise setting, and that setting.
   , drawnAt :: IORef Double
   -- ^ When the last frame was drawn, in seconds.
   }
@@ -94,6 +96,8 @@ data Frame = Frame
   -- ^ Seconds since GA started (the wand wiggles).
   , gaReady :: Bool
   -- ^ GA is available: the wand's tip glows.
+  , noise :: Bool
+  -- ^ Draw with the noise ("Grain"), or smoothly.
   }
 
 setup :: JSVal -> IO Scene3D
@@ -128,8 +132,9 @@ setup canvas = do
 
   size <- newIORef (0, 0)
   levelView <- newIORef Nothing
+  noiseSet <- newIORef Nothing
   drawnAt <- newIORef =<< seconds
-  pure Scene3D{renderer, scene, camera, wand, beam, stars, size, levelView, drawnAt}
+  pure Scene3D{renderer, scene, camera, wand, beam, stars, size, levelView, noiseSet, drawnAt}
 
 buildLevel :: Int -> Level -> IO LevelView
 buildLevel shown level = do
@@ -283,7 +288,7 @@ solidMaterial = \case
   Slippery -> lambert blues 0x458588 0x93b8aa []
   where
     lambert :: [Int] -> Int -> Int -> [Field] -> IO MeshLambertMaterial
-    lambert palette looks colour extra = shaded palette looks =<< new MeshLambertMaterial "MeshLambertMaterial" =<< object (["color" := colour, "flatShading" := True] ++ extra)
+    lambert palette looks colour extra = shadedAlong palette looks =<< new MeshLambertMaterial "MeshLambertMaterial" =<< object (["color" := colour, "flatShading" := True] ++ extra)
 
 -- | The ground grid: a 10 m tile with a line every 2 m and a brighter one every 10 m.
 gridTexture :: IO CanvasTexture
@@ -634,6 +639,15 @@ draw s f = do
     forM_ s.stars.twinkles $ \paint -> setField paint "size" (fromIntegral h / 500 :: Double)
 
   lv <- levelFor s f
+  noiseWas <- readIORef s.noiseSet
+  let noiseNow = Just (f.levelNumber, f.noise)
+  when (noiseWas /= noiseNow) $ do
+    writeIORef s.noiseSet noiseNow
+    objects <- descendants =<< toJSVal s.scene
+    forM_ objects $ \o -> do
+      material <- o ! "material"
+      none <- isUndefined material
+      unless none (setGrain f.noise material)
   let view = look f.yaw f.pitch
   setPosition s.camera f.eye
   setQuaternion s.camera view

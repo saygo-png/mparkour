@@ -9,6 +9,8 @@ module Storage (
   saveBest,
   loadFramesShown,
   saveFramesShown,
+  loadNoise,
+  saveNoise,
   loadBindings,
   saveBindings,
 ) where
@@ -52,6 +54,13 @@ loadFramesShown = (== Just "1") <$> getItem "mparkour.frames"
 
 saveFramesShown :: Bool -> IO ()
 saveFramesShown on = setItem "mparkour.frames" (if on then "1" else "0")
+
+-- | Whether the game is drawn with noise ("Grain"); it is unless turned off.
+loadNoise :: IO Bool
+loadNoise = (/= Just "0") <$> getItem "mparkour.noise"
+
+saveNoise :: Bool -> IO ()
+saveNoise on = setItem "mparkour.noise" (if on then "1" else "0")
 
 loadBindings :: IO Bindings
 loadBindings = fromMaybe defaultBindings . (readMaybe . fromMisoString =<<) <$> getItem "mparkour.keys"
