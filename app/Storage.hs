@@ -1,7 +1,7 @@
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | What the game remembers between visits: settings, keys and best times per map.
+-- | What the game remembers between visits: settings, keys, colorschemes and best times per map.
 module Storage (
   Options (..),
   defaultOptions,
@@ -16,6 +16,7 @@ import Miso.DSL (fromJSValUnchecked, jsg)
 import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Bindings (Bindings, defaultBindings)
 import Mparkour.Level (GaCurve, defaultGaCurve)
+import Mparkour.Scheme (Scheme, defaultScheme)
 import Text.Read (readMaybe)
 import Web qualified
 
@@ -28,6 +29,9 @@ data Options = Options
   -- ^ A GA press starts it and the next one cancels it, instead of holding.
   , bindings :: Bindings
   , curve :: GaCurve
+  , scheme :: String
+  -- ^ By name, from the ones that come with the game and the player's own.
+  , ownSchemes :: [(String, Scheme)]
   }
   deriving stock (Eq)
 
@@ -41,6 +45,8 @@ defaultOptions phone =
     , toggleGa = phone
     , bindings = defaultBindings
     , curve = defaultGaCurve
+    , scheme = defaultScheme
+    , ownSchemes = []
     }
 
 -- | The saved options, and the defaults for those that aren't.
@@ -51,7 +57,8 @@ loadOptions defaults = do
   noise <- loadFlag "noise" defaults.noise
   toggleGa <- loadFlag "toggle-ga" defaults.toggleGa
   bindings <- fromMaybe defaults.bindings . (readMaybe . fromMisoString =<<) <$> getItem "mparkour.keys"
-  pure Options{sensitivity = settings.sensitivity, curve = settings.curve, showFrames, noise, toggleGa, bindings}
+  (scheme, ownSchemes) <- fromMaybe (defaults.scheme, defaults.ownSchemes) . (readMaybe . fromMisoString =<<) <$> getItem "mparkour.schemes"
+  pure Options{sensitivity = settings.sensitivity, curve = settings.curve, showFrames, noise, toggleGa, bindings, scheme, ownSchemes}
 
 saveOptions :: Options -> IO ()
 saveOptions o = do
@@ -60,6 +67,7 @@ saveOptions o = do
   saveFlag "noise" o.noise
   saveFlag "toggle-ga" o.toggleGa
   setItem "mparkour.keys" (ms (show o.bindings))
+  setItem "mparkour.schemes" (ms (show (o.scheme, o.ownSchemes)))
 
 -- | The options that are saved together. Its names are in the saved text.
 data Settings = Settings

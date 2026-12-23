@@ -3,11 +3,13 @@
 
 -- | Draws the level with three.js. Solids are drawn from the polygons the physics
 -- collides with ('polyFaces'). Camera, wand and beam placement is computed with
--- "Mparkour.Math"; three.js only gets the results. Palette: gruvbox, dark and light.
+-- "Mparkour.Math"; three.js only gets the results. The colours are from "Mparkour.Scheme".
 module Render (
   Scene3D,
   Frame (..),
+  installShaders,
   setup,
+  close,
   draw,
 ) where
 
@@ -25,6 +27,7 @@ import Miso.String (MisoString, fromMisoString)
 import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Math
+import Mparkour.Scheme
 import System.Random (mkStdGen, randomRs)
 import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Points (..), PointsMaterial (..), Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, setOffset, setPosition, setQuaternion, setRepeat, setScale, (.=))
 import Three qualified
@@ -32,7 +35,8 @@ import Web hiding (new, setAttribute)
 import Web qualified
 
 data Scene3D = Scene3D
-  { renderer :: WebGLRenderer
+  { colour :: Role -> Colour
+  , renderer :: WebGLRenderer
   , scene :: Scene
   , camera :: PerspectiveCamera
   , wand :: Wand
@@ -76,7 +80,7 @@ data CrystalView = CrystalView
 -- | A checkpoint in one of its colours. Each checkpoint has all of them, so that one
 -- can dissolve into another.
 data CheckpointView = CheckpointView
-  { colour :: Int
+  { role :: Role
   , circle :: Dissolve
   , wall :: Dissolve
   , mask :: Maybe CanvasTexture
@@ -109,23 +113,27 @@ data Frame = Frame
   -- ^ Draw with the noise ("Grain"), or smoothly.
   }
 
-setup :: JSVal -> IO Scene3D
-setup canvas = do
+-- | Call it once, before anything is drawn.
+installShaders :: IO ()
+installShaders = installGrain >> extendChunk "map_fragment" (<> gridFragment)
+
+setup :: (Role -> Colour) -> JSVal -> IO Scene3D
+setup colour canvas = do
   -- Made here to ask for a fast GPU and a desynchronized canvas.
   ctx <-
     call canvas "getContext" . ("webgl2" :: MisoString,)
       =<< object ["antialias" := True, "desynchronized" := True, "powerPreference" := ("high-performance" :: MisoString)]
-  installGrain
-  extendChunk "map_fragment" (<> gridFragment)
   renderer <- new WebGLRenderer "WebGLRenderer" =<< object ["canvas" := canvas, "context" := ctx]
   dpr <- get (jsg "window") "devicePixelRatio"
   call_ renderer "setPixelRatio" [min 1.5 (dpr :: Double)]
 
   scene <- new Scene "Scene" ()
-  setField scene "background" =<< new Three.Color "Color" [bg]
-  setField scene "fog" =<< new Fog "Fog" (bg, fogNear, fogFar)
-  hemi <- new HemisphereLight "HemisphereLight" (0xfbf1c7 :: Int, 0xa89984 :: Int, 2.6 :: Double)
-  sun <- new DirectionalLight "DirectionalLight" (0xfbf1c7 :: Int, 1.4 :: Double)
+  setField scene "background" =<< new Three.Color "Color" [colour Bg]
+  setField scene "fog" =<< new Fog "Fog" (colour Bg, fogNear, fogFar)
+  -- The ground of a light scheme would be brighter than white.
+  let light = if colour Bg > colour Fg then 0.8 else 1 :: Double
+  hemi <- new HemisphereLight "HemisphereLight" (0xfbf1c7 :: Int, 0xa89984 :: Int, 2.6 * light)
+  sun <- new DirectionalLight "DirectionalLight" (0xfbf1c7 :: Int, 1.4 * light)
   setPosition sun (V3 0.4 1 0.25)
   add scene hemi
   add scene sun
@@ -133,38 +141,42 @@ setup canvas = do
   camera <- newPerspectiveCamera 80 (16 / 9) 0.05 fogFar
 
   add scene camera
-  wand <- makeWand
+  wand <- makeWand colour
   add camera wand.group
-  beam <- makeBeam
+  beam <- makeBeam (colour Yellow)
   add scene beam
-  bhopWave <- makeWave green
+  bhopWave <- makeWave (colour Green)
   add scene (fst bhopWave)
-  leaf <- makeLeaf
+  leaf <- makeLeaf (colour Green)
   add scene leaf.blade
-  stars <- makeStars
+  stars <- makeStars (colour Fg)
   add scene stars.sky
 
   size <- newIORef (0, 0)
   levelView <- newIORef Nothing
   noiseSet <- newIORef Nothing
   drawnAt <- newIORef =<< seconds
-  pure Scene3D{renderer, scene, camera, wand, beam, bhopWave, leaf, stars, size, levelView, noiseSet, drawnAt}
+  pure Scene3D{colour, renderer, scene, camera, wand, beam, bhopWave, leaf, stars, size, levelView, noiseSet, drawnAt}
 
-buildLevel :: Int -> Level -> IO LevelView
-buildLevel shown level = do
+-- | Frees the GPU's memory when the canvas is gone.
+close :: Scene3D -> IO ()
+close s = call_ s.renderer "forceContextLoss" ()
+
+buildLevel :: (Role -> Colour) -> Int -> Level -> IO LevelView
+buildLevel colour shown level = do
   group <- new Group "Group" ()
   -- One merged mesh per material.
   forM_ [minBound .. maxBound] $ \m -> do
     let faces = concat [polyFaces s.poly | s <- level.solids, s.material == m]
-    unless (null faces) $ add group =<< polygonMesh faces =<< solidMaterial m
-  forM_ level.killZones $ \k -> add group =<< polygonMesh (polyFaces k.poly) =<< basic red 0.35
+    unless (null faces) $ add group =<< polygonMesh faces =<< solidMaterial colour m
+  forM_ level.killZones $ \k -> add group =<< polygonMesh (polyFaces k.poly) =<< basic (colour Red) 0.35
   crystalViews <- forM level.crystals $ \c -> do
     body <- new Group "Group" ()
     setPosition body c.crystalPos
     let crystal = polygonMesh (polyFaces (shapePoly (crystalShape 0)))
-    inactive <- crystal =<< basic gray 1
-    active <- dissolving 1.2 1 yellow crystal
-    halo <- fst <$> yellowGlow
+    inactive <- crystal =<< basic (colour Gray) 1
+    active <- dissolving 1.2 1 (colour Yellow) crystal
+    halo <- fst <$> glowSprite (colour Yellow)
     add body inactive
     add body active.mesh
     add body halo
@@ -173,20 +185,20 @@ buildLevel shown level = do
 
   orbs <- forM level.orbs $ \o -> do
     -- The player is inside it, and has to see where to go next.
-    orb <- dissolving 1.2 0.3 (case o.orbKind of Refresh -> blue; RequiredFor _ -> purple) (sphere o.orbCentre o.orbRadius)
+    orb <- dissolving 1.2 0.3 (case o.orbKind of Refresh -> colour Blue; RequiredFor _ -> colour Purple) (sphere o.orbCentre o.orbRadius)
     add group orb.mesh
     pure orb
   fade <- wallFade
-  checkpointViews <- forM level.checkpoints $ \c -> forM [green, aqua, gray] $ \colour -> do
+  checkpointViews <- forM level.checkpoints $ \c -> forM [Green, Aqua, Gray] $ \role -> do
     let rim a = V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
-    mask <- if colour == aqua then Just <$> radialMask [(0.7, 1), (0.95, 0)] else pure Nothing
+    mask <- if role == Aqua then Just <$> radialMask [(0.7, 1), (0.95, 0)] else pure Nothing
     forM_ mask $ \m -> setOffset m 0.5 0.5
-    circle <- dissolving 0 1 colour $ \paint -> do
+    circle <- dissolving 0 1 (colour role) $ \paint -> do
       forM_ mask $ setField paint "alphaMap"
       m <- polygonMesh [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]] paint
       setPosition m c.cpCentre
       pure m
-    wall <- dissolving 0 1 colour $ \paint -> do
+    wall <- dissolving 0 1 (colour role) $ \paint -> do
       setField paint "alphaMap" fade
       geo <- cylinder True c.cpRadius c.cpRadius 0.49 64
       m <- newMesh geo paint
@@ -195,8 +207,8 @@ buildLevel shown level = do
     forM_ [circle, wall] $ \d -> do
       (Three.depthWrite .= False) d.paint
       add group d.mesh
-    pure CheckpointView{colour, circle, wall, mask}
-  waves <- mapM makeWave [green, aqua]
+    pure CheckpointView{role, circle, wall, mask}
+  waves <- mapM (makeWave . colour) [Green, Aqua]
   forM_ waves $ add group . fst
   reached <- newIORef (maxBound, 0)
   pure LevelView{shown, meshes = group, orbs, checkpointViews, crystalViews, waves, reached}
@@ -209,7 +221,7 @@ levelFor s f =
       forM_ old $ \v -> do
         call_ s.scene "remove" [v.meshes]
         dispose =<< toJSVal v.meshes
-      v <- buildLevel f.levelNumber f.level
+      v <- buildLevel s.colour f.levelNumber f.level
       add s.scene v.meshes
       writeIORef s.levelView (Just v)
       pure v
@@ -223,40 +235,10 @@ dispose o = do
     unless missing (call_ v "dispose" ())
   mapM_ dispose =<< (get o "children" :: IO [JSVal])
 
--- * Gruvbox dark
-
 -- | Fog starts at 'fogNear' metres and is fully thick at 'fogFar', where rendering stops.
 fogNear, fogFar :: Double
 fogNear = 40
 fogFar = 120
-
-bg, fg, red, green, yellow, blue, purple, aqua, gray, darkGreen :: Int
-bg = 0x282828
-fg = 0xebdbb2
-red = 0xfb4934
-green = 0xb8bb26
-yellow = 0xfabd2f
-blue = 0x83a598
-purple = 0xd3869b
-aqua = 0x8ec07c
-gray = 0x928374
-darkGreen = 0x98971a
-
--- | The greys, dark to light, of the dark and light modes.
-greys :: [Int]
-greys = [0x1d2021, 0x282828, 0x3c3836, 0x504945, 0x665c54, 0x7c6f64, 0x928374, 0xa89984, 0xbdae93, 0xd5c4a1, 0xebdbb2, 0xf2e5bc, 0xfbf1c7, 0xf9f5d7]
-
--- | Only blues for slippery surfaces: the cream light would turn them green.
-blues :: [Int]
-blues = [0x1d2021, 0x076678, 0x458588, 0x83a598]
-
--- | All of gruvbox: the greys, then the bright (dark mode), neutral, and faded (light mode) colours.
-gruvbox :: [Int]
-gruvbox =
-  greys
-    ++ [0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xfe8019]
-    ++ [0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xd65d0e]
-    ++ [0x9d0006, 0x79740e, 0xb57614, 0x076678, 0x8f3f71, 0x427b58, 0xaf3a03]
 
 -- * three.js constants
 
@@ -274,22 +256,28 @@ setVisible o v = (Three.visible .= v) o
 basic :: Int -> Double -> IO MeshBasicMaterial
 basic colour opacity = grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := (opacity < 1), "opacity" := opacity]
 
--- | Each with the colour it should look like, and the one that sets how bright it is.
-solidMaterial :: Material -> IO MeshLambertMaterial
-solidMaterial = \case
+-- | Each with the colours to show it in, the one it should look like, and the one
+-- that sets how bright it is.
+solidMaterial :: (Role -> Colour) -> Material -> IO MeshLambertMaterial
+solidMaterial colour = \case
   Ground -> do
-    m <- lambert greys 0x32302f 0x32302f
+    m <- lambert (darkest : lightest : map colour [Bg, Bg1, Bg2, Bg3, Gray, Fg4, Fg]) ground ground
     defines <- m ! "defines"
     setField defines "USE_UV" True
-    setField defines "GRID_LINE" (glslColour 0x3c3836)
-    setField defines "GRID_STRONG_LINE" (glslColour 0x504945)
+    setField defines "GRID_LINE" (glslColour (colour Bg1))
+    setField defines "GRID_STRONG_LINE" (glslColour (colour Bg2))
     pure m
-  Slippery -> lambert blues 0x458588 0x93b8aa
+  -- Only its own shades: the cream light would turn blue ones green.
+  Slippery -> lambert [darkest, blend 0.25 slippery 0, slippery, blend 0.4 slippery lightest] slippery (blend (-0.4) slippery 0)
   where
-    lambert :: [Int] -> Int -> Int -> IO MeshLambertMaterial
-    lambert palette looks colour = shadedAlong palette looks =<< new MeshLambertMaterial "MeshLambertMaterial" =<< object ["color" := colour, "flatShading" := True]
+    slippery = colour Slick
+    ground = blend 0.5 (colour Bg) (colour Bg1)
+    darkest = blend 0.25 (min (colour Bg) (colour Fg)) 0
+    lightest = blend 0.5 (max (colour Bg) (colour Fg)) 0xffffff
+    lambert :: [Colour] -> Colour -> Colour -> IO MeshLambertMaterial
+    lambert palette looks paint = shadedAlong palette looks =<< new MeshLambertMaterial "MeshLambertMaterial" =<< object ["color" := paint, "flatShading" := True]
 
--- | The ground grid: a line every 2 m and a brighter one every 10 m. Computed for each
+-- | The ground grid: a line every 2 m and a stronger one every 10 m. Computed for each
 -- pixel, so it is sharp from any distance, and cheaper than a texture.
 gridFragment :: MisoString
 gridFragment =
@@ -352,13 +340,12 @@ cylinder open bottom top height sides = do
   call_ geo "translate" (0 :: Double, height / 2, 0 :: Double)
   pure geo
 
--- | A camera-facing glow: its colour, and its density at distances from the
--- centre (0) to the edge (1).
-glowSprite :: Int -> [(Double, Double)] -> IO (Sprite, SpriteMaterial)
-glowSprite colour stops = do
+-- | The camera-facing glow around a crystal and on the wand's tip.
+glowSprite :: Colour -> IO (Sprite, SpriteMaterial)
+glowSprite colour = do
   density <- canvasTexture 128 128 $ do
     g <- Canvas.createRadialGradient (64, 64, 0, 64, 64, 64)
-    densityStops stops g
+    densityStops [(0, 0.9), (0.3, 0.6), (1, 0)] g
     fillGradient g
     Canvas.fillRect (0, 0, 128, 128)
   mat <- grainedSprite =<< new SpriteMaterial "SpriteMaterial" =<< object ["color" := colour, "alphaMap" := density, "depthWrite" := False, "transparent" := True]
@@ -370,10 +357,6 @@ densityStops :: [(Double, Double)] -> Canvas.Gradient -> Canvas.Canvas ()
 densityStops stops g = forM_ stops $ \(at, density) ->
   let grey = round (255 * density) in Canvas.addColorStop (at, rgba grey grey grey 1) g
 
--- | The yellow glow around a crystal and on the wand's tip.
-yellowGlow :: IO (Sprite, SpriteMaterial)
-yellowGlow = glowSprite yellow [(0, 0.9), (0.3, 0.6), (1, 0)]
-
 -- | The densities of a checkpoint's wall, thinner toward the top.
 wallFade :: IO CanvasTexture
 wallFade = canvasTexture 4 64 $ do
@@ -383,10 +366,10 @@ wallFade = canvasTexture 4 64 $ do
   Canvas.fillRect (0, 0, 4, 64)
 
 -- | The beam: a unit open cylinder, stretched each frame.
-makeBeam :: IO Mesh
-makeBeam = do
+makeBeam :: Colour -> IO Mesh
+makeBeam colour = do
   geo <- new BufferGeometry "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
-  mat <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := yellow, "transparent" := True, "opacity" := (0.8 :: Double), "depthWrite" := False]
+  mat <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := True, "opacity" := (0.8 :: Double), "depthWrite" := False]
   m <- newMesh geo mat
   (Three.frustumCulled .= False) m
   setVisible m False
@@ -402,15 +385,15 @@ data Stars = Stars
   }
 
 -- | Stars the size of the noise's grains, in the same places every time.
-makeStars :: IO Stars
-makeStars = do
+makeStars :: Colour -> IO Stars
+makeStars colour = do
   sky <- new Group "Group" ()
   twinkles <- forM [1 .. 8] $ \seed -> do
     let random range = randomRs range . mkStdGen . (seed * 2 +)
         coords height angle = let across = sqrt (1 - height * height) in [across * cos angle, height, across * sin angle]
     geo <- new BufferGeometry "BufferGeometry" ()
     setAttribute geo "position" 3 (concat (take 40 (zipWith coords (random (0.01, 1) 0) (random (0, 2 * pi) 1))))
-    paint <- new PointsMaterial "PointsMaterial" =<< object ["color" := fg, "transparent" := True, "sizeAttenuation" := False, "depthWrite" := False, "fog" := False]
+    paint <- new PointsMaterial "PointsMaterial" =<< object ["color" := colour, "transparent" := True, "sizeAttenuation" := False, "depthWrite" := False, "fog" := False]
     add sky =<< new Points "Points" (geo, paint)
     pure paint
   -- In the fog, so what is almost lost in it doesn't hide them.
@@ -556,9 +539,9 @@ tipOverShare = 0.5
 wandRest :: Quaternion
 wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
 
-makeWand :: IO Wand
-makeWand = do
-  wood <- shaded gruvbox 0x8f6a46 =<< new MeshLambertMaterial "MeshLambertMaterial" =<< object ["color" := (0x8f6a46 :: Int), "flatShading" := True]
+makeWand :: (Role -> Colour) -> IO Wand
+makeWand colour = do
+  wood <- shaded (map (colour . fst) roles) (colour Wood) =<< new MeshLambertMaterial "MeshLambertMaterial" =<< object ["color" := colour Wood, "flatShading" := True]
   let stick r0 r1 len = (`newMesh` wood) =<< cylinder False r0 r1 len 6
   group <- new Group "Group" ()
   wiggle <- new Group "Group" ()
@@ -576,10 +559,10 @@ makeWand = do
     setField rot "z" (angle :: Double)
     setField rot "y" (y * 9)
     add main twig
-  (tip, tipMaterial) <- yellowGlow
+  (tip, tipMaterial) <- glowSprite (colour Yellow)
   -- The wand hides the glow, which then shows over it again, but thinner: the light
   -- comes from inside. Both have the same grain, so they add up to one glow.
-  (tipOver, tipOverMaterial) <- yellowGlow
+  (tipOver, tipOverMaterial) <- glowSprite (colour Yellow)
   setField tipOverMaterial "depthTest" False
   add tip tipOver
   setPosition tip (V3 0 wandLength 0)
@@ -606,7 +589,7 @@ modelList =
 
 -- | A Blender wand (glTF binary), used instead of the fallback stick. It points up
 -- (+Z in Blender); the glow and beam start at the first object named @Tip*@
--- (any case), else the top. It is scaled to 'wandLength' and painted stick-brown.
+-- (any case), else the top. It is scaled to 'wandLength' and painted like the stick.
 wandModel :: MisoString
 wandModel = "models/wand.glb"
 
@@ -745,8 +728,8 @@ growTime = 0.35
 fallTime = 0.8
 
 -- | A leaf that points down from the origin, in two greens.
-makeLeaf :: IO Leaf
-makeLeaf = do
+makeLeaf :: Colour -> IO Leaf
+makeLeaf green = do
   blade <- new Group "Group" ()
   setField blade "renderOrder" (2 :: Int) -- Over the waves.
   growth <- canvasTexture 4 64 $ do
@@ -756,7 +739,7 @@ makeLeaf = do
     Canvas.fillRect (0, 0, 4, 64)
   -- 'polygonMesh' has 10 m to a texture unit. The leaf is as long as 0.4 of the texture.
   setRepeat growth 0 (-(4 / leafLength))
-  halves <- forM [(1, green), (-1, darkGreen)] $ \(side, colour) -> do
+  halves <- forM [(1, green), (-1, blend 0.2 green 0)] $ \(side, colour) -> do
     paint <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "alphaMap" := growth, "transparent" := True, "depthWrite" := False, "side" := doubleSide, "forceSinglePass" := True]
     let edge = [(0, 0), (0.17, 0.18), (0.25, 0.4), (0.18, 0.7), (0, 1)]
     add blade =<< polygonMesh [[leafLength *^ V3 (side * x) (-y) (0.3 * x) | (x, y) <- edge]] paint
@@ -840,15 +823,15 @@ draw s f = do
         -- it. Both have the same grains, so each grain changes colour.
         swapping = current && 0.7 * waveReach * ran < 1
         -- Next checkpoint bright, current softer, old ones gray with no wall.
-        (colour, opacity, wallOpacity)
-          | i == f.checkpoint + 1 || swapping = (green, 0.85, 0.9)
-          | current = (aqua, 0.5, 0.55)
-          | i > f.checkpoint = (green, 0.35, 0.4)
-          | otherwise = (gray, 0.25, 0)
+        (role, opacity, wallOpacity)
+          | i == f.checkpoint + 1 || swapping = (Green, 0.85, 0.9)
+          | current = (Aqua, 0.5, 0.55)
+          | i > f.checkpoint = (Green, 0.35, 0.4)
+          | otherwise = (Gray, 0.25, 0)
     forM_ views $ \v -> do
-      let showing = v.colour == colour || swapping && v.colour == aqua
+      let showing = v.role == role || swapping && v.role == Aqua
       dissolve dt (if showing then opacity else 0) v.circle
-      dissolve dt (if v.colour == colour then wallOpacity else 0) v.wall
+      dissolve dt (if v.role == role then wallOpacity else 0) v.wall
       -- 'polygonMesh' has 10 m to a texture unit.
       let k = 5 / (c.cpRadius * waveReach * max 0.001 ran)
       when current $ forM_ v.mask $ \m -> setRepeat m k k

@@ -73,8 +73,8 @@ view s =
     , -- The gaps of the last 2 s, oldest on the left; the line is the budget.
       svg_
         [viewBox_ ("0 0 " <> ms (show width) <> " 30"), fill_ "none"]
-        [ polyline_ [points_ (line [(0, b), (width, b)]), stroke_ "#a89984"]
-        , polyline_ [points_ (line (zip [width, width - 1 ..] (map snd s.gaps))), stroke_ "#fabd2f"]
+        [ polyline_ [points_ (line [(0, b), (width, b)]), stroke_ "var(--fg4)"]
+        , polyline_ [points_ (line (zip [width, width - 1 ..] (map snd s.gaps))), stroke_ "var(--yellow)"]
         ]
     ]
   where

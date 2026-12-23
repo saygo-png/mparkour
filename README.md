@@ -34,10 +34,13 @@ the sliders change the flight live. When it feels right, copy the values shown
 under them into `src/Mparkour/Config.hs` to make them the default.
 
 **Settings.** The menu's settings page has the look sensitivity, toggling GA
-instead of holding it (on by default on phones), the frame timing display, the noise effects (off draws smooth shading instead) and the keys. Every action takes any number of bindings: `+` adds one,
+instead of holding it (on by default on phones), the frame timing display, the noise effects (off draws smooth shading instead), the colorscheme and the keys. Every action takes any number of bindings: `+` adds one,
 clicking one removes it. A binding is a key or a mouse button, or several held
 together, like `Shift` + `F` + `E`. The browser remembers them. Reset puts
 all of the settings page back to its defaults, `defaultOptions` in `app/Storage.hs`.
+
+**Colorschemes.** `src/Mparkour/Scheme.hs` has the ones that come with the game. The settings' `+` copies
+the current one, with a picker for each colour. Reset keeps your schemes.
 
 ## How it works
 
@@ -52,12 +55,13 @@ all of the settings page back to its defaults, `defaultOptions` in `app/Storage.
 | `test/maps/` | Maps the tests play: `old-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
 | `src/Mparkour/Bindings.hs` | Which keys do what: any number of bindings per action, each one or more keys held together. |
+| `src/Mparkour/Scheme.hs` | The colorschemes, and what each of their colours is for. |
 | `src/Mparkour/Math.hs` | The pure maths: 3D vectors, and quaternions for the camera and for the wand and beam that turn toward a crystal. |
 | `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, footsteps, GA start, glide, checkpoint, death, orb pickup). |
-| `app/Render.hs` | The three.js scene (gruvbox dark), built from the same polygons the physics uses. |
-| `app/Grain.hs` | The noise shading: gruvbox colours mixed by simplex noise that sticks to the surfaces. |
+| `app/Render.hs` | The three.js scene, built from the same polygons the physics uses. |
+| `app/Grain.hs` | The noise shading: the colorscheme's colours mixed by simplex noise that sticks to the surfaces. |
 | `app/Three.hs` | Types for the parts of three.js the game uses. |
 | `app/Web.hs` | Small helpers over miso's JS DSL: objects, method calls, promises, canvas textures. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
