@@ -18,7 +18,8 @@ Controls (the menu's settings change the keys): mouse to look, `WASD` to move, h
 the crosshair, or the beamed one), `Space` to jump (in GA: slingshot where you
 look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
 beam the crystal, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
-restart the run, `Esc` to pause. Phones get a joystick and buttons, and dragging on the
+restart the run, `Esc` to pause. The game plays in the window; the browser's own
+fullscreen (`F11`) works too, and pausing doesn't leave it. Phones get a joystick and buttons, and dragging on the
 right half of the screen looks around. Holding `Shift` with nothing targeted starts
 GA as soon as the crystal comes under the crosshair. There is one crystal; it
 moves on when you reach a checkpoint or pick up a refresh orb, and the places it
