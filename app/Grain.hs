@@ -18,6 +18,8 @@ module Grain (
   shadedAlong,
   twinkle,
   setGrain,
+  extendChunk,
+  glslColour,
 ) where
 
 import Control.Monad (unless)
@@ -45,13 +47,16 @@ setGrain on material = do
 -- Only 'grained' materials use it. Call it before anything is drawn.
 installGrain :: IO ()
 installGrain = do
+  extendChunk "fog_pars_vertex" (<> vertexInputs)
+  extendChunk "fog_vertex" (<> vertexMain)
+  extendChunk "fog_pars_fragment" (<> fragmentFunctions)
+  extendChunk "fog_fragment" (\fog -> "#ifdef GRAIN\n" <> fragmentMain <> "\n#else\n" <> smoothMain <> fog <> "\n#endif\n")
+
+-- | Changes one of the shader chunks that three.js puts its shaders together from.
+extendChunk :: MisoString -> (MisoString -> MisoString) -> IO ()
+extendChunk name f = do
   chunks <- jsg "THREE" ! "ShaderChunk"
-  extend chunks "fog_pars_vertex" (<> vertexInputs)
-  extend chunks "fog_vertex" (<> vertexMain)
-  extend chunks "fog_pars_fragment" (<> fragmentFunctions)
-  extend chunks "fog_fragment" (\fog -> "#ifdef GRAIN\n" <> fragmentMain <> "\n#else\n" <> smoothMain <> fog <> "\n#endif\n")
-  where
-    extend chunks name f = setField chunks name . f . (<> "\n") =<< get chunks name
+  setField chunks name . f . (<> "\n") =<< get chunks name
 
 -- | Draws a material with the noise: its opacity and the fog become noise.
 grained :: (Three.Material m) => m -> IO m
@@ -95,8 +100,15 @@ shadedWith fields palette colour =
       ++ fields
   where
     mixes = [mix (map rgb palette) (shadeOf (rgb colour) (level / 32)) | level <- [0 .. 32]]
-    vectors vs = commas ["vec3(" <> commas (map show [x, y, z]) <> ")" | V3 x y z <- vs]
+    vectors = commas . map glslVector
     commas = intercalate ", "
+
+-- | A colour in GLSL, in sRGB.
+glslColour :: Int -> String
+glslColour = glslVector . rgb
+
+glslVector :: Vec -> String
+glslVector (V3 x y z) = "vec3(" <> intercalate ", " (map show [x, y, z]) <> ")"
 
 rgb :: Int -> Vec
 rgb c = V3 (channel 16) (channel 8) (channel 0)
