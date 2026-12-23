@@ -379,8 +379,9 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   thick and comes from the wand tip. The tip glows yellow while GA is available (not in GA, off cooldown,
   uses left).
 - Target hover: the crystal under the crosshair gets a soft glow around it (a halo that
-  doesn't recolour the crystal: vertically stretched from the side, round from right above or below). While hovering,
-  the wand points at the crystal. When a GA starts, the wand and the
+  doesn't recolour the crystal: vertically stretched from the side, round from right above or below). While a
+  crystal is targeted, the wand's tip points straight at it, even though the wand is crooked: a ray out of the
+  tip hits the crystal. When a GA starts, the wand and the
   crystal wiggle in sync: the crystal rocks as seen by the player, the same from every direction, and spins half a
   turn. Its centre stays in place, so it always shows where the GA is going. [USER, Dec 2026]
 - Dissolves: orbs, crystals and checkpoints never just appear or disappear. They scatter into flying noise

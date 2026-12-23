@@ -520,6 +520,8 @@ data Wand = Wand
   -- ^ The part of the glow that is drawn over the wand.
   , tipAt :: IORef Vec
   -- ^ The tip, in the wand's space.
+  , tipAlong :: IORef Vec
+  -- ^ Where the end of the wand points, in the wand's space: it may be crooked.
   , turn :: IORef Quaternion
   , sway :: IORef Sway
   -- ^ Of the whole wand, in the world.
@@ -576,7 +578,7 @@ makeWand = do
   add main tip
   setPosition group wandBase
   setQuaternion group wandRest
-  wand <- Wand group wiggle tip tipMaterial tipOverMaterial <$> newIORef (V3 0 wandLength 0) <*> newIORef wandRest <*> newIORef (Sway 0 0 0 0) <*> newIORef 0
+  wand <- Wand group wiggle tip tipMaterial tipOverMaterial <$> newIORef (V3 0 wandLength 0) <*> newIORef up <*> newIORef wandRest <*> newIORef (Sway 0 0 0 0) <*> newIORef 0
   background $ do
     models <- modelList
     when ("wand.glb" `elem` models) $
@@ -620,7 +622,11 @@ useModel wand wood stick = do
       V3 lx _ lz <- vec3 =<< box ! "min"
       V3 hx hy hz <- vec3 =<< box ! "max"
       pure (V3 ((lx + hx) / 2) hy ((lz + hz) / 2))
+  end <- concatMap (filter (\p -> norm (p - tipAt) < norm tipAt / 5)) <$> mapM vertices parts
   let len = norm tipAt
+      -- From the middle of the last fifth of the wand to its tip. Without anything
+      -- there to go by, from the hand to the tip.
+      along = tipAt - sum end ^/ fromIntegral (max 1 (length end))
       scale = if len > 1e-6 then wandLength / len else 1
   scaleField <- model ! "scale"
   call_ scaleField "setScalar" [scale]
@@ -628,7 +634,23 @@ useModel wand wood stick = do
   add wand.wiggle wand.tip
   setPosition wand.tip (scale *^ tipAt)
   writeIORef wand.tipAt (scale *^ tipAt)
+  writeIORef wand.tipAlong . normOr up $ if null end || norm along < 0.02 * len then tipAt else along
   call_ wand.wiggle "remove" . (: []) =<< toJSVal stick
+
+-- | Where the vertices of a mesh are in the world. None for other objects.
+vertices :: JSVal -> IO [Vec]
+vertices o = do
+  other <- isUndefined =<< o ! "isMesh"
+  if other
+    then pure []
+    else do
+      positions <- (! "position") =<< (! "attributes") =<< o ! "geometry"
+      count :: Int <- get positions "count"
+      forM [0 .. count - 1] $ \i -> do
+        p <- new id "Vector3" ()
+        call_ p "fromBufferAttribute" (positions, i)
+        world <- o ! "matrixWorld"
+        vec3 =<< call p "applyMatrix4" [world]
 
 descendants :: JSVal -> IO [JSVal]
 descendants o = do
@@ -869,8 +891,11 @@ draw s f = do
   forM_ (zip [0 ..] s.stars.twinkles) $ \(i, paint) ->
     (Three.opacity .= 0.55 + 0.45 * sin (time * (0.7 + 0.1 * i) + 2 * i)) paint
 
+  tipAt <- readIORef s.wand.tipAt
+  tipAlong <- readIORef s.wand.tipAlong
   let toView p = rotate (conjugate view) (p - f.eye)
-      aim = maybe wandRest (\b -> fromUnitVectors up (normalize (toView b - wandBase))) f.target
+      -- The tip points at the crystal, not the whole wand, which is crooked.
+      aim = maybe wandRest (\b -> aiming tipAt tipAlong wandRest (toView b - wandBase)) f.target
   steady <- (strike <>) <$> ease s.wand.turn slerp aim
   let along = rotate (view <> steady) up
       end = f.eye + rotate view wandBase + wandLength *^ along
@@ -883,7 +908,6 @@ draw s f = do
 
   case f.beamed of
     Just b -> do
-      tipAt <- readIORef s.wand.tipAt
       let from = onWand tipAt
           d = b - from
           len = norm d
