@@ -1,3 +1,4 @@
+{-# LANGUAGE MultilineStrings #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Draws the level with three.js. Solids are drawn from the polygons the physics
@@ -16,8 +17,8 @@ import Data.IORef
 import Data.List (isPrefixOf)
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Grain (grained, grainedSprite, installGrain, scattering, setGrain, shaded, shadedAlong, twinkle)
-import Miso.CSS.Color (hex, rgba)
+import Grain (extendChunk, glslColour, grained, grainedSprite, installGrain, scattering, setGrain, shaded, shadedAlong, twinkle)
+import Miso.CSS.Color (rgba)
 import Miso.Canvas qualified as Canvas
 import Miso.DSL (FromJSVal (..), JSVal, ToJSVal (..), isUndefined, jsg, setField, (!))
 import Miso.String (MisoString, fromMisoString)
@@ -115,6 +116,7 @@ setup canvas = do
     call canvas "getContext" . ("webgl2" :: MisoString,)
       =<< object ["antialias" := True, "desynchronized" := True, "powerPreference" := ("high-performance" :: MisoString)]
   installGrain
+  extendChunk "map_fragment" (<> gridFragment)
   renderer <- new WebGLRenderer "WebGLRenderer" =<< object ["canvas" := canvas, "context" := ctx]
   dpr <- get (jsg "window") "devicePixelRatio"
   call_ renderer "setPixelRatio" [min 1.5 (dpr :: Double)]
@@ -258,12 +260,8 @@ gruvbox =
 
 -- * three.js constants
 
-repeatWrapping, doubleSide :: Int
-repeatWrapping = 1000
+doubleSide :: Int
 doubleSide = 2
-
-srgb :: MisoString
-srgb = "srgb"
 
 -- * Building blocks
 
@@ -279,28 +277,39 @@ basic colour opacity = grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<<
 -- | Each with the colour it should look like, and the one that sets how bright it is.
 solidMaterial :: Material -> IO MeshLambertMaterial
 solidMaterial = \case
-  Ground -> lambert greys 0x32302f 0xffffff . (: []) . ("map" :=) =<< gridTexture
-  Slippery -> lambert blues 0x458588 0x93b8aa []
+  Ground -> do
+    m <- lambert greys 0x32302f 0x32302f
+    defines <- m ! "defines"
+    setField defines "USE_UV" True
+    setField defines "GRID_LINE" (glslColour 0x3c3836)
+    setField defines "GRID_STRONG_LINE" (glslColour 0x504945)
+    pure m
+  Slippery -> lambert blues 0x458588 0x93b8aa
   where
-    lambert :: [Int] -> Int -> Int -> [Field] -> IO MeshLambertMaterial
-    lambert palette looks colour extra = shadedAlong palette looks =<< new MeshLambertMaterial "MeshLambertMaterial" =<< object (["color" := colour, "flatShading" := True] ++ extra)
+    lambert :: [Int] -> Int -> Int -> IO MeshLambertMaterial
+    lambert palette looks colour = shadedAlong palette looks =<< new MeshLambertMaterial "MeshLambertMaterial" =<< object ["color" := colour, "flatShading" := True]
 
--- | The ground grid: a 10 m tile with a line every 2 m and a brighter one every 10 m.
-gridTexture :: IO CanvasTexture
-gridTexture = do
-  tex <- canvasTexture 320 320 $ do
-    fill "32302f" [(0, 0, 320, 320)]
-    fill "3c3836" (concat [[(i * 64, 0, 2, 320), (0, i * 64, 320, 2)] | i <- [0 .. 4]])
-    fill "504945" [(0, 0, 4, 320), (0, 0, 320, 4)]
-  setField tex "wrapS" repeatWrapping
-  setField tex "wrapT" repeatWrapping
-  setField tex "anisotropy" (8 :: Int)
-  setField tex "colorSpace" srgb
-  pure tex
-  where
-    fill colour rects = do
-      Canvas.fillStyle (Canvas.color (hex colour))
-      mapM_ Canvas.fillRect rects
+-- | The ground grid: a line every 2 m and a brighter one every 10 m. Computed for each
+-- pixel, so it is sharp from any distance, and cheaper than a texture.
+gridFragment :: MisoString
+gridFragment =
+  """
+  #ifdef GRID_LINE
+    // Across and along: in tiles of 10 m, then of 2 m, which start with a line.
+    vec4 gridAt = vUv.xyxy * vec4( 1.0, -1.0, 5.0, -5.0 );
+    const vec4 gridWidth = vec4( 0.0125, 0.0125, 0.03125, 0.03125 );
+    // The share of the pixel that is line: the line up to its end minus the line
+    // up to its start.
+    vec4 gridPixel = max( fwidth( gridAt ), 1e-6 );
+    vec4 gridStart = gridAt - 0.5 * gridPixel;
+    vec4 gridEnd = gridAt + 0.5 * gridPixel;
+    vec4 gridShare = ( ( floor( gridEnd ) - floor( gridStart ) ) * gridWidth
+      + min( fract( gridEnd ), gridWidth ) - min( fract( gridStart ), gridWidth ) ) / gridPixel;
+    diffuseColor.rgb = mix( diffuseColor.rgb, sRGBTransferEOTF( vec4( GRID_LINE, 1.0 ) ).rgb, max( gridShare.z, gridShare.w ) );
+    diffuseColor.rgb = mix( diffuseColor.rgb, sRGBTransferEOTF( vec4( GRID_STRONG_LINE, 1.0 ) ).rgb, max( gridShare.x, gridShare.y ) );
+  #endif
+
+  """
 
 -- | Gives a geometry's vertices an attribute of so many numbers each.
 setAttribute :: BufferGeometry -> MisoString -> Int -> [Double] -> IO ()
