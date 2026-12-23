@@ -26,6 +26,7 @@ module Mparkour.Sim (
   gaTarget,
   canGa,
   hasUse,
+  bhopped,
   runSeconds,
 ) where
 
@@ -648,6 +649,11 @@ landingJump before after
         , cooldown = if isJust after.ga then gaCooldown else after.cooldown
         }
   | otherwise = after
+
+-- | Whether a tick had a landing jump, from the states before and after it.
+bhopped :: PlayerState -> PlayerState -> Bool
+bhopped before after =
+  before.bhopStored && not before.grounded && not after.bhopStored && after.vel.y > 0
 
 bhopReady :: PlayerState -> Bool
 bhopReady p = p.bhopStored && Set.member Jump p.held && maybe True (.gaCoast) p.ga
