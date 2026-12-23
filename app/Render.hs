@@ -697,7 +697,8 @@ draw s f = do
   forM_ lv.crystalViews $ \c -> do
     let active = c.at `elem` f.crystals
         targeted = active && f.target == Just c.at
-    dissolve dt (if active then 1 else 0) c.active
+    -- 30% faster than the other dissolves.
+    dissolve (1.3 * dt) (if active then 1 else 0) c.active
     there <- (.here) <$> readIORef c.active.presence
     setVisible c.inactive (there < 1)
     setVisible c.halo targeted
