@@ -3,7 +3,7 @@
 
 -- | Shading made of noise that lies on the surfaces, after runevision's
 -- Surface-Stable Fractal Dithering (https://runevision.com/tech/dither3d/), with
--- simplex noise instead of dots. A surface shows only gruvbox colours: where its
+-- simplex noise instead of dots. A surface shows only colours of the colorscheme: where its
 -- lit, fogged colour falls between two of them, the noise picks one.
 --
 -- The noise is fixed to the object, so it moves with it on the screen. Its grains
@@ -44,7 +44,7 @@ setGrain on material = do
     setField material "needsUpdate" True
 
 -- | Adds the noise to three.js's fog shader chunks, which every material includes.
--- Only 'grained' materials use it. Call it before anything is drawn.
+-- Only 'grained' materials use it. Call it once, before anything is drawn.
 installGrain :: IO ()
 installGrain = do
   extendChunk "fog_pars_vertex" (<> vertexInputs)

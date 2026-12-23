@@ -12,6 +12,7 @@ import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
+import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim
 import System.Directory (listDirectory)
 import Test.Tasty
@@ -31,6 +32,7 @@ main = do
       "acceptance"
       [ testGroup "game maps load" [testCase path (void (loadMap path)) | path <- gameMaps]
       , testGroup "bindings" bindingTests
+      , testGroup "colorschemes" [testCase name (length s @?= length roles) | (name, s) <- builtIn]
       , sequentialTestGroup "scenes" AllFinish (scenes course)
       , testCase "a crooked wand's tip aims at the target" crookedAim
       , testGroup "no_invisible_walls" [testCaseInfo ("x = " <> show x) (noInvisibleWalls course x) | x <- [-10, -7.5 .. 10]]

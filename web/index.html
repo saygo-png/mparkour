@@ -5,15 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>mparkour</title>
     <style>
-      /* gruvbox dark */
-      :root { --bg: #282828; --bg1: #3c3836; --bg2: #504945; --bg3: #665c54; --fg: #ebdbb2; --fg4: #a89984;
-              --red: #fb4934; --green: #b8bb26; --yellow: #fabd2f; --blue: #83a598; --purple: #d3869b; --aqua: #8ec07c; --orange: #fe8019; }
+      /* Until the game sets the colours of the colorscheme (src/Mparkour/Scheme.hs). */
+      :root { --bg: #282828; --fg: #ebdbb2; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); font: 15px/1.4 ui-monospace, "JetBrains Mono", monospace; color: var(--fg); -webkit-user-select: none; user-select: none; }
       #view { touch-action: none; position: fixed; inset: 0; display: block; }
-      .game > div { position: fixed; text-shadow: 0 1px 2px #1d2021; }
-      .crosshair { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1px #1d2021; }
+      .game > div { position: fixed; text-shadow: 0 1px 2px var(--bg); }
+      .crosshair { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1px var(--bg); }
       .crosshair.ready { width: 14px; height: 14px; margin: -7px 0 0 -7px; background: none; border: 2px solid var(--yellow); box-sizing: border-box; }
-      #gameter { left: calc(50% + 28px); top: 50%; width: 7px; height: 64px; margin-top: -32px; background: #1d2021b0; border: 1px solid var(--bg3); overflow: hidden; }
+      #gameter { left: calc(50% + 28px); top: 50%; width: 7px; height: 64px; margin-top: -32px; background: color-mix(in srgb, var(--bg) 69%, transparent); border: 1px solid var(--bg3); overflow: hidden; }
       #gafill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--yellow); }
       .cooldown #gafill { background: var(--fg4); }
       .charge #gafill { background: var(--orange); }
@@ -25,11 +24,11 @@
       .timer { top: 12px; left: 16px; font-size: 28px; font-weight: 700; color: var(--yellow); }
       .status { top: 12px; right: 16px; text-align: right; color: var(--fg4); }
       .frames { margin-top: 6px; font-size: 12px; }
-      .frames svg { display: block; width: 300px; height: 30px; margin-top: 2px; background: #1d2021b0; }
-      .hint { bottom: 18px; left: 50%; transform: translateX(-50%); max-width: 64ch; text-align: center; background: #282828d0; border: 1px solid var(--bg2); padding: 6px 12px; }
-      .orbnotice { top: 25%; left: 50%; transform: translate(-50%, -50%); font-size: 26px; font-weight: 700; color: var(--purple); background: #282828d0; border: 1px solid var(--bg2); padding: 8px 18px; }
-      .maperror { top: 64px; left: 50%; transform: translateX(-50%); max-width: 80ch; background: #282828e8; border: 1px solid var(--red); color: var(--red); padding: 6px 12px; white-space: pre-wrap; z-index: 2; }
-      .menu { inset: 0; overflow-y: auto; background: #282828e8; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 16px 0; box-sizing: border-box; text-shadow: none !important; }
+      .frames svg { display: block; width: 300px; height: 30px; margin-top: 2px; background: color-mix(in srgb, var(--bg) 69%, transparent); }
+      .hint { bottom: 18px; left: 50%; transform: translateX(-50%); max-width: 64ch; text-align: center; background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 6px 12px; }
+      .orbnotice { top: 25%; left: 50%; transform: translate(-50%, -50%); font-size: 26px; font-weight: 700; color: var(--purple); background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 8px 18px; }
+      .maperror { top: 64px; left: 50%; transform: translateX(-50%); max-width: 80ch; background: color-mix(in srgb, var(--bg) 91%, transparent); border: 1px solid var(--red); color: var(--red); padding: 6px 12px; white-space: pre-wrap; z-index: 2; }
+      .menu { inset: 0; overflow-y: auto; background: color-mix(in srgb, var(--bg) 91%, transparent); display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 16px 0; box-sizing: border-box; text-shadow: none !important; }
       .menu h1 { margin: 0; font-size: 48px; letter-spacing: 2px; color: var(--yellow); }
       .menu button { font: inherit; color: var(--fg); background: var(--bg1); border: 1px solid var(--bg3); padding: 6px 14px; cursor: pointer; }
       .menu button:hover { background: var(--bg2); }
@@ -48,8 +47,10 @@
       .panel .add { background: none; color: var(--fg4); }
       .panel .shared, .panel p { border-color: var(--orange); color: var(--orange); }
       .panel .reset, .panel .key:hover { background: none; border-color: var(--red); color: var(--red); }
+      .menu button.picked { background: var(--yellow); color: var(--bg); }
+      .panel label { flex: 0 0 20ch; display: flex; align-items: center; gap: 6px; font-size: 13px; }
       .panel .danger { background: var(--red); color: var(--bg); font-weight: 700; }
-      .capture { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: #282828f0; font-size: 22px; }
+      .capture { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: color-mix(in srgb, var(--bg) 94%, transparent); font-size: 22px; }
       .settings { display: grid; grid-template-columns: auto auto; gap: 8px 12px; align-items: center; }
       .menu input { appearance: none; margin: 0; background: var(--bg3); }
       .menu input[type="range"] { width: 160px; height: 4px; }
@@ -57,8 +58,10 @@
       .menu input::-moz-range-thumb { width: 8px; height: 18px; border: none; border-radius: 0; background: var(--yellow); }
       .menu input[type="checkbox"] { width: 16px; height: 16px; border: 1px solid var(--fg4); background: none; }
       .menu input[type="checkbox"]:checked { background: var(--yellow); box-shadow: inset 0 0 0 2px var(--bg); }
+      .menu input[type="color"] { width: 28px; height: 18px; padding: 0; border: 1px solid var(--fg4); cursor: pointer; }
+      .menu input::-webkit-color-swatch-wrapper { padding: 0; } .menu input::-webkit-color-swatch { border: none; border-radius: 0; } .menu input::-moz-color-swatch { border: none; border-radius: 0; }
       .touch { display: grid; inset: auto 12px 12px; grid: repeat(2, 64px) / 136px 1fr repeat(3, 64px); gap: 8px; pointer-events: none; }
-      .touch button { touch-action: none; pointer-events: auto; font: inherit; font-size: 13px; padding: 0; color: var(--fg); background: #28282890; border: 1px solid var(--fg4); }
+      .touch button { touch-action: none; pointer-events: auto; font: inherit; font-size: 13px; padding: 0; color: var(--fg); background: color-mix(in srgb, var(--bg) 56%, transparent); border: 1px solid var(--fg4); }
       #pause { position: fixed; top: 12px; left: 12px; width: 40px; height: 40px; font-size: 20px; }
       #BackToCheckpoint { grid-column: 3; } #BackToCheckpoint ~ :nth-child(6) { grid-column: 4; }
       #joystick { grid-area: 1 / 1 / 3 / 2; border-radius: 50%; }

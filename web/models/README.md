@@ -15,8 +15,8 @@ without its file the game draws its own.
    mark they start at the top of the model.
 3. Size doesn't matter: the game scales the model so the tip is as far from
    the hand as the built-in stick's.
-4. Colours don't matter either: the game paints the wand the built-in stick's
-   brown. Keep it low-poly (a few hundred triangles is plenty).
+4. Colours don't matter either: the game paints the wand the colorscheme's
+   wand colour. Keep it low-poly (a few hundred triangles is plenty).
 5. File > Export > glTF 2.0, Format: **glTF Binary (.glb)**. Keep
    Transform > +Y Up on (the default). If you tick Include > Limit to:
    Selected Objects, select the tip's empty too, or it is left out.

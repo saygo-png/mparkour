@@ -13,12 +13,12 @@ module Main (main) where
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, catch)
 import Control.Monad (forM_, when)
-import Data.Char (isAlphaNum)
+import Data.Char (isAlphaNum, toLower)
 import Data.Fixed (divMod')
 import Data.IORef
-import Data.List (delete, partition, (!?))
+import Data.List (delete, find, partition, (!?))
 import Data.Map qualified as Map
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set qualified as Set
 import FrameStats (FrameStats, noFrames)
 import FrameStats qualified
@@ -39,6 +39,7 @@ import Mparkour.Config (gaCooldown, glideFallSpeed, tickDt, tickMs)
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
+import Mparkour.Scheme
 import Mparkour.Sim
 import Render qualified
 import Sound (Sound (..))
@@ -46,6 +47,7 @@ import Sound qualified
 import Storage (Options (..), defaultOptions)
 import Storage qualified
 import Text.Printf (printf)
+import Text.Read (readMaybe)
 import Web qualified
 
 data Model = Model
@@ -135,6 +137,8 @@ data Msg
   | SetToggleGa Bool
   | Open Page
   | SetBindings Bindings
+  | -- | The name of the scheme to use, and the player's own ones.
+    SetSchemes String [(String, Scheme)]
   | ResetSettings
   | MapChanged MisoString
 
@@ -232,7 +236,8 @@ run game = \case
     modify (\m -> m{page})
     case page of Rebinding _ -> Input.captureKeys game.input; _other -> pure ()
   SetBindings bindings -> change (\o -> o{bindings})
-  ResetSettings -> modify (\m -> m{page = Settings}) >> change (\o -> game.defaults{curve = o.curve})
+  SetSchemes scheme ownSchemes -> change (\o -> o{scheme, ownSchemes})
+  ResetSettings -> modify (\m -> m{page = Settings}) >> change (\o -> game.defaults{curve = o.curve, ownSchemes = o.ownSchemes})
   MapChanged src -> modify $ \m -> case parseMap (fromMisoString src) of
     Left err -> m{mapError = Just (ms err)}
     Right level ->
@@ -247,6 +252,11 @@ applyOptions :: Input -> Options -> IO ()
 applyOptions input o = do
   Input.setSensitivity input (o.sensitivity / 1000)
   Input.setBindings input o.bindings
+  style <- jsg "document" ! ("documentElement" :: MisoString) ! ("style" :: MisoString)
+  forM_ (schemeOf o) $ \(role, colour) -> Web.call_ style "setProperty" (ms ("--" <> map toLower (show role)), ms (toHex colour))
+
+schemeOf :: Options -> Scheme
+schemeOf o = fromMaybe (concat (lookup defaultScheme builtIn)) (lookup o.scheme (builtIn ++ o.ownSchemes))
 
 stepFrame :: Double -> [Raw] -> Model -> Model
 stepFrame t raws m0 =
@@ -355,14 +365,18 @@ viewScreen :: Game -> Screen -> View () () Screen Msg
 viewScreen game (Screen m) =
   div_
     [class_ "game"]
-    ( Canvas.canvas_ [id_ "view"] initScene pure
+    ( Canvas.canvas_ [id_ "view", Miso.key_ (ms (show scheme))] initScene pure
         : hud m
         ++ [touchButtons | game.phone, m.playing]
         ++ [if m.page == MainMenu then menu m else settings m | not m.playing]
     )
   where
     initScene :: DOMRef -> IO ()
-    initScene dom = writeIORef game.scene . Just =<< Render.setup dom
+    initScene dom = do
+      mapM_ Render.close =<< readIORef game.scene
+      writeIORef game.scene . Just =<< Render.setup (colourOf scheme) dom
+    -- As the canvas's key, so that another scheme gets a new canvas with a new scene.
+    scheme = schemeOf m.options
 
 -- | Shows what changes in almost every frame, without miso: 'hud' leaves these empty.
 showLive :: Model -> IO ()
@@ -506,8 +520,16 @@ settings m =
           , row "Show frame timing" [checkbox m.options.showFrames ShowFrames]
           , row "Toggle GA" [checkbox m.options.toggleGa SetToggleGa]
           , row "Noise effects" [checkbox m.options.noise SetNoise]
-          , div_ [class_ "head"] [h2_ [] [text "Keys"], span_ [class_ "note"] [text "Click a key to remove it"]]
+          , row "Colorscheme" $
+              [button_ [class_ (if name == chosen then "picked" else "pick"), onClick (SetSchemes name own)] [text (ms name)] | (name, _) <- builtIn ++ own]
+                ++ [button_ [class_ "add", onClick (SetSchemes newName (own ++ [(newName, schemeOf m.options)]))] [text "+"]]
           ]
+            ++ [ row (ms chosen) $
+                   [Html.label_ [] [input_ [type_ "color", value_ (ms (toHex (colourOf scheme role))), onChange (recolour role)], text (ms label)] | (role, label) <- roles]
+                     ++ [button_ [class_ "reset", onClick (SetSchemes defaultScheme (filter ((/= chosen) . fst) own))] [text "Delete"]]
+               | Just scheme <- [lookup chosen own]
+               ]
+            ++ [div_ [class_ "head"] [h2_ [] [text "Keys"], span_ [class_ "note"] [text "Click a key to remove it"]]]
             ++ [row name (map (key c) (chordsOf c m.options.bindings) ++ [add c]) | (c, name) <- commandNames]
             ++ [p_ [] [text "Orange keys do more than one thing."] | any (isShared m.options.bindings . snd) m.options.bindings]
             ++ [ div_ [class_ "foot"] $
@@ -533,6 +555,12 @@ settings m =
   where
     row name controls = div_ [class_ "row"] [span_ [] [text name], div_ [class_ "controls"] controls]
     checkbox on set = input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> set new)]
+    own = m.options.ownSchemes
+    chosen = m.options.scheme
+    newName = fromMaybe "Custom" (find (`notElem` map fst own) ["Custom " <> show i | i <- [1 .. length own + 1]])
+    recolour role hex = SetSchemes chosen [(name, if name == chosen then [(r, if r == role then colour else c) | (r, c) <- s] else s) | (name, s) <- own]
+      where
+        colour = fromMaybe 0 (readMaybe ("0x" <> drop 1 (fromMisoString hex)))
     key c chord =
       button_
         [class_ (if isShared m.options.bindings chord then "key shared" else "key"), onClick (SetBindings (delete (c, chord) m.options.bindings))]
@@ -589,6 +617,7 @@ main = do
     Just (src, dev) -> case parseMap (fromMisoString src) of
       Left err -> failure (url <> ": " <> ms err)
       Right level -> do
+        Render.installShaders
         input <- Input.install
         audio <- Sound.new
         phone <- flip Web.get "matches" =<< Web.call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]

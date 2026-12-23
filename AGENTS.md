@@ -369,9 +369,11 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 ### 11.1 Presentation [USER]
 
-- Settings: a page of the menu, with mouse sensitivity, frame timing, noise effects (off by default) and the key bindings. Every action takes any
+- Settings: a page of the menu, with mouse sensitivity, frame timing, noise effects (off by default), the colorscheme and the key bindings. Every action takes any
   number of bindings, each a key, a mouse button, or several held together. [USER]
-- Look: gruvbox dark palette, with a grid on the ground.
+- Look: a grid on the ground, all in the colours of one colorscheme. Gruvbox dark is the default; gruvbox light,
+  everforest and monokai come with the game, and players can add their own in the settings.
+  The wand is each scheme's closest colour to brown: the light orange in gruvbox. [USER, Dec 2026]
 - HUD: a vertical GA meter to the right of the crosshair, no beam meter. GA uses left are not counted on
   screen; an ∞ symbol shows only when GA is unlimited. A finish banner shows the time and that free mode is
   on.

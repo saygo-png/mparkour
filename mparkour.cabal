@@ -34,6 +34,7 @@ library
     Mparkour.Level
     Mparkour.MapFile
     Mparkour.Math
+    Mparkour.Scheme
     Mparkour.Sim
 
   build-depends:
