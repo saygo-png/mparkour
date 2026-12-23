@@ -206,6 +206,15 @@ web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.rel
   HuntersCrossbow ([CC BY-NC 3.0](https://creativecommons.org/licenses/by-nc/3.0/),
   so not for commercial use), the sound of finishing the course:
   `web/sounds/lun.mp3`. Changed: converted to MP3.
+- [Symphonic Choir Arpeggio - I - Variation II](https://freesound.org/people/GregorQuendel/sounds/685055/)
+  by GregorQuendel ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/),
+  so not for commercial use), the GA and launch sounds: `web/sounds/ga.wav`,
+  `web/sounds/launch.wav` and `web/sounds/launch_full.wav`. Changed: the opening is
+  evened out into a smooth swell, and short pieces are overlapped into chords, some
+  of them an octave or two up or down.
+- [144BPM_Frigid_Loops_Blacksmith52_choir](https://freesound.org/people/Blacksmith52/sounds/852135/)
+  by Blacksmith52 (CC0), the glide sound: `web/sounds/glide.mp3`. Changed: the end
+  blends into the start, so that it loops cleanly, and converted to MP3.
 - [Surface-Stable Fractal Dithering](https://runevision.com/tech/dither3d/) by
   Rune Skovbo Johansen (runevision), which the game's noise shading
   (`app/Grain.hs`) is modelled on. Its source:
