@@ -68,7 +68,7 @@ data Input = Input
 
 install :: IO Input
 install = do
-  input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0.0022 <*> newIORef False <*> newIORef False <*> newIORef (0, 0) <*> newIORef [] <*> newIORef defaultBindings <*> newIORef [] <*> newIORef False <*> newIORef False
+  input <- Input <$> newIORef [] <*> newIORef (0, 0) <*> newIORef 0 <*> newIORef False <*> newIORef False <*> newIORef (0, 0) <*> newIORef [] <*> newIORef [] <*> newIORef [] <*> newIORef False <*> newIORef False
   win <- jsg "window"
   doc <- jsg "document"
   let listen target name handler = do

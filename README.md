@@ -36,7 +36,7 @@ under them into `src/Mparkour/Config.hs` to make them the default.
 instead of holding it (on by default on phones), the frame timing display, the noise effects (off draws smooth shading instead) and the keys. Every action takes any number of bindings: `+` adds one,
 clicking one removes it. A binding is a key or a mouse button, or several held
 together, like `Shift` + `F` + `E`. The browser remembers them. Reset puts
-all of the settings page back to its defaults.
+all of the settings page back to its defaults, `defaultOptions` in `app/Storage.hs`.
 
 ## How it works
 

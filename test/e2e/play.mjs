@@ -82,7 +82,7 @@ function serve(dir) {
 // The keys of the game's actions (src/Mparkour/Bindings.hs), except that GA is
 // on the key the test binds.
 const keyCodes = { Forward: "KeyW", Back: "KeyS", StrafeLeft: "KeyA", StrafeRight: "KeyD", Jump: "Space", Crouch: "KeyC", GA: "KeyG" };
-// Radians per pixel of mouse movement: the game's default (app/Input.hs).
+// Radians per pixel of mouse movement: the game's default (app/Storage.hs).
 const sensitivity = 0.0022;
 
 // Sends one event to the page as the browser would: keys and the mouse
