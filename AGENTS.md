@@ -387,7 +387,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   noise out over the ground, a green one and an aqua one. Its green grains turn aqua as the first passes. Only the look takes time: the rules change at once.
   With the noise effects off, they fade smoothly instead.
 - Sounds, low-fi: ground hit, footsteps while walking on the ground, GA start, a pleasant glide sound,
-  checkpoint reached, and a crow caw on orb pickup.
+  checkpoint reached, a choir when the course is finished, and a crow caw on orb pickup.
 
 ---
 

@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Low-fi WebAudio sound effects, plus two recorded sounds.
+-- | Low-fi WebAudio sound effects, plus three recorded sounds.
 module Sound (
   Sound (..),
   Audio,
@@ -28,6 +28,8 @@ data Sound
   | -- | Picking up an orb: a crow's caw (web/sounds/crow_caw.wav, CC0 by zeroisnotnull).
     OrbPickup
   | CheckpointReached
+  | -- | Reaching the last checkpoint: a choir (web/sounds/lun.mp3, CC BY-NC 3.0 by HuntersCrossbow).
+    CourseFinished
   | Death
   deriving stock (Eq, Show)
 
@@ -42,6 +44,8 @@ data Synth = Synth
   -- ^ The orb sound, once loaded.
   , steps :: IORef (Maybe JSVal)
   -- ^ The footsteps, once loaded: 'stepCount' of them, 'stepLength' seconds each.
+  , choir :: IORef (Maybe JSVal)
+  -- ^ The finish sound, once loaded.
   , glide :: IORef (Maybe Glide)
   }
 
@@ -68,7 +72,8 @@ makeSynth = do
   noise <- noiseBuffer ctx
   caw <- loadSample ctx "sounds/crow_caw.wav"
   steps <- loadSample ctx "sounds/footsteps.wav"
-  Synth ctx master noise caw steps <$> newIORef Nothing
+  choir <- loadSample ctx "sounds/lun.mp3"
+  Synth ctx master noise caw steps choir <$> newIORef Nothing
 
 -- | Loads a sound file in the background; empty until it has loaded.
 loadSample :: JSVal -> MisoString -> IO (IORef (Maybe JSVal))
@@ -117,9 +122,19 @@ play (Audio ref) sound = readIORef ref >>= mapM_ go
             call_ src "start" ()
           -- Until the caw loads, the orb beeps.
           Nothing -> tone s "square" 900 600 0.12 0.1 0
-      CheckpointReached ->
-        forM_ (zip [0 ..] [523, 659, 784, 1047]) $ \(i, f) -> tone s "square" f f 0.12 0.1 (i * 0.07)
+      CheckpointReached -> checkpointChime s
+      CourseFinished ->
+        readIORef s.choir >>= \case
+          Just buf -> do
+            src <- sampleSource s buf 0.4
+            call_ src "start" ()
+          -- Until the choir loads, the finish sounds like any checkpoint.
+          Nothing -> checkpointChime s
       Death -> tone s "sawtooth" 300 60 0.35 0.12 0
+
+checkpointChime :: Synth -> IO ()
+checkpointChime s =
+  forM_ (zip [0 ..] [523, 659, 784, 1047]) $ \(i, f) -> tone s "square" f f 0.12 0.1 (i * 0.07)
 
 -- | The glide sound: a soft A chord that swells and breathes.
 setGlide :: Audio -> Bool -> IO ()

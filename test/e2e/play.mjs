@@ -56,7 +56,7 @@ async function courseRuns() {
 
 // * Serving the site
 
-const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".wav": "audio/wav", ".map": "text/plain" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".map": "text/plain" };
 
 const testMap = "maps/old-course.map";
 
