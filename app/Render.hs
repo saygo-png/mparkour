@@ -840,17 +840,19 @@ draw s f = do
   forM_ lv.crystalViews $ \c -> do
     let active = c.at `elem` f.crystals
         targeted = active && f.target == Just c.at
+        toEye = normOr up (f.eye - c.at)
     -- 30% faster than the other dissolves.
     dissolve (1.3 * dt) (if active then 1 else 0) c.active
     there <- (.here) <$> readIORef c.active.presence
     setVisible c.inactive (there < 1)
     setVisible c.halo targeted
-    setScale c.halo (V3 1.9 2.5 shimmer)
+    -- The outline of an ellipsoid: tall from the side, round from above and below.
+    setScale c.halo (V3 1.9 (norm (V3 (2.5 * toEye.x) (1.9 * toEye.y) (2.5 * toEye.z))) shimmer)
     -- It rocks about the line to the eye, so it looks the same from everywhere, and
     -- spins half a turn, which ends looking as it began. Its centre stays put.
     setQuaternion c.body $
       if targeted
-        then axisAngle (normOr up (f.eye - c.at)) (1.6 * wiggle) <> axisAngle up (pi * left ^ (3 :: Int))
+        then axisAngle toEye (1.6 * wiggle) <> axisAngle up (pi * left ^ (3 :: Int))
         else mempty
 
   -- The wand casts a bhop: it strikes down at the ground and swings back in a loop.
