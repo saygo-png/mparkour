@@ -25,7 +25,7 @@ import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Math
 import System.Random (mkStdGen, randomRs)
-import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Points (..), PointsMaterial (..), Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, (.=))
+import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Points (..), PointsMaterial (..), Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, setOffset, setPosition, setQuaternion, setRepeat, setScale, (.=))
 import Three qualified
 import Web hiding (new)
 import Web qualified
@@ -78,6 +78,8 @@ data CheckpointView = CheckpointView
   { colour :: Int
   , circle :: Dissolve
   , wall :: Dissolve
+  , mask :: Maybe CanvasTexture
+  -- ^ Of the aqua circle: 'draw' stretches it to spread the aqua over the circle.
   }
 
 data Frame = Frame
@@ -175,13 +177,10 @@ buildLevel shown level = do
   fade <- wallFade
   checkpointViews <- forM level.checkpoints $ \c -> forM [green, aqua, gray] $ \colour -> do
     let rim a = V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
+    mask <- if colour == aqua then Just <$> radialMask [(0.7, 1), (0.95, 0)] else pure Nothing
+    forM_ mask $ \m -> setOffset m 0.5 0.5
     circle <- dissolving 0 1 colour $ \paint -> do
-      -- 'draw' stretches this to spread the aqua over the circle.
-      when (colour == aqua) $ do
-        mask <- radialMask [(0.7, 1), (0.95, 0)]
-        offset <- mask ! "offset"
-        call_ offset "set" (0.5 :: Double, 0.5 :: Double)
-        setField paint "alphaMap" mask
+      forM_ mask $ setField paint "alphaMap"
       m <- polygonMesh [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]] paint
       setPosition m c.cpCentre
       pure m
@@ -193,9 +192,8 @@ buildLevel shown level = do
       pure m
     forM_ [circle, wall] $ \d -> do
       (Three.depthWrite .= False) d.paint
-      setField d.paint "forceSinglePass" True -- Without depth, any order looks the same.
       add group d.mesh
-    pure CheckpointView{colour, circle, wall}
+    pure CheckpointView{colour, circle, wall, mask}
   waves <- mapM makeWave [green, aqua]
   forM_ waves $ add group . fst
   reached <- newIORef (maxBound, 0)
@@ -271,21 +269,6 @@ srgb = "srgb"
 
 add :: (Object3D parent, Object3D child) => parent -> child -> IO ()
 add parent child = call_ parent "add" . (: []) =<< toJSVal child
-
-setPosition :: (Object3D o) => o -> Vec -> IO ()
-setPosition o (V3 x y z) = do
-  p <- o ! "position"
-  call_ p "set" (x, y, z)
-
-setQuaternion :: (Object3D o) => o -> Quaternion -> IO ()
-setQuaternion o (Quaternion w (V3 x y z)) = do
-  q <- o ! "quaternion"
-  call_ q "set" (x, y, z, w)
-
-setScale :: (Object3D o) => o -> Vec -> IO ()
-setScale o (V3 x y z) = do
-  s <- o ! "scale"
-  call_ s "set" (x, y, z)
 
 setVisible :: (Object3D o) => o -> Bool -> IO ()
 setVisible o v = (Three.visible .= v) o
@@ -469,7 +452,11 @@ dissolve dt opacity d = do
     writeIORef d.presence new'
     setVisible d.mesh (new'.here > 0)
     let grains = if opacity > 0 then new'.here else d.flying * new'.here * new'.here
-    (Three.opacity .= grains * new'.density) d.paint
+    let shown = grains * new'.density
+    (Three.opacity .= shown) d.paint
+    -- The second pass makes three.js look up the shader again, twice a frame. What is
+    -- solid doesn't need it, nor what doesn't fly: it is flat or has no depth.
+    (Three.forceSinglePass .= (shown >= 1 || d.spread == 0)) d.paint
     let scale = 1 + d.spread * (1 - new'.here * new'.here)
     setScale d.mesh (V3 scale scale scale)
   where
@@ -737,10 +724,9 @@ makeLeaf = do
     fillGradient g
     Canvas.fillRect (0, 0, 4, 64)
   -- 'polygonMesh' has 10 m to a texture unit. The leaf is as long as 0.4 of the texture.
-  stretch <- growth ! "repeat"
-  call_ stretch "set" (0 :: Double, -(4 / leafLength))
+  setRepeat growth 0 (-(4 / leafLength))
   halves <- forM [(1, green), (-1, darkGreen)] $ \(side, colour) -> do
-    paint <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "alphaMap" := growth, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
+    paint <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "alphaMap" := growth, "transparent" := True, "depthWrite" := False, "side" := doubleSide, "forceSinglePass" := True]
     let edge = [(0, 0), (0.17, 0.18), (0.25, 0.4), (0.18, 0.7), (0, 1)]
     add blade =<< polygonMesh [[leafLength *^ V3 (side * x) (-y) (0.3 * x) | (x, y) <- edge]] paint
     pure paint
@@ -766,8 +752,7 @@ moveLeaf leaf dt held eye root still = do
   setVisible leaf.blade (now.fallen < 1)
   setPosition leaf.blade (eye + now.from)
   setQuaternion leaf.blade (leant (rotate still (V3 0 (-1) 0)) now.bend <> still <> flutter)
-  offset <- leaf.growth ! "offset"
-  call_ offset "set" (0 :: Double, 0.6 * (1 - now.grown))
+  setOffset leaf.growth 0 (0.6 * (1 - now.grown))
   forM_ leaf.halves (Three.opacity .= 1 - now.fallen ^ (2 :: Int))
 
 vec3 :: JSVal -> IO Vec
@@ -833,11 +818,9 @@ draw s f = do
       let showing = v.colour == colour || swapping && v.colour == aqua
       dissolve dt (if showing then opacity else 0) v.circle
       dissolve dt (if v.colour == colour then wallOpacity else 0) v.wall
-      when (current && v.colour == aqua) $ do
-        -- 'polygonMesh' has 10 m to a texture unit.
-        let k = 5 / (c.cpRadius * waveReach * max 0.001 ran)
-        stretch <- (! "repeat") =<< v.circle.paint ! "alphaMap"
-        call_ stretch "set" (k, k)
+      -- 'polygonMesh' has 10 m to a texture unit.
+      let k = 5 / (c.cpRadius * waveReach * max 0.001 ran)
+      when current $ forM_ v.mask $ \m -> setRepeat m k k
     when current $ forM_ (zip [0, 0.3] lv.waves) $ \(behind, wave) -> do
       let t = ran - behind
       runWave wave c.cpCentre (c.cpRadius * waveReach * t) t
@@ -851,8 +834,8 @@ draw s f = do
   -- The wand and the target crystal wiggle together when a GA starts.
   let left = maybe 0 (\t -> max 0 (1 - t / 0.45)) f.sinceGa
       wiggle = 0.3 * left * sin (20 * (1 - left))
-  wiggleRot <- s.wand.wiggle ! "rotation"
-  setField wiggleRot "z" wiggle
+      wiggled = axisAngle (V3 0 0 1) wiggle
+  setQuaternion s.wand.wiggle wiggled
   let shimmer = twinkle time
   forM_ lv.crystalViews $ \c -> do
     let active = c.at `elem` f.crystals
@@ -893,7 +876,7 @@ draw s f = do
   let turn = conjugate view <> leant along sway <> view <> steady
   setQuaternion s.wand.group turn
   -- Where a point of the wand is in the world.
-  let onWand p = f.eye + rotate view (wandBase + rotate turn (rotate (axisAngle (V3 0 0 1) wiggle) p))
+  let onWand p = f.eye + rotate view (wandBase + rotate turn (rotate wiggled p))
   moveLeaf s.leaf dt f.bhopStored f.eye (onWand leafRoot) (view <> strike <> axisAngle (V3 0 0 1) (pi + 0.1))
 
   case f.beamed of
