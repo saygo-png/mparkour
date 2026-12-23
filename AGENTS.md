@@ -67,6 +67,7 @@ Definitions [SITE]:
 Default inputs (all rebindable): GA = Shift (hold to fly, release to cancel), jump/glide = Space,
 crouch = C, beam = left click, move = WASD, look = mouse, R = back to the last checkpoint, Shift+F+E =
 restart the whole run. Ctrl is avoided because it collides with browser shortcuts such as Ctrl+W. [USER]
+A setting makes GA a toggle: one press starts or buffers it, the next cancels it. [USER]
 
 ---
 
