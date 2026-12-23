@@ -17,6 +17,7 @@ import Control.Monad (forM, forM_, unless, when)
 import Data.Char (toLower)
 import Data.IORef
 import Data.List (isPrefixOf)
+import Data.Maybe (isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Grain (extendChunk, glslColour, grained, grainedSprite, installGrain, scattering, setGrain, shaded, shadedAlong, twinkle)
@@ -45,12 +46,16 @@ data Scene3D = Scene3D
   , bhopWave :: Wave
   , leaf :: Leaf
   , stars :: Stars
-  , size :: IORef (Int, Int)
-  , levelView :: IORef (Maybe LevelView)
-  , noiseSet :: IORef (Maybe (Int, Bool))
-  -- ^ The level whose materials have the noise setting, and that setting.
-  , drawnAt :: IORef Double
-  -- ^ When the last frame was drawn, in seconds.
+  , drawn :: IORef Drawn
+  }
+
+-- | What the last frame drew.
+data Drawn = Drawn
+  { size :: (Int, Int)
+  , levelView :: Maybe LevelView
+  , noisy :: Maybe Bool
+  -- ^ The noise setting that the level's materials have, once they do.
+  , motion :: Motion
   }
 
 -- | The meshes of one level, in one group so a reload can replace them.
@@ -61,8 +66,6 @@ data LevelView = LevelView
   , checkpointViews :: [[CheckpointView]]
   , crystalViews :: [CrystalView]
   , waves :: [Wave]
-  , reached :: IORef (Int, Double)
-  -- ^ The checkpoint the player is at, and when they reached it, in seconds.
   }
 
 -- | One of the places the crystal can be.
@@ -77,11 +80,10 @@ data CrystalView = CrystalView
   -- ^ The target glow.
   }
 
--- | A checkpoint in one of its colours. Each checkpoint has all of them, so that one
--- can dissolve into another.
+-- | A checkpoint in one of the 'checkpointRoles'. Each checkpoint has all of them, so
+-- that one can dissolve into another.
 data CheckpointView = CheckpointView
-  { role :: Role
-  , circle :: Dissolve
+  { circle :: Dissolve
   , wall :: Dissolve
   , mask :: Maybe CanvasTexture
   -- ^ Of the aqua circle: 'draw' stretches it to spread the aqua over the circle.
@@ -152,11 +154,9 @@ setup colour canvas = do
   stars <- makeStars (colour Fg)
   add scene stars.sky
 
-  size <- newIORef (0, 0)
-  levelView <- newIORef Nothing
-  noiseSet <- newIORef Nothing
-  drawnAt <- newIORef =<< seconds
-  pure Scene3D{colour, renderer, scene, camera, wand, beam, bhopWave, leaf, stars, size, levelView, noiseSet, drawnAt}
+  time <- seconds
+  drawn <- newIORef Drawn{size = (0, 0), levelView = Nothing, noisy = Nothing, motion = motionless time}
+  pure Scene3D{colour, renderer, scene, camera, wand, beam, bhopWave, leaf, stars, drawn}
 
 -- | Frees the GPU's memory when the canvas is gone.
 close :: Scene3D -> IO ()
@@ -173,7 +173,7 @@ buildLevel colour shown level = do
   crystalViews <- forM level.crystals $ \c -> do
     body <- new Group "Group" ()
     setPosition body c.crystalPos
-    let crystal = polygonMesh (polyFaces (shapePoly (crystalShape 0)))
+    let crystal = polygonMesh (polyFaces crystalPoly)
     inactive <- crystal =<< basic (colour Gray) 1
     active <- dissolving 1.2 1 (colour Yellow) crystal
     halo <- fst <$> glowSprite (colour Yellow)
@@ -188,10 +188,11 @@ buildLevel colour shown level = do
     orb <- dissolving 1.2 0.3 (case o.orbKind of Refresh -> colour Blue; RequiredFor _ -> colour Purple) (sphere o.orbCentre o.orbRadius)
     add group orb.mesh
     pure orb
-  fade <- wallFade
-  checkpointViews <- forM level.checkpoints $ \c -> forM [Green, Aqua, Gray] $ \role -> do
+  -- Thinner toward the top.
+  wallFade <- linearMask [(0, 0.1), (1, 1)]
+  checkpointViews <- forM level.checkpoints $ \c -> forM checkpointRoles $ \role -> do
     let rim a = V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
-    mask <- if role == Aqua then Just <$> radialMask [(0.7, 1), (0.95, 0)] else pure Nothing
+    mask <- if role == Aqua then Just <$> radialMask 256 [(0.7, 1), (0.95, 0)] else pure Nothing
     forM_ mask $ \m -> setOffset m 0.5 0.5
     circle <- dissolving 0 1 (colour role) $ \paint -> do
       forM_ mask $ setField paint "alphaMap"
@@ -199,7 +200,7 @@ buildLevel colour shown level = do
       setPosition m c.cpCentre
       pure m
     wall <- dissolving 0 1 (colour role) $ \paint -> do
-      setField paint "alphaMap" fade
+      setField paint "alphaMap" wallFade
       geo <- cylinder True c.cpRadius c.cpRadius 0.49 64
       m <- newMesh geo paint
       setPosition m c.cpCentre
@@ -207,24 +208,22 @@ buildLevel colour shown level = do
     forM_ [circle, wall] $ \d -> do
       (Three.depthWrite .= False) d.paint
       add group d.mesh
-    pure CheckpointView{role, circle, wall, mask}
+    pure CheckpointView{circle, wall, mask}
   waves <- mapM (makeWave . colour) [Green, Aqua]
   forM_ waves $ add group . fst
-  reached <- newIORef (maxBound, 0)
-  pure LevelView{shown, meshes = group, orbs, checkpointViews, crystalViews, waves, reached}
+  pure LevelView{shown, meshes = group, orbs, checkpointViews, crystalViews, waves}
 
-levelFor :: Scene3D -> Frame -> IO LevelView
-levelFor s f =
-  readIORef s.levelView >>= \case
-    Just v | v.shown == f.levelNumber -> pure v
-    old -> do
-      forM_ old $ \v -> do
-        call_ s.scene "remove" [v.meshes]
-        dispose =<< toJSVal v.meshes
-      v <- buildLevel s.colour f.levelNumber f.level
-      add s.scene v.meshes
-      writeIORef s.levelView (Just v)
-      pure v
+-- | The meshes of the frame's level: the ones it has, or new ones for a new level.
+levelFor :: Scene3D -> Frame -> Maybe LevelView -> IO LevelView
+levelFor s f = \case
+  Just v | v.shown == f.levelNumber -> pure v
+  old -> do
+    forM_ old $ \v -> do
+      call_ s.scene "remove" [v.meshes]
+      dispose =<< toJSVal v.meshes
+    v <- buildLevel s.colour f.levelNumber f.level
+    add s.scene v.meshes
+    pure v
 
 -- | Frees the GPU buffers of an object and its children (three.js doesn't).
 dispose :: JSVal -> IO ()
@@ -253,8 +252,11 @@ add parent child = call_ parent "add" . (: []) =<< toJSVal child
 setVisible :: (Object3D o) => o -> Bool -> IO ()
 setVisible o v = (Three.visible .= v) o
 
-basic :: Int -> Double -> IO MeshBasicMaterial
-basic colour opacity = grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := (opacity < 1), "opacity" := opacity]
+basic :: Colour -> Double -> IO MeshBasicMaterial
+basic colour opacity = grained =<< basicMaterial ["color" := colour, "transparent" := (opacity < 1), "opacity" := opacity]
+
+basicMaterial :: [Field] -> IO MeshBasicMaterial
+basicMaterial fields = new MeshBasicMaterial "MeshBasicMaterial" =<< object fields
 
 -- | Each with the colours to show it in, the one it should look like, and the one
 -- that sets how bright it is.
@@ -343,33 +345,36 @@ cylinder open bottom top height sides = do
 -- | The camera-facing glow around a crystal and on the wand's tip.
 glowSprite :: Colour -> IO (Sprite, SpriteMaterial)
 glowSprite colour = do
-  density <- canvasTexture 128 128 $ do
-    g <- Canvas.createRadialGradient (64, 64, 0, 64, 64, 64)
-    densityStops [(0, 0.9), (0.3, 0.6), (1, 0)] g
-    fillGradient g
-    Canvas.fillRect (0, 0, 128, 128)
+  density <- radialMask 128 [(0, 0.9), (0.3, 0.6), (1, 0)]
   mat <- grainedSprite =<< new SpriteMaterial "SpriteMaterial" =<< object ["color" := colour, "alphaMap" := density, "depthWrite" := False, "transparent" := True]
   sprite <- new Sprite "Sprite" [mat]
   pure (sprite, mat)
 
--- | Densities as the greys of an alpha map.
-densityStops :: [(Double, Double)] -> Canvas.Gradient -> Canvas.Canvas ()
-densityStops stops g = forM_ stops $ \(at, density) ->
-  let grey = round (255 * density) in Canvas.addColorStop (at, rgba grey grey grey 1) g
+-- | A square texture this wide, of densities from its middle (0) to its edge (1), and
+-- on to its corners.
+radialMask :: Double -> [(Double, Double)] -> IO CanvasTexture
+radialMask width = densityMask width width (Canvas.createRadialGradient (mid, mid, 0, mid, mid, mid))
+  where
+    mid = width / 2
 
--- | The densities of a checkpoint's wall, thinner toward the top.
-wallFade :: IO CanvasTexture
-wallFade = canvasTexture 4 64 $ do
-  g <- Canvas.createLinearGradient (0, 0, 0, 64)
-  densityStops [(0, 0.1), (1, 1)] g
+-- | A texture of densities from its top (0) to its bottom (1).
+linearMask :: [(Double, Double)] -> IO CanvasTexture
+linearMask = densityMask 4 64 (Canvas.createLinearGradient (0, 0, 0, 64))
+
+-- | A texture filled with a gradient of densities, for alpha maps.
+densityMask :: Double -> Double -> Canvas.Canvas Canvas.Gradient -> [(Double, Double)] -> IO CanvasTexture
+densityMask width height gradient stops = canvasTexture (round width) (round height) $ do
+  g <- gradient
+  forM_ stops $ \(at, density) ->
+    let grey = round (255 * density) in Canvas.addColorStop (at, rgba grey grey grey 1) g
   fillGradient g
-  Canvas.fillRect (0, 0, 4, 64)
+  Canvas.fillRect (0, 0, width, height)
 
 -- | The beam: a unit open cylinder, stretched each frame.
 makeBeam :: Colour -> IO Mesh
 makeBeam colour = do
   geo <- new BufferGeometry "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
-  mat <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := True, "opacity" := (0.8 :: Double), "depthWrite" := False]
+  mat <- grained =<< basicMaterial ["color" := colour, "transparent" := True, "opacity" := (0.8 :: Double), "depthWrite" := False]
   m <- newMesh geo mat
   (Three.frustumCulled .= False) m
   setVisible m False
@@ -411,69 +416,96 @@ data Dissolve = Dissolve
   -- ^ How far the grains fly, as a share of the mesh's size.
   , flying :: Double
   -- ^ The share of its grains that fly off when it goes.
-  , presence :: IORef Presence
   }
-
--- | How much of a mesh is there, from 0 to 1, and its opacity when all of it is.
-data Presence = Presence {here :: Double, density :: Double}
-  deriving stock (Eq)
-
--- | How long it takes to scatter or gather, in seconds.
-dissolveTime :: Double
-dissolveTime = 0.45
 
 -- | Makes a mesh of a colour that isn't there yet.
 dissolving :: Double -> Double -> Int -> (MeshBasicMaterial -> IO Mesh) -> IO Dissolve
 dissolving spread flying colour build = do
   -- The inside shows when the grains fly past the eye. Three.js draws it before the
   -- outside; in one pass they would cover each other in patches with the noise off.
-  paint <- scattering =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := True, "side" := doubleSide]
+  paint <- scattering =<< basicMaterial ["color" := colour, "transparent" := True, "side" := doubleSide]
   mesh <- build paint
   setVisible mesh False
-  Dissolve mesh paint spread flying <$> newIORef (Presence 0 0)
+  pure Dissolve{mesh, paint, spread, flying}
 
--- | Moves a mesh on toward an opacity, by the seconds since the last frame.
-dissolve :: Double -> Double -> Dissolve -> IO ()
-dissolve dt opacity d = do
-  old <- readIORef d.presence
-  let new'
-        | opacity <= 0 = old{here = old.here `approach` 0}
-        | old.here <= 0 = Presence (0 `approach` 1) opacity
-        | otherwise = Presence (old.here `approach` 1) (old.density `approach` opacity)
-  when (new' /= old) $ do
-    writeIORef d.presence new'
-    setVisible d.mesh (new'.here > 0)
-    let grains = if opacity > 0 then new'.here else d.flying * new'.here * new'.here
-    let shown = grains * new'.density
-    (Three.opacity .= shown) d.paint
-    -- The second pass makes three.js look up the shader again, twice a frame. What is
-    -- solid doesn't need it, nor what doesn't fly: it is flat or has no depth.
-    (Three.forceSinglePass .= (shown >= 1 || d.spread == 0)) d.paint
-    let scale = 1 + d.spread * (1 - new'.here * new'.here)
-    setScale d.mesh (V3 scale scale scale)
+-- | Shows how much of a mesh is there, if that changed since the last frame.
+dissolve :: Dissolve -> Presence -> Presence -> IO ()
+dissolve d was now = when (now /= was) $ do
+  setVisible d.mesh (now.here > 0)
+  let shown = now.density * if now.leaving then d.flying * now.here * now.here else now.here
+  (Three.opacity .= shown) d.paint
+  -- The second pass makes three.js look up the shader again, twice a frame. What is
+  -- solid doesn't need it, nor what doesn't fly: it is flat or has no depth.
+  (Three.forceSinglePass .= (shown >= 1 || d.spread == 0)) d.paint
+  let scale = 1 + d.spread * (1 - now.here * now.here)
+  setScale d.mesh (V3 scale scale scale)
+
+-- | How much of a mesh is there, from 0 to 1, and its opacity when all of it is.
+data Presence = Presence {here :: Double, density :: Double, leaving :: Bool}
+  deriving stock (Eq)
+
+gone :: Presence
+gone = Presence 0 0 True
+
+-- | How long it takes to come or go, in seconds.
+fadeTime :: Double
+fadeTime = 0.45
+
+-- | Moves a presence on toward an opacity, by some seconds.
+fade :: Double -> Double -> Presence -> Presence
+fade dt opacity was
+  | opacity <= 0 = was{here = was.here `approach` 0, leaving = True}
+  | was.here <= 0 = Presence (0 `approach` 1) opacity False
+  | otherwise = Presence (was.here `approach` 1) (was.density `approach` opacity) False
   where
-    approach from to = from + max (-step) (min step (to - from))
-    step = dt / dissolveTime
+    approach a b = a + max (-step) (min step (b - a))
+    step = dt / fadeTime
+
+-- | The colours a checkpoint can have.
+checkpointRoles :: [Role]
+checkpointRoles = [Green, Aqua, Gray]
+
+-- | The opacities of a checkpoint's circle and wall in one of its colours: the next
+-- one is bright, the current one softer, and the ones behind it gray with no wall.
+checkpointOpacity :: Frame -> Double -> Int -> Role -> (Double, Double)
+checkpointOpacity f sinceReached i role
+  | role == shown = (circle, wall)
+  | swapping && role == Aqua = (circle, 0)
+  | otherwise = (0, 0)
+  where
+    current = i == f.checkpoint
+    -- While the first wave crosses it, the green stays and the aqua spreads over
+    -- it. Both have the same grains, so each grain changes colour.
+    swapping = current && 0.7 * waveReach * waveAge sinceReached < 1
+    (shown, circle, wall)
+      | i == f.checkpoint + 1 || swapping = (Green, 0.85, 0.9)
+      | current = (Aqua, 0.5, 0.55)
+      | i > f.checkpoint = (Green, 0.35, 0.4)
+      | otherwise = (Gray, 0.25, 0)
 
 -- * Waves
 
--- | How long a wave runs, in seconds, and how far, in checkpoint radii.
-waveTime, waveReach :: Double
-waveTime = 0.7
+-- | How far a checkpoint's wave runs, in the checkpoint's radii.
+waveReach :: Double
 waveReach = 2.2
 
--- | How long the wave of a bhop runs, in seconds, and how far, in metres.
-bhopTime, bhopReach :: Double
-bhopTime = 0.7
-bhopReach = 6
+-- | How much of a wave's time has passed after some seconds: from 0 to 1 while it runs.
+waveAge :: Double -> Double
+waveAge = (/ 0.7)
+
+-- | The radius (m) and age of a bhop's wave after some seconds. It bursts out and slows down.
+bhopWaveAt :: Double -> (Double, Double)
+bhopWaveAt since = (6 * (1 - (1 - age) ^ (2 :: Int)), age)
+  where
+    age = waveAge since
 
 type Wave = (Mesh, MeshBasicMaterial)
 
 -- | A ring of noise with a crest near its edge, that runs outward over the ground.
 makeWave :: Int -> IO Wave
 makeWave colour = do
-  density <- radialMask [(0.6, 0), (0.8, 0.2), (0.92, 1), (1, 0)]
-  paint <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "alphaMap" := density, "transparent" := True, "depthWrite" := False]
+  density <- radialMask 256 [(0.6, 0), (0.8, 0.2), (0.92, 1), (1, 0)]
+  paint <- grained =<< basicMaterial ["color" := colour, "alphaMap" := density, "transparent" := True, "depthWrite" := False]
   geo <- new BufferGeometry "RingGeometry" (0.6 :: Double, 1 :: Double, 64 :: Int)
   call_ geo "rotateX" [-(pi / 2) :: Double]
   ring <- newMesh geo paint
@@ -490,14 +522,6 @@ runWave (ring, paint) from radius t = do
   setScale ring (V3 radius 1 radius)
   (Three.opacity .= (1 - t)) paint
 
--- | Densities from the middle (0) to the edge (1) of a texture, and on to its corners.
-radialMask :: [(Double, Double)] -> IO CanvasTexture
-radialMask stops = canvasTexture 256 256 $ do
-  g <- Canvas.createRadialGradient (128, 128, 0, 128, 128, 128)
-  densityStops stops g
-  fillGradient g
-  Canvas.fillRect (0, 0, 256, 256)
-
 -- * The wand
 
 -- | A branchy stick with a glowing tip (or 'wandModel'), in camera space.
@@ -510,22 +534,9 @@ data Wand = Wand
   , tipMaterial :: SpriteMaterial
   , tipOverMaterial :: SpriteMaterial
   -- ^ The part of the glow that is drawn over the wand.
-  , tipAt :: IORef Vec
-  -- ^ The tip, in the wand's space.
-  , tipAlong :: IORef Vec
-  -- ^ Where the end of the wand points, in the wand's space: it may be crooked.
-  , turn :: IORef Quaternion
-  , sway :: IORef Sway
-  -- ^ Of the whole wand, in the world.
-  , glow :: IORef Double
+  , tipAt :: IORef Tip
+  -- ^ Changes when 'wandModel' has loaded.
   }
-
--- | Where the wand is held, in camera space.
-wandBase :: Vec
-wandBase = V3 0.82 (-0.52) (-0.55)
-
-wandLength :: Double
-wandLength = 0.62
 
 -- | How wide the tip's glow is.
 tipSize :: Double
@@ -534,10 +545,6 @@ tipSize = 0.2
 -- | How much of the tip's glow gets through the wand.
 tipOverShare :: Double
 tipOverShare = 0.5
-
--- | The wand's rotation with no target.
-wandRest :: Quaternion
-wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
 
 makeWand :: (Role -> Colour) -> IO Wand
 makeWand colour = do
@@ -570,7 +577,8 @@ makeWand colour = do
   add main tip
   setPosition group wandBase
   setQuaternion group wandRest
-  wand <- Wand group wiggle tip tipMaterial tipOverMaterial <$> newIORef (V3 0 wandLength 0) <*> newIORef up <*> newIORef wandRest <*> newIORef (Sway 0 0 0 0) <*> newIORef 0
+  tipAt <- newIORef Tip{point = V3 0 wandLength 0, along = up}
+  let wand = Wand{group, wiggle, tip, tipMaterial, tipOverMaterial, tipAt}
   background $ do
     models <- modelList
     when ("wand.glb" `elem` models) $
@@ -604,7 +612,7 @@ useModel wand wood stick = do
     mesh <- not <$> (isUndefined =<< o ! "isMesh")
     when mesh $ setField o "material" wood
   names <- mapM (`get` "name") parts
-  tipAt <- case [o | (o, name) <- zip parts names, "tip" `isPrefixOf` map toLower (fromMisoString name)] of
+  top <- case [o | (o, name) <- zip parts names, "tip" `isPrefixOf` map toLower (fromMisoString name)] of
     marker : _ -> do
       p <- call (marker ! "position") "clone" ()
       vec3 =<< call marker "getWorldPosition" [p]
@@ -614,19 +622,18 @@ useModel wand wood stick = do
       V3 lx _ lz <- vec3 =<< box ! "min"
       V3 hx hy hz <- vec3 =<< box ! "max"
       pure (V3 ((lx + hx) / 2) hy ((lz + hz) / 2))
-  end <- concatMap (filter (\p -> norm (p - tipAt) < norm tipAt / 5)) <$> mapM vertices parts
-  let len = norm tipAt
+  end <- concatMap (filter (\p -> norm (p - top) < norm top / 5)) <$> mapM vertices parts
+  let len = norm top
       -- From the middle of the last fifth of the wand to its tip. Without anything
       -- there to go by, from the hand to the tip.
-      along = tipAt - sum end ^/ fromIntegral (max 1 (length end))
+      along = top - sum end ^/ fromIntegral (max 1 (length end))
       scale = if len > 1e-6 then wandLength / len else 1
   scaleField <- model ! "scale"
   call_ scaleField "setScalar" [scale]
   call_ wand.wiggle "add" [model]
   add wand.wiggle wand.tip
-  setPosition wand.tip (scale *^ tipAt)
-  writeIORef wand.tipAt (scale *^ tipAt)
-  writeIORef wand.tipAlong . normOr up $ if null end || norm along < 0.02 * len then tipAt else along
+  setPosition wand.tip (scale *^ top)
+  writeIORef wand.tipAt Tip{point = scale *^ top, along = normOr up (if null end || norm along < 0.02 * len then top else along)}
   call_ wand.wiggle "remove" . (: []) =<< toJSVal stick
 
 -- | Where the vertices of a mesh are in the world. None for other objects.
@@ -649,6 +656,54 @@ descendants o = do
   children :: [JSVal] <- fromJSValUnchecked =<< o ! "children"
   (o :) . concat <$> mapM descendants children
 
+-- * Wiggling
+
+-- | How much is left of the wiggle of the wand and the target crystal, from 1 when
+-- a GA starts to 0, and its angle now.
+wiggleOf :: Frame -> (Double, Double)
+wiggleOf f = (left, 0.3 * left * sin (20 * (1 - left)))
+  where
+    left = maybe 0 (\t -> max 0 (1 - t / 0.45)) f.sinceGa
+
+-- | The target crystal rocks about the line to the eye (given as a direction), so it
+-- looks the same from everywhere, and spins half a turn, which ends looking as it
+-- began. Its centre stays put.
+crystalSpin :: Frame -> Vec -> Quaternion
+crystalSpin f toEye = axisAngle toEye (1.6 * angle) <> axisAngle up (pi * left ^ (3 :: Int))
+  where
+    (left, angle) = wiggleOf f
+
+wandWiggle :: Frame -> Quaternion
+wandWiggle f = axisAngle (V3 0 0 1) (snd (wiggleOf f))
+
+-- * How the wand moves
+
+-- | The wand's tip, and where the end of the wand points (it may be crooked), in the
+-- wand's space.
+data Tip = Tip {point :: Vec, along :: Vec}
+
+-- | Where the wand is held, in camera space.
+wandBase :: Vec
+wandBase = V3 0.82 (-0.52) (-0.55)
+
+wandLength :: Double
+wandLength = 0.62
+
+-- | The wand's rotation with no target.
+wandRest :: Quaternion
+wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
+
+-- | The wand casts a bhop: it strikes down at the ground and swings back in a loop.
+strike :: Frame -> Quaternion
+strike f = axisAngle up (0.35 * cast * sin (2 * pi * swing)) <> axisAngle (V3 1 0 0) (-(0.9 * cast * sin (pi * swing)))
+  where
+    cast = maybe 0 (\(_, t) -> max 0 (1 - t / 0.5)) f.bhop
+    swing = sqrt (1 - cast)
+
+-- | Where a point of the wand is in the world, by the wand's 'hand'.
+onWand :: Frame -> Quaternion -> Vec -> Vec
+onWand f hand p = f.eye + rotate (look f.yaw f.pitch) (wandBase + rotate hand (rotate (wandWiggle f) p))
+
 -- * Swaying
 
 -- | Something on a spring that leans as it is moved.
@@ -661,17 +716,20 @@ data Sway = Sway
   , leaning :: Vec
   }
 
--- | How a leaf leans, as an acceleration, from its speed and acceleration: air drags
--- it back for as long as it moves, and it swings around loosely.
+resting :: Vec -> Sway
+resting place = Sway place 0 0 0
+
+-- | A leaf leans, as an acceleration from its speed and acceleration: air drags it
+-- back for as long as it moves, and it swings around loosely.
 leafSway :: Vec -> Vec -> Sway -> Vec
 leafSway v _ s = (-150) *^ (0.045 *^ v + s.lean) - 10 *^ s.leaning
 
--- | The wand is heavy and held in a hand: air does nothing to it, but it lags behind
--- when the hand speeds up, stops or turns, and the hand brings it back slowly.
+-- | The wand is heavy and held in a hand: it lags behind when the hand speeds up,
+-- stops or turns, and the hand brings it back slowly.
 wandSway :: Vec -> Vec -> Sway -> Vec
 wandSway _ a s = (-0.3) *^ a - 60 *^ s.lean - 12 *^ s.leaning
 
--- | Moves it on by the seconds since the last frame, to where it is now.
+-- | Moves it on by some seconds, to where it is now.
 swaying :: (Vec -> Vec -> Sway -> Vec) -> Double -> Vec -> Sway -> Sway
 swaying how dt now was = Sway now speed (was.lean + step *^ leaning) leaning
   where
@@ -699,12 +757,25 @@ data Leaf = Leaf
   , halves :: [MeshBasicMaterial]
   , growth :: CanvasTexture
   -- ^ Slides along the leaf to show it from its root to its tip.
-  , state :: IORef LeafState
   }
+
+-- | A leaf that points down from the origin, in two greens.
+makeLeaf :: Colour -> IO Leaf
+makeLeaf green = do
+  blade <- new Group "Group" ()
+  setField blade "renderOrder" (2 :: Int) -- Over the waves.
+  growth <- linearMask [(0.4, 0), (0.6, 1)]
+  -- 'polygonMesh' has 10 m to a texture unit. The leaf is as long as 0.4 of the texture.
+  setRepeat growth 0 (-(4 / leafLength))
+  halves <- forM [(1, green), (-1, blend 0.2 green 0)] $ \(side, colour) -> do
+    paint <- grained =<< basicMaterial ["color" := colour, "alphaMap" := growth, "transparent" := True, "depthWrite" := False, "side" := doubleSide, "forceSinglePass" := True]
+    let edge = [(0, 0), (0.17, 0.18), (0.25, 0.4), (0.18, 0.7), (0, 1)]
+    add blade =<< polygonMesh [[leafLength *^ V3 (side * x) (-y) (0.3 * x) | (x, y) <- edge]] paint
+    pure paint
+  pure Leaf{blade, halves, growth}
 
 data LeafState = LeafState
   { bend :: Sway
-  , eyeWas :: Vec
   , from :: Vec
   -- ^ The leaf's root, seen from the eye.
   , falling :: Vec
@@ -715,7 +786,7 @@ data LeafState = LeafState
   -- ^ How much of its fall has passed, from 0 (still on the wand) to 1 (gone).
   }
 
--- | On top of the stick of 'wandModel', just before it forks, in the wand's space.
+-- | On top of the stick of 'wandModel', just below its fork, in the wand's space.
 leafRoot :: Vec
 leafRoot = V3 0 0.275 (-0.05)
 
@@ -727,186 +798,227 @@ growTime, fallTime :: Double
 growTime = 0.35
 fallTime = 0.8
 
--- | A leaf that points down from the origin, in two greens.
-makeLeaf :: Colour -> IO Leaf
-makeLeaf green = do
-  blade <- new Group "Group" ()
-  setField blade "renderOrder" (2 :: Int) -- Over the waves.
-  growth <- canvasTexture 4 64 $ do
-    g <- Canvas.createLinearGradient (0, 64, 0, 0)
-    densityStops [(0.4, 1), (0.6, 0)] g
-    fillGradient g
-    Canvas.fillRect (0, 0, 4, 64)
-  -- 'polygonMesh' has 10 m to a texture unit. The leaf is as long as 0.4 of the texture.
-  setRepeat growth 0 (-(4 / leafLength))
-  halves <- forM [(1, green), (-1, blend 0.2 green 0)] $ \(side, colour) -> do
-    paint <- grained =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "alphaMap" := growth, "transparent" := True, "depthWrite" := False, "side" := doubleSide, "forceSinglePass" := True]
-    let edge = [(0, 0), (0.17, 0.18), (0.25, 0.4), (0.18, 0.7), (0, 1)]
-    add blade =<< polygonMesh [[leafLength *^ V3 (side * x) (-y) (0.3 * x) | (x, y) <- edge]] paint
-    pure paint
-  state <- newIORef (LeafState (Sway 0 0 0 0) 0 0 0 0 1)
-  pure Leaf{blade, halves, growth, state}
+-- | Moves the leaf on by some seconds: whether it is on the wand, the eye in the last
+-- frame and now, and where its root is on the wand.
+moveLeaf :: Double -> Bool -> Vec -> Vec -> Vec -> LeafState -> LeafState
+moveLeaf dt held eyeWas eye root was
+  | held && was.fallen > 0 = LeafState{bend = resting root, from = root - eye, falling = 0, grown = 0, fallen = 0}
+  | held = was{bend = swaying leafSway dt root was.bend, from = root - eye, grown = min 1 (was.grown + step / growTime)}
+  | otherwise = was{falling, from = was.from + step *^ falling, fallen = min 1 (was.fallen + step / fallTime)}
+  where
+    step = min 0.05 dt
+    -- Mostly carried along with the player, or it would be gone at once.
+    falling = was.falling + step *^ (V3 0 (-3) 0 - 0.25 *^ speedOf dt eyeWas eye - 2 *^ was.falling)
 
--- | Moves the leaf on by a time: whether it is on the wand, the eye, where its root
--- is on the wand, and its rotation when it is still.
-moveLeaf :: Leaf -> Double -> Bool -> Vec -> Vec -> Quaternion -> IO ()
-moveLeaf leaf dt held eye root still = do
-  was <- readIORef leaf.state
-  let step = min 0.05 dt
-      now
-        | held && was.fallen > 0 = LeafState (Sway root 0 0 0) eye (root - eye) 0 0 0
-        | held = was{bend = swaying leafSway dt root was.bend, eyeWas = eye, from = root - eye, grown = min 1 (was.grown + step / growTime)}
-        | otherwise =
-            -- Mostly carried along with the player, or it would be gone at once.
-            let falling = was.falling + step *^ (V3 0 (-3) 0 - 0.25 *^ speedOf dt was.eyeWas eye - 2 *^ was.falling)
-             in was{eyeWas = eye, falling, from = was.from + step *^ falling, fallen = min 1 (was.fallen + step / fallTime)}
-      -- It turns over as it falls.
-      flutter = axisAngle (V3 0 0 1) (2 * now.fallen + 0.6 * sin (8 * now.fallen))
-  writeIORef leaf.state now
-  setVisible leaf.blade (now.fallen < 1)
-  setPosition leaf.blade (eye + now.from)
-  setQuaternion leaf.blade (leant (rotate still (V3 0 (-1) 0)) now.bend <> still <> flutter)
-  setOffset leaf.growth 0 (0.6 * (1 - now.grown))
-  forM_ leaf.halves (Three.opacity .= 1 - now.fallen ^ (2 :: Int))
+-- | The leaf's rotation in the world. It turns over as it falls.
+leafTurn :: Frame -> LeafState -> Quaternion
+leafTurn f l = leant (rotate still (V3 0 (-1) 0)) l.bend <> still <> flutter
+  where
+    still = look f.yaw f.pitch <> strike f <> axisAngle (V3 0 0 1) (pi + 0.1)
+    flutter = axisAngle (V3 0 0 1) (2 * l.fallen + 0.6 * sin (8 * l.fallen))
 
 vec3 :: JSVal -> IO Vec
 vec3 v = V3 <$> get v "x" <*> get v "y" <*> get v "z"
 
--- | Eases a value a quarter of the way toward a goal.
-ease :: IORef a -> (a -> a -> Double -> a) -> a -> IO a
-ease ref towards goal = atomicModifyIORef' ref (\v -> let v' = towards v goal 0.25 in (v', v'))
+-- * What moves
+
+-- | Everything that moves, at the time of a frame.
+data Motion = Motion
+  { time :: Double
+  -- ^ In seconds.
+  , inLevel :: Maybe Int
+  -- ^ The number of the level that the lists are for.
+  , orbsHere :: [Presence]
+  , crystalsHere :: [Presence]
+  , checkpointsHere :: [[(Presence, Presence)]]
+  -- ^ Each checkpoint's circle and wall, in each of the 'checkpointRoles'.
+  , reached :: (Int, Double)
+  -- ^ The checkpoint the player is at, and when they reached it.
+  , lastEye :: Vec
+  , glow :: Double
+  -- ^ Of the wand's tip, from 0 to 1.
+  , aim :: Quaternion
+  -- ^ The wand's rotation toward the target.
+  , swayNow :: Sway
+  -- ^ Of the whole wand, in the world.
+  , hand :: Quaternion
+  -- ^ The wand's rotation with all but its wiggle, seen from the camera.
+  , leafNow :: LeafState
+  }
+
+-- | Before the first frame, at a time.
+motionless :: Double -> Motion
+motionless time =
+  Motion
+    { time
+    , inLevel = Nothing
+    , orbsHere = []
+    , crystalsHere = []
+    , checkpointsHere = []
+    , reached = (0, 0)
+    , lastEye = 0
+    , glow = 0
+    , aim = wandRest
+    , swayNow = resting 0
+    , hand = wandRest
+    , leafNow = LeafState{bend = resting 0, from = 0, falling = 0, grown = 0, fallen = 1}
+    }
+
+-- | In a new level, everything still has to come.
+enter :: Frame -> Motion -> Motion
+enter f m
+  | m.inLevel == Just f.levelNumber = m
+  | otherwise =
+      m
+        { inLevel = Just f.levelNumber
+        , orbsHere = map (const gone) f.level.orbs
+        , crystalsHere = map (const gone) f.level.crystals
+        , checkpointsHere = map (const [(gone, gone) | _ <- checkpointRoles]) f.level.checkpoints
+        , reached = (maxBound, 0)
+        }
+
+-- | Moves everything on to a time.
+advance :: Tip -> Double -> Frame -> Motion -> Motion
+advance tip now f was =
+  Motion
+    { time = now
+    , inLevel = was.inLevel
+    , orbsHere = zipWith (\i -> fade dt (if Set.member i f.collected then 0 else 1)) [0 ..] was.orbsHere
+    , -- 30% faster than the other dissolves.
+      crystalsHere = zipWith (\c -> fade (1.3 * dt) (if c.crystalPos `elem` f.crystals then 1 else 0)) f.level.crystals was.crystalsHere
+    , checkpointsHere =
+        [ [(fade dt circle c, fade dt wall w) | (role, (c, w)) <- zip checkpointRoles views, let (circle, wall) = checkpointOpacity f sinceReached i role]
+        | (i, views) <- zip [0 ..] was.checkpointsHere
+        ]
+    , reached
+    , lastEye = f.eye
+    , -- A quarter of the way in every frame.
+      glow = was.glow + 0.25 * ((if f.gaReady then 1 else 0) - was.glow)
+    , aim
+    , swayNow
+    , hand
+    , leafNow = moveLeaf dt f.bhopStored was.lastEye f.eye (onWand f hand leafRoot) was.leafNow
+    }
+  where
+    dt = now - was.time
+    view = look f.yaw f.pitch
+    -- A reached checkpoint sends out waves; going back to an earlier one doesn't.
+    reached = case compare f.checkpoint (fst was.reached) of
+      GT -> (f.checkpoint, now)
+      LT -> (f.checkpoint, -1000)
+      EQ -> was.reached
+    sinceReached = now - snd reached
+    -- The tip points at the crystal, not the whole wand, which is crooked.
+    aimed = maybe wandRest (\b -> aiming tip.point tip.along wandRest (rotate (conjugate view) (b - f.eye) - wandBase)) f.target
+    aim = slerp was.aim aimed 0.25
+    steady = strike f <> aim
+    along = rotate (view <> steady) up
+    swayNow = swaying wandSway dt (f.eye + rotate view wandBase + wandLength *^ along) was.swayNow
+    hand = conjugate view <> leant along swayNow <> view <> steady
 
 -- * Drawing
 
 -- | The time since the page loaded.
 seconds :: IO Double
-seconds = (/ 1000) <$> (fromJSValUnchecked =<< call (jsg "performance") "now" ())
+seconds = (/ 1000) <$> performanceNow
 
 draw :: Scene3D -> Frame -> IO ()
 draw s f = do
-  w <- get (jsg "window") "innerWidth"
-  h <- get (jsg "window") "innerHeight"
-  old <- readIORef s.size
-  when (old /= (w, h)) $ do
-    writeIORef s.size (w, h)
-    Three.setSize s.renderer w h
-    setField s.camera "aspect" (fromIntegral w / fromIntegral h :: Double)
-    call_ s.camera "updateProjectionMatrix" ()
-    forM_ s.stars.twinkles $ \paint -> setField paint "size" (fromIntegral h / 500 :: Double)
+  old <- readIORef s.drawn
+  size <- (,) <$> get (jsg "window") "innerWidth" <*> get (jsg "window") "innerHeight"
+  when (old.size /= size) $ resize s size
+  lv <- levelFor s f old.levelView
+  let noisyWas = if Just f.levelNumber == ((.shown) <$> old.levelView) then old.noisy else Nothing
+  when (noisyWas /= Just f.noise) $ applyNoise s f.noise
 
-  lv <- levelFor s f
-  noiseWas <- readIORef s.noiseSet
-  let noiseNow = Just (f.levelNumber, f.noise)
-  when (noiseWas /= noiseNow) $ do
-    writeIORef s.noiseSet noiseNow
-    objects <- descendants =<< toJSVal s.scene
-    forM_ objects $ \o -> do
-      material <- o ! "material"
-      none <- isUndefined material
-      unless none (setGrain f.noise material)
-  let view = look f.yaw f.pitch
-  setPosition s.camera f.eye
-  setQuaternion s.camera view
-
+  tip <- readIORef s.wand.tipAt
   time <- seconds
-  dt <- (time -) <$> atomicModifyIORef' s.drawnAt (time,)
+  let was = enter f old.motion
+      now = advance tip time f was
+  writeIORef s.drawn Drawn{size, levelView = Just lv, noisy = Just f.noise, motion = now}
 
-  forM_ (zip [0 ..] lv.orbs) $ \(i, orb) -> dissolve dt (if Set.member i f.collected then 0 else 1) orb
-  -- A reached checkpoint sends out waves; going back to an earlier one doesn't.
-  start <- atomicModifyIORef' lv.reached $ \(was, began) ->
-    let start = case compare f.checkpoint was of GT -> time; LT -> -1000; EQ -> began
-     in ((f.checkpoint, start), start)
-  forM_ (zip3 [0 ..] f.level.checkpoints lv.checkpointViews) $ \(i, c, views) -> do
-    let current = i == f.checkpoint
-        ran = (time - start) / waveTime
-        -- While the first wave crosses it, the green stays and the aqua spreads over
-        -- it. Both have the same grains, so each grain changes colour.
-        swapping = current && 0.7 * waveReach * ran < 1
-        -- Next checkpoint bright, current softer, old ones gray with no wall.
-        (role, opacity, wallOpacity)
-          | i == f.checkpoint + 1 || swapping = (Green, 0.85, 0.9)
-          | current = (Aqua, 0.5, 0.55)
-          | i > f.checkpoint = (Green, 0.35, 0.4)
-          | otherwise = (Gray, 0.25, 0)
-    forM_ views $ \v -> do
-      let showing = v.role == role || swapping && v.role == Aqua
-      dissolve dt (if showing then opacity else 0) v.circle
-      dissolve dt (if v.role == role then wallOpacity else 0) v.wall
-      -- 'polygonMesh' has 10 m to a texture unit.
-      let k = 5 / (c.cpRadius * waveReach * max 0.001 ran)
-      when current $ forM_ v.mask $ \m -> setRepeat m k k
-    when current $ forM_ (zip [0, 0.3] lv.waves) $ \(behind, wave) -> do
-      let t = ran - behind
-      runWave wave c.cpCentre (c.cpRadius * waveReach * t) t
-
-  -- A bhop's wave bursts out and slows down. It keeps up with the player, who would
-  -- outrun it.
-  forM_ f.bhop $ \(ground, since) -> do
-    let t = since / bhopTime
-    runWave s.bhopWave (withY ground f.eye) (bhopReach * (1 - (1 - t) ^ (2 :: Int))) t
-
-  -- The wand and the target crystal wiggle together when a GA starts.
-  let left = maybe 0 (\t -> max 0 (1 - t / 0.45)) f.sinceGa
-      wiggle = 0.3 * left * sin (20 * (1 - left))
-      wiggled = axisAngle (V3 0 0 1) wiggle
-  setQuaternion s.wand.wiggle wiggled
-  let shimmer = twinkle time
-  forM_ lv.crystalViews $ \c -> do
-    let active = c.at `elem` f.crystals
-        targeted = active && f.target == Just c.at
-        toEye = normOr up (f.eye - c.at)
-    -- 30% faster than the other dissolves.
-    dissolve (1.3 * dt) (if active then 1 else 0) c.active
-    there <- (.here) <$> readIORef c.active.presence
-    setVisible c.inactive (there < 1)
-    setVisible c.halo targeted
-    -- The outline of an ellipsoid: tall from the side, round from above and below.
-    setScale c.halo (V3 1.9 (norm (V3 (2.5 * toEye.x) (1.9 * toEye.y) (2.5 * toEye.z))) shimmer)
-    -- It rocks about the line to the eye, so it looks the same from everywhere, and
-    -- spins half a turn, which ends looking as it began. Its centre stays put.
-    setQuaternion c.body $
-      if targeted
-        then axisAngle toEye (1.6 * wiggle) <> axisAngle up (pi * left ^ (3 :: Int))
-        else mempty
-
-  -- The wand casts a bhop: it strikes down at the ground and swings back in a loop.
-  let cast = maybe 0 (\(_, t) -> max 0 (1 - t / 0.5)) f.bhop
-      swing = sqrt (1 - cast)
-      strike = axisAngle up (0.35 * cast * sin (2 * pi * swing)) <> axisAngle (V3 1 0 0) (-(0.9 * cast * sin (pi * swing)))
-  glow <- ease s.wand.glow (\a b t -> a + (b - a) * t) (if f.gaReady then 1 else 0)
-  (Three.opacity .= glow) s.wand.tipMaterial
-  (Three.opacity .= glow * tipOverShare) s.wand.tipOverMaterial
-  setVisible s.wand.tip (glow > 0.01)
-  setScale s.wand.tip (V3 tipSize tipSize shimmer)
-
+  setPosition s.camera f.eye
+  setQuaternion s.camera (look f.yaw f.pitch)
   setPosition s.stars.sky f.eye
   forM_ (zip [0 ..] s.stars.twinkles) $ \(i, paint) ->
     (Three.opacity .= 0.55 + 0.45 * sin (time * (0.7 + 0.1 * i) + 2 * i)) paint
-
-  tipAt <- readIORef s.wand.tipAt
-  tipAlong <- readIORef s.wand.tipAlong
-  let toView p = rotate (conjugate view) (p - f.eye)
-      -- The tip points at the crystal, not the whole wand, which is crooked.
-      aim = maybe wandRest (\b -> aiming tipAt tipAlong wandRest (toView b - wandBase)) f.target
-  steady <- (strike <>) <$> ease s.wand.turn slerp aim
-  let along = rotate (view <> steady) up
-      end = f.eye + rotate view wandBase + wandLength *^ along
-  sway <- atomicModifyIORef' s.wand.sway (\was -> let now = swaying wandSway dt end was in (now, now))
-  let turn = conjugate view <> leant along sway <> view <> steady
-  setQuaternion s.wand.group turn
-  -- Where a point of the wand is in the world.
-  let onWand p = f.eye + rotate view (wandBase + rotate turn (rotate wiggled p))
-  moveLeaf s.leaf dt f.bhopStored f.eye (onWand leafRoot) (view <> strike <> axisAngle (V3 0 0 1) (pi + 0.1))
-
-  case f.beamed of
-    Just b -> do
-      let from = onWand tipAt
-          d = b - from
-          len = norm d
-      setPosition s.beam (from + 0.5 *^ d)
-      setScale s.beam (V3 0.035 len 0.035)
-      setQuaternion s.beam (fromUnitVectors up (d ^/ len))
-      setVisible s.beam True
-    Nothing -> setVisible s.beam False
-
+  sequence_ (zipWith3 dissolve lv.orbs was.orbsHere now.orbsHere)
+  drawCheckpoints lv f was now
+  drawCrystals lv f was now
+  forM_ f.bhop $ \(ground, since) ->
+    -- It keeps up with the player, who would outrun it.
+    uncurry (runWave s.bhopWave (withY ground f.eye)) (bhopWaveAt since)
+  drawWand s.wand f now
+  drawLeaf s.leaf f now.leafNow
+  drawBeam s.beam (onWand f now.hand tip.point) f.beamed
   Three.render s.renderer s.scene s.camera
+
+resize :: Scene3D -> (Int, Int) -> IO ()
+resize s (w, h) = do
+  Three.setSize s.renderer w h
+  setField s.camera "aspect" (fromIntegral w / fromIntegral h :: Double)
+  call_ s.camera "updateProjectionMatrix" ()
+  forM_ s.stars.twinkles $ \paint -> setField paint "size" (fromIntegral h / 500 :: Double)
+
+-- | Turns the noise of everything in the scene on or off.
+applyNoise :: Scene3D -> Bool -> IO ()
+applyNoise s on = do
+  objects <- descendants =<< toJSVal s.scene
+  forM_ objects $ \o -> do
+    material <- o ! "material"
+    none <- isUndefined material
+    unless none (setGrain on material)
+
+drawCheckpoints :: LevelView -> Frame -> Motion -> Motion -> IO ()
+drawCheckpoints lv f was now = do
+  forM_ (zip3 lv.checkpointViews was.checkpointsHere now.checkpointsHere) $ \(views, before, after) ->
+    forM_ (zip3 views before after) $ \(v, (circleWas, wallWas), (circleNow, wallNow)) -> do
+      dissolve v.circle circleWas circleNow
+      dissolve v.wall wallWas wallNow
+  forM_ (zip3 [0 ..] f.level.checkpoints lv.checkpointViews) $ \(i, c, views) -> when (i == f.checkpoint) $ do
+    let age = waveAge (now.time - snd now.reached)
+        -- 'polygonMesh' has 10 m to a texture unit.
+        k = 5 / (c.cpRadius * waveReach * max 0.001 age)
+    forM_ views $ \v -> forM_ v.mask $ \m -> setRepeat m k k
+    forM_ (zip [0, 0.3] lv.waves) $ \(behind, wave) ->
+      runWave wave c.cpCentre (c.cpRadius * waveReach * (age - behind)) (age - behind)
+
+drawCrystals :: LevelView -> Frame -> Motion -> Motion -> IO ()
+drawCrystals lv f was now =
+  forM_ (zip3 lv.crystalViews was.crystalsHere now.crystalsHere) $ \(c, before, after) -> do
+    let targeted = f.target == Just c.at && c.at `elem` f.crystals
+        toEye = normOr up (f.eye - c.at)
+    dissolve c.active before after
+    setVisible c.inactive (after.here < 1)
+    setVisible c.halo targeted
+    -- The outline of an ellipsoid: tall from the side, round from above and below.
+    setScale c.halo (V3 1.9 (norm (V3 (2.5 * toEye.x) (1.9 * toEye.y) (2.5 * toEye.z))) (twinkle now.time))
+    setQuaternion c.body (if targeted then crystalSpin f toEye else mempty)
+
+drawWand :: Wand -> Frame -> Motion -> IO ()
+drawWand wand f now = do
+  setQuaternion wand.group now.hand
+  setQuaternion wand.wiggle (wandWiggle f)
+  (Three.opacity .= now.glow) wand.tipMaterial
+  (Three.opacity .= now.glow * tipOverShare) wand.tipOverMaterial
+  setVisible wand.tip (now.glow > 0.01)
+  setScale wand.tip (V3 tipSize tipSize (twinkle now.time))
+
+drawLeaf :: Leaf -> Frame -> LeafState -> IO ()
+drawLeaf leaf f now = do
+  setVisible leaf.blade (now.fallen < 1)
+  setPosition leaf.blade (f.eye + now.from)
+  setQuaternion leaf.blade (leafTurn f now)
+  setOffset leaf.growth 0 (0.6 * (1 - now.grown))
+  forM_ leaf.halves (Three.opacity .= 1 - now.fallen ^ (2 :: Int))
+
+-- | The beam from the wand's tip to the beamed crystal.
+drawBeam :: Mesh -> Vec -> Maybe Vec -> IO ()
+drawBeam beam from to = do
+  setVisible beam (isJust to)
+  forM_ to $ \end -> do
+    let d = end - from
+        len = norm d
+    setPosition beam (from + 0.5 *^ d)
+    setScale beam (V3 0.035 len 0.035)
+    setQuaternion beam (fromUnitVectors up (d ^/ len))

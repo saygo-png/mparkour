@@ -11,6 +11,7 @@ module FrameStats (
 ) where
 
 import Data.List (sort)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Miso (View, text)
 import Miso.Html.Element (div_)
 import Miso.Html.Property (class_)
@@ -46,19 +47,14 @@ record t draw s =
     }
   where
     -- The first frame has none before it: call it one refresh, as 0 would be the budget.
-    gap = maybe (budget s) ((t -) . fst) (headMay s.gaps)
+    gap = maybe (budget s) ((t -) . fst) (listToMaybe s.gaps)
     -- A gap of one and a half refreshes means one was skipped. Long ones
     -- (pauses, a hidden tab) aren't counted.
     miss = length s.gaps >= 30 && gap > 1.5 * budget s && gap < 1000
-    headMay = \case
-      x : _ -> Just x
-      [] -> Nothing
 
 -- | The screen's refresh interval: the median gap, as most frames make it.
 budget :: FrameStats -> Double
-budget s = case drop (length gs `div` 2) (sort gs) of
-  g : _ -> g
-  [] -> 1000 / 60
+budget s = fromMaybe (1000 / 60) (listToMaybe (drop (length gs `div` 2) (sort gs)))
   where
     gs = map snd s.gaps
 
@@ -79,10 +75,7 @@ view s =
     ]
   where
     b = budget s
-    worst = foldl' max 0 [g | (at, g) <- s.gaps, at > maybe 0 fst (headOf s.gaps) - 1000]
-    headOf = \case
-      x : _ -> Just x
-      [] -> Nothing
+    worst = foldl' max 0 [g | (at, g) <- s.gaps, at > maybe 0 fst (listToMaybe s.gaps) - 1000]
     width = 300 :: Int
     -- Three budgets fill the height.
     line ps = ms (unwords [show x <> "," <> show (30 - min 30 (10 * g / b)) | (x, g) <- ps])

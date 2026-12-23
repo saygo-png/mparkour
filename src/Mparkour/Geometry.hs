@@ -2,15 +2,14 @@
 -- contacts and line-of-sight tests. The renderer draws the same polygons
 -- ('polyFaces') that collide (AGENTS.md section 4).
 module Mparkour.Geometry (
-  -- * Shapes
-  Shape (..),
+  -- * Polyhedra
   Poly,
   polyFaces,
   polyMin,
   polyMax,
-  shapePoly,
   Plane (..),
   brushPoly,
+  diamondPoly,
 
   -- * Queries
   signedDistance,
@@ -18,7 +17,6 @@ module Mparkour.Geometry (
   capsuleContact,
   capsuleOverlapsSphere,
   segmentHitsPoly,
-  pointSegmentDistance,
 ) where
 
 import Control.Monad (guard)
@@ -27,23 +25,9 @@ import Data.Foldable1 (foldl1')
 import Data.List (nubBy, sortOn)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.List.NonEmpty qualified as NE
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (mapMaybe)
 import Data.Semigroup (sconcat)
 import Mparkour.Math
-
--- | The level's solid shapes, each turned into a convex polyhedron by 'shapePoly'.
-data Shape
-  = -- | A box: centre, half extents, and rotation about the vertical axis in radians.
-    Box Vec Vec Double
-  | -- | A ramp (wedge) in the same box: low at local -z, rising to full height at local +z.
-    Ramp Vec Vec Double
-  | -- | An upright n-sided prism: centre, radius, half height, sides.
-    Prism Vec Double Double Int
-  | -- | A diamond (octahedron): centre, horizontal radius, half height. Used for crystals.
-    Diamond Vec Double Double
-  | -- | A convex brush: the space inside all its planes (see 'brushPoly').
-    Brush [Plane]
-  deriving stock (Show, Eq)
 
 -- | A plane bounding a brush: outward unit normal and offset (@n . p <= offset@ inside).
 data Plane = Plane Vec Double
@@ -95,51 +79,12 @@ edges vs = NE.zip vs (rotate1 vs)
 rotate1 :: NonEmpty a -> NonEmpty a
 rotate1 (x :| xs) = foldr NE.cons (x :| []) xs
 
-polygon :: Vec -> Vec -> Vec -> [Vec] -> NonEmpty Vec
-polygon a b c rest = a :| b : c : rest
-
-rotateY :: Double -> Vec -> Vec
-rotateY a (V3 x y z) = V3 (c * x + s * z) y (c * z - s * x)
+-- | A diamond (octahedron) around the origin: horizontal radius, half height.
+diamondPoly :: Double -> Double -> Poly
+diamondPoly r hh = mkPoly (sides (V3 0 hh 0) <> sides (V3 0 (-hh) 0))
   where
-    c = cos a
-    s = sin a
-
-shapePoly :: Shape -> Poly
-shapePoly = \case
-  Box centre half yaw ->
-    let c = boxCorner centre half yaw
-     in mkPoly
-          ( polygon (c 1 (-1) (-1)) (c 1 1 (-1)) (c 1 1 1) [c 1 (-1) 1]
-              :| [ polygon (c (-1) (-1) (-1)) (c (-1) (-1) 1) (c (-1) 1 1) [c (-1) 1 (-1)]
-                 , polygon (c (-1) 1 (-1)) (c (-1) 1 1) (c 1 1 1) [c 1 1 (-1)]
-                 , polygon (c (-1) (-1) (-1)) (c 1 (-1) (-1)) (c 1 (-1) 1) [c (-1) (-1) 1]
-                 , polygon (c (-1) (-1) 1) (c 1 (-1) 1) (c 1 1 1) [c (-1) 1 1]
-                 , polygon (c (-1) (-1) (-1)) (c (-1) 1 (-1)) (c 1 1 (-1)) [c 1 (-1) (-1)]
-                 ]
-          )
-  Ramp centre half yaw ->
-    let c = boxCorner centre half yaw
-     in mkPoly
-          ( polygon (c (-1) (-1) (-1)) (c 1 (-1) (-1)) (c 1 (-1) 1) [c (-1) (-1) 1]
-              :| [ polygon (c (-1) (-1) 1) (c 1 (-1) 1) (c 1 1 1) [c (-1) 1 1]
-                 , polygon (c (-1) (-1) (-1)) (c (-1) 1 1) (c 1 1 1) [c 1 (-1) (-1)]
-                 , polygon (c 1 (-1) (-1)) (c 1 1 1) (c 1 (-1) 1) []
-                 , polygon (c (-1) (-1) (-1)) (c (-1) (-1) 1) (c (-1) 1 1) []
-                 ]
-          )
-  Prism centre r hh n ->
-    let ring y = fmap (\i -> let a = 2 * pi * fromIntegral i / fromIntegral n in centre + V3 (r * cos a) y (r * sin a)) (0 :| [1 .. n - 1])
-        bottom = ring (-hh)
-        top = ring hh
-        sides = NE.zipWith (\(a, b) (d, c) -> polygon a b c [d]) (edges bottom) (edges top)
-     in mkPoly (top :| NE.reverse bottom : toList sides)
-  Brush planes -> fromMaybe (error "shapePoly: the brush's planes don't close a solid") (brushPoly planes)
-  Diamond centre r hh ->
-    let t = centre + V3 0 hh 0
-        b = centre - V3 0 hh 0
-        ring = fmap (\i -> let a = pi / 2 * fromIntegral i in centre + V3 (r * cos a) 0 (r * sin a)) (0 :| [1 .. 3 :: Int])
-        pairs = edges ring
-     in mkPoly (fmap (\(p, q) -> polygon t p q []) pairs <> fmap (\(p, q) -> polygon b q p []) pairs)
+    ring = V3 r 0 0 :| [V3 0 0 r, V3 (-r) 0 0, V3 0 0 (-r)]
+    sides tip = fmap (\(p, q) -> tip :| [p, q]) (edges ring)
 
 -- | The polyhedron inside the planes, if they close a solid. Redundant planes are dropped.
 brushPoly :: [Plane] -> Maybe Poly
@@ -178,9 +123,6 @@ meet (Plane n1 d1) (Plane n2 d2) (Plane n3 d3)
   where
     det = dot n1 (cross n2 n3)
 
-boxCorner :: Vec -> Vec -> Double -> Double -> Double -> Double -> Vec
-boxCorner centre (V3 hx hy hz) yaw sx sy sz = centre + rotateY yaw (V3 (sx * hx) (sy * hy) (sz * hz))
-
 closestOnSegment :: Vec -> Vec -> Vec -> Vec
 closestOnSegment a b p
   | len2 < 1e-12 = a
@@ -188,9 +130,6 @@ closestOnSegment a b p
   where
     ab = b - a
     len2 = dot ab ab
-
-pointSegmentDistance :: Vec -> Vec -> Vec -> Double
-pointSegmentDistance a b p = norm (p - closestOnSegment a b p)
 
 -- | Signed distance from a point to the polyhedron (negative inside), and the outward direction.
 signedDistance :: Poly -> Vec -> (Double, Vec)
@@ -254,7 +193,7 @@ aabbOverlap aMin aMax bMin bMax = below aMin bMax && below bMin aMax
     below (V3 a b c) (V3 x y z) = a <= x && b <= y && c <= z
 
 capsuleOverlapsSphere :: Capsule -> Vec -> Double -> Bool
-capsuleOverlapsSphere (Capsule a b r) centre radius = pointSegmentDistance a b centre <= r + radius
+capsuleOverlapsSphere (Capsule a b r) centre radius = norm (centre - closestOnSegment a b centre) <= r + radius
 
 -- | Whether the segment from a to b passes through the polyhedron.
 segmentHitsPoly :: Vec -> Vec -> Poly -> Bool

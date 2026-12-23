@@ -13,7 +13,7 @@ out=$2
 mkdir -p "$out/vendor/three/addons/loaders" "$out/vendor/three/addons/utils" "$out/vendor/browser_wasi_shim"
 cp "$(dirname "$0")/index.html" "$out/index.html"
 # Sound files (credited in README.md).
-if [ -d "$(dirname "$0")/sounds" ]; then cp -r "$(dirname "$0")/sounds" "$out/sounds"; fi
+cp -r "$(dirname "$0")/sounds" "$out/sounds"
 # Models made in Blender, like the wand (web/models/README.md), and their
 # list: the game asks only for the models it lists, as asking for a missing one
 # is a 404.
@@ -35,7 +35,7 @@ cp "$wasm" "$out/mparkour.wasm"
 "$(wasm32-wasi-ghc --print-libdir)/post-link.mjs" -i "$out/mparkour.wasm" -o "$out/ghc_wasm_jsffi.js"
 # GHC's code makes a lot of garbage, and the browser's pauses to collect it drop
 # frames at 144 Hz. These replacements do the same without the garbage. If GHC's
-# code changes, the build fails, so that a fix can't silently disappear.
+# code changes, the build fails, so that none can silently go missing.
 jsffi=$(<"$out/ghc_wasm_jsffi.js")
 replace() {
   local rest=${jsffi#*"$1"}
@@ -45,12 +45,12 @@ replace() {
   fi
   jsffi=${jsffi%%"$1"*}$2$rest
 }
-# Freeing a JSVal that isn't an object (most are strings and numbers) threw a
-# TypeError here, with a stack trace. Only objects can be registered.
+# Only objects can be registered. Unregistering any other JSVal (most are strings
+# and numbers) throws a TypeError, with a stack trace.
 unregister='__ghc_wasm_jsffi_finalization_registry.unregister($1);'
 replace "{try { $unregister } catch {}}" \
   "{if ((typeof \$1 === 'object' && \$1 !== null) || typeof \$1 === 'function') $unregister}"
-# Every string from Haskell made a new TextDecoder; one is enough.
+# One TextDecoder is enough for all strings from Haskell.
 decoder="new TextDecoder('utf-8', {fatal: true})"
 replace "($decoder)" "(globalThis.mparkourTextDecoder ??= $decoder)"
 printf '%s\n' "$jsffi" >"$out/ghc_wasm_jsffi.js"

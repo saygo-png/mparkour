@@ -1,0 +1,224 @@
+-- | The game around the sim, with no IO: its clock, the menu's page and the options.
+-- Each frame runs the fixed-rate sim up to the frame's time.
+module Model (
+  Model (..),
+  Page (..),
+  Course (..),
+  initialModel,
+  restart,
+  changeMap,
+  stepFrame,
+  levelOf,
+  gliding,
+) where
+
+import Data.Bifunctor (first)
+import Data.List (partition)
+import Data.Maybe (isJust, isNothing)
+import Data.Set qualified as Set
+import FrameStats (FrameStats, noFrames)
+import FrameStats qualified
+import Input (Raw (..), RawKind (..))
+import Miso.String (MisoString, fromMisoString, ms)
+import Mparkour.Bindings
+import Mparkour.Config (glideFallSpeed, tickDt, tickMs)
+import Mparkour.Level
+import Mparkour.MapFile (parseMap)
+import Mparkour.Math
+import Mparkour.Sim
+import Sound (Sound (..))
+import Storage (Options (..))
+
+data Model = Model
+  { playing :: Bool
+  , started :: Bool
+  , prev :: PlayerState
+  , cur :: PlayerState
+  , simTick :: Int
+  , simClock :: Double
+  -- ^ Run time in ms; stops while paused.
+  , pending :: [Event]
+  , lastFrame :: Maybe Double
+  , camYaw :: Double
+  , camPitch :: Double
+  , alpha :: Double
+  , fps :: Double
+  , frames :: FrameStats
+  , drawMs :: Double
+  -- ^ How long the last frame took to draw.
+  , options :: Options
+  , phone :: Bool
+  -- ^ The main pointer is a finger: show the touch buttons.
+  , page :: Page
+  , best :: Maybe Double
+  , mapName :: MisoString
+  , walked :: Double
+  -- ^ Metres walked since the last footstep.
+  , bhop :: Maybe (Double, Int)
+  -- ^ The height of the ground at the last bhop, and its tick.
+  , course :: Course
+  , mapError :: Maybe MisoString
+  -- ^ Why the latest map didn't load; the previous course stays.
+  }
+
+-- | What the menu shows.
+data Page
+  = MainMenu
+  | Settings
+  | -- | The settings, waiting for a new key for a command.
+    Rebinding Command
+  | -- | The settings, asking whether to reset them.
+    ConfirmReset
+  deriving stock (Eq)
+
+-- | The course being played, numbered per load (levels can't be compared).
+data Course = Course {number :: Int, level :: Level}
+
+instance Eq Course where
+  a == b = a.number == b.number
+
+initialModel :: Level -> MisoString -> Bool -> Options -> Maybe Double -> Model
+initialModel level mapName phone options best =
+  Model
+    { playing = False
+    , started = False
+    , prev = p0
+    , cur = p0
+    , simTick = 0
+    , simClock = 0
+    , pending = []
+    , lastFrame = Nothing
+    , camYaw = 0
+    , camPitch = 0
+    , alpha = 0
+    , fps = 0
+    , frames = noFrames
+    , drawMs = 0
+    , options
+    , phone
+    , page = MainMenu
+    , best
+    , mapName
+    , walked = 0
+    , bhop = Nothing
+    , course = Course 0 level
+    , mapError = Nothing
+    }
+  where
+    p0 = newPlayer level
+
+restart :: Model -> Model
+restart m =
+  m{prev = p, cur = p, simTick = 0, simClock = 0, pending = [], bhop = Nothing}
+  where
+    p = newPlayer m.course.level
+
+-- | Swaps in a new version of the map, keeping the place in the run unless its
+-- checkpoint is gone. If it doesn't load, the course stays.
+changeMap :: MisoString -> Model -> Model
+changeMap src m = case parseMap (fromMisoString src) of
+  Left err -> m{mapError = Just (ms err)}
+  Right level
+    | m.cur.checkpoint < length level.checkpoints -> m'
+    | otherwise -> restart m'
+    where
+      m' = m{course = Course (m.course.number + 1) level, mapError = Nothing}
+
+-- | The most ticks run in one frame; after a longer stall the run time skips ahead.
+maxTicksPerFrame :: Int
+maxTicksPerFrame = 24
+
+-- | The game at a frame's time, from the input since the last one and the look now
+-- (yaw and pitch), and the sounds it makes on the way.
+stepFrame :: Double -> [Raw] -> (Double, Double) -> Model -> (Model, [Sound])
+stepFrame t raws (camYaw, camPitch) m0 =
+  runTicks
+    m1
+      { lastFrame = Just t
+      , camYaw
+      , camPitch
+      , fps = if frameMs > 0 then 0.95 * m0.fps + 0.05 * (1000 / frameMs) else m0.fps
+      , frames = if m0.options.showFrames then FrameStats.record t m0.drawMs m0.frames else noFrames
+      }
+  where
+    frameMs = maybe 0 (t -) m0.lastFrame
+    m1 = foldl' handle m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock} raws
+    -- An event's time on the run clock; never in a tick that already ran.
+    runTime m r = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
+    handle m r = case r.rawKind of
+      LockChanged True -> m{playing = True, started = True, page = MainMenu}
+      LockChanged False ->
+        m{playing = False, pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch (Release a) | a <- Set.toList m.cur.held]}
+      Restarted -> restart m
+      Captured chord -> m{page = Settings, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
+      RawEvent k
+        | m.playing -> m{pending = m.pending ++ map (Event (runTime m r) r.rawYaw r.rawPitch) (if m.options.toggleGa then toggled k else [k])}
+        | otherwise -> m
+      where
+        -- After a launch the sim still holds GA, so let go before pressing again.
+        toggled = \case
+          Release GA -> []
+          Press GA -> Release GA : [Press GA | isNothing m.cur.ga, not m.cur.gaArmed]
+          k -> [k]
+
+-- | Runs the ticks that are due.
+runTicks :: Model -> (Model, [Sound])
+runTicks m0 = first interpolated (go maxTicksPerFrame m0)
+  where
+    go n m
+      | tickEnd m > m.simClock = (m, [])
+      | n == 0 = (m{simClock = fromIntegral m.simTick * tickMs}, [])
+      | otherwise = let (m', sounds) = runTick m in (sounds <>) <$> go (n - 1) m'
+    interpolated m = m{alpha = clamp01 ((m.simClock - fromIntegral m.simTick * tickMs) / tickMs)}
+
+tickEnd :: Model -> Double
+tickEnd m = fromIntegral (m.simTick + 1) * tickMs
+
+runTick :: Model -> (Model, [Sound])
+runTick m =
+  ( m
+      { prev = m.cur
+      , cur = next
+      , simTick = m.simTick + 1
+      , pending = later
+      , walked
+      , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
+      , best = if finished then Just (maybe time (min time) m.best) else m.best
+      }
+  , soundsOf m.cur next <> steps
+  )
+  where
+    (now, later) = partition ((< tickEnd m) . (.evTime)) m.pending
+    next = tickPlayer (levelOf m) now m.cur
+    (walked, steps) = walk m.walked next
+    finished = isNothing m.cur.finishedAt && isJust next.finishedAt
+    time = runSeconds next
+
+levelOf :: Model -> Level
+levelOf m = m.course.level{gaCurve = m.options.curve}
+
+soundsOf :: PlayerState -> PlayerState -> [Sound]
+soundsOf before after
+  | after.deaths > before.deaths = [Death]
+  | otherwise =
+      [Land (negate before.vel.y) | not before.grounded, after.grounded, before.vel.y < -1]
+        ++ [Launch g.gaCharge | isNothing after.ga, after.launchHeld, Just g <- [before.ga]]
+        ++ [Bhop | bhopped before after]
+        ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
+        ++ [if isJust after.finishedAt then CourseFinished else CheckpointReached | after.checkpoint > before.checkpoint]
+
+-- | One tick of walking: the metres since the last footstep, and a footstep
+-- when they make a stride. Standing still or leaving the ground leaves half a
+-- stride, so that the first step comes soon after setting off.
+walk :: Double -> PlayerState -> (Double, [Sound])
+walk walked p
+  | not p.grounded || isJust p.ga || speed < 0.5 = (stride / 2, [])
+  | walked' < stride = (walked', [])
+  | otherwise = (walked' - stride, [Footstep volume])
+  where
+    speed = norm (horizontal p.vel)
+    walked' = walked + speed * tickDt
+    (stride, volume) = if p.crouched then (1.5, 0.15) else (2, 0.3)
+
+gliding :: PlayerState -> Bool
+gliding p = Set.member Jump p.held && not p.grounded && isNothing p.ga && p.vel.y <= 1e-6 - glideFallSpeed
