@@ -160,6 +160,7 @@ updateModel input audio drawMs defaults = \case
     sync_ $ do
       forM_ m.best $ \b -> when (m.best /= before.best) (Storage.saveBest m.mapName b)
       mapM_ (Sound.play audio) m.sounds
+      Sound.setGa audio (if m.playing then (.gaCharge) <$> m.cur.ga else Nothing)
       Sound.setGlide audio (m.playing && gliding m.cur)
   Play -> sync_ (Sound.resume audio >> Input.requestLock input)
   SetSensitivity s -> change (\o -> o{sensitivity = fromMisoString s})
@@ -269,7 +270,7 @@ soundsOf before after
   | after.deaths > before.deaths = [Death]
   | otherwise =
       [Land (negate before.vel.y) | not before.grounded, after.grounded, before.vel.y < -1]
-        ++ [GaStart | isNothing before.ga, isJust after.ga]
+        ++ [Launch g.gaCharge | isNothing after.ga, after.launchHeld, Just g <- [before.ga]]
         ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
         ++ [if isJust after.finishedAt then CourseFinished else CheckpointReached | after.checkpoint > before.checkpoint]
 

@@ -382,8 +382,12 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   grains when they go and gather from them when they come (0.45 s, crystals 0.35 s). A reached checkpoint sends two waves of
   noise out over the ground, a green one and an aqua one. Its green grains turn aqua as the first passes. Only the look takes time: the rules change at once.
   With the noise effects off, they fade smoothly instead.
-- Sounds, low-fi: ground hit, footsteps while walking on the ground, GA start, a pleasant glide sound,
-  checkpoint reached, a choir when the course is finished, and a crow caw on orb pickup.
+- Sounds, low-fi: ground hit, footsteps while walking on the ground, a GA sound (a choir), a
+  pleasant glide sound (a looping choir that pauses between glides), checkpoint reached, a choir
+  when the course is finished, and a crow caw on orb pickup. The GA sound follows the GA bar: it swells
+  while the bar fills and blooms into a steady chord when it is full. When GA ends without a launch it
+  trails off, sinking in pitch. A slingshot or superjump ends it upwards with a burst of the choir, a
+  bigger and brighter one at full charge.
 
 ---
 
