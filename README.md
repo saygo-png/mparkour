@@ -14,33 +14,35 @@ nix run .#dev        # in the repository: reloads the map when it changes
 nix flake check      # the acceptance tests, the end-to-end test, hlint and stan
 ```
 
-Controls (the menu's settings change the keys): mouse to look, `WASD` to move, hold `Shift` for GA (to the crystal under
-the crosshair, or the beamed one), `Space` to jump (in GA: slingshot where you
-look; held in the air: glide), `C` to crouch (in GA: superjump), left click to
-beam the crystal, `R` to go back to the last checkpoint, `Shift` + `F` + `E` to
-restart the run, `Esc` to pause. The game plays in the window; the browser's own
-fullscreen (`F11`) works too, and pausing doesn't leave it. Phones get a joystick and buttons, and dragging on the
-right half of the screen looks around. Holding `Shift` with nothing targeted starts
+Controls (the menu's settings change the keys): mouse to look, `WASD` to move,
+hold `Shift` for GA (to the crystal under the crosshair, or the beamed one),
+`Space` to jump (in GA: slingshot where you look; held in the air: glide), `C`
+to crouch (in GA: superjump), left click to beam the crystal, `R` to go back to
+the last checkpoint, `Shift` + `F` + `E` to restart the run, `Esc` to pause. The
+browser's fullscreen (`F11`) stays on through pausing. Phones get a joystick and
+buttons, and dragging on the right half of the screen looks around. Holding `Shift` with nothing targeted starts
 GA as soon as the crystal comes under the crosshair. There is one crystal; it
 moves on when you reach a checkpoint or pick up a refresh orb, and the places it
 can be show in gray until free mode. Most sections allow one GA;
 refresh orbs give it back. On levels with unlimited GA, an ∞ shows next to
 the GA meter. Reaching the last checkpoint stops the timer and starts free
-mode: the ground no longer sends you back, deaths stop counting, every crystal
+mode: the ground is safe everywhere, deaths stop counting, every crystal
 can be used and GA is unlimited, until you restart the run.
 
 **Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
 the sliders change the flight live. When it feels right, copy the values shown
 under them into `src/Mparkour/Config.hs` to make them the default.
 
-**Settings.** The menu's settings page has the look sensitivity, toggling GA
-instead of holding it (on by default on phones), the frame timing display, the noise effects (off draws smooth shading instead), the colorscheme and the keys. Every action takes any number of bindings: `+` adds one,
-clicking one removes it. A binding is a key or a mouse button, or several held
+**Settings.** The menu's settings page has the look sensitivity, a toggle mode
+for GA (on by default on phones), the frame timing display, the noise effects
+(smooth shading when off), the colorscheme and the keys. Every action takes any
+number of bindings: `+` adds one, clicking one removes it. A binding is a key or a mouse button, or several held
 together, like `Shift` + `F` + `E`. The browser remembers them. Reset puts
 all of the settings page back to its defaults, `defaultOptions` in `app/Storage.hs`.
 
-**Colorschemes.** `src/Mparkour/Scheme.hs` has the ones that come with the game. The settings' `+` copies
-the current one, with a picker for each colour. Reset keeps your schemes.
+**Colorschemes.** `src/Mparkour/Scheme.hs` has the ones that come with the game.
+The settings' `+` copies the current one, with a picker for each colour. Reset
+keeps your schemes.
 
 ## How it works
 
@@ -52,14 +54,18 @@ the current one, with a picker for each colour. Reset keeps your schemes.
 | `src/Mparkour/Level.hs` | Level records: solids, crystals, checkpoints, orbs. |
 | `src/Mparkour/MapFile.hs` | Reads a TrenchBroom `.map` into a level. |
 | `web/maps/` | The courses, as TrenchBroom maps (`ground-run.map` is the one the game plays). |
-| `test/maps/` | Maps the tests play: `old-course.map` with the recorded runs in `test/CourseRuns.hs`. |
+| `test/maps/` | Maps the tests play: `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
 | `src/Mparkour/Bindings.hs` | Which keys do what: any number of bindings per action, each one or more keys held together. |
 | `src/Mparkour/Scheme.hs` | The colorschemes, and what each of their colours is for. |
 | `src/Mparkour/Math.hs` | The pure maths: 3D vectors, and quaternions for the camera and for the wand and beam that turn toward a crystal. |
-| `app/Main.hs` | The miso app: the frame loop, the HUD and the menu. |
+| `app/Main.hs` | The miso app: the frame loop, and every effect of a change to the model (sound, storage, bindings). |
+| `app/Model.hs` | The game around the sim as pure functions: the run clock, the menu's page, the options, loading a course. |
+| `app/View.hs` | The HUD, the menu and the touch buttons. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
-| `app/Sound.hs` | Low-fi sound effects with WebAudio (landing, footsteps, GA start, glide, checkpoint, death, orb pickup). |
+| `app/Sound.hs` | Low-fi sound effects with WebAudio, from samples and oscillators. |
+| `app/Storage.hs` | The options, best times and colorschemes in the browser's storage. |
+| `app/FrameStats.hs` | The numbers of the frame timing display. |
 | `app/Render.hs` | The three.js scene, built from the same polygons the physics uses. |
 | `app/Grain.hs` | The noise shading: the colorscheme's colours mixed by simplex noise that sticks to the surfaces. |
 | `app/Three.hs` | Types for the parts of three.js the game uses. |
@@ -82,17 +88,24 @@ cancel GA slingshot, bunnyhop, propjump, ...) are not coded anywhere; they come
 out of those rules, and the tests check that they do.
 
 **Exact colliders.** Every solid is a convex polyhedron built from one record
-(a brush from the map: the space inside its planes). The physics uses its exact signed distance; the renderer
-draws `polyFaces` of the same polyhedron. The crystal is not solid: GA stops short
+(a brush from the map: the space inside its planes). The physics uses its exact
+signed distance; the renderer draws `polyFaces` of the same polyhedron. The crystal is not solid: GA stops short
 of it, and it never blocks a line of sight. Checkpoints are flat circles on
 the ground, drawn as the circle your feet must land in; orbs are spheres.
 
 **The frame loop** (`app/Main.hs`). On each animation frame the app takes the
-input events that arrived (`Input.drain`), maps their browser timestamps onto
-the run clock, runs as many sim ticks as the clock has passed, and stores the
-last two states. The view interpolates between them and draws the scene on the
-`<canvas>` (`Render.draw`, through miso's `Canvas.canvas_`) and the HUD as miso
-HTML. The camera uses the latest mouse look, so turning never waits for a tick.
+input events that arrived (`Input.drain`) and gives them to `Model.stepFrame`.
+That is a pure function: it maps their browser timestamps onto the run clock,
+runs as many sim ticks as the clock has passed, keeps the last two states, and
+says which sounds to play. `Render.draw` draws the scene on the `<canvas>`,
+interpolated between those states, with the latest mouse look, so turning never
+waits for a tick. miso builds the HUD and the menu (`app/View.hs`) again when
+something other than the GA meter and the clocks changes; `showLive` writes
+those straight to the page every frame.
+
+**Drawing** (`app/Render.hs`). Everything that moves by itself (dissolves, the
+wand's sway, the leaf) is one value, `Motion`. The pure `advance` moves it on to
+the frame's time, and `draw` hands the result to three.js.
 
 **JS calls** are all Haskell. three.js objects have the types of `Three` (`Mesh`,
 `MeshBasicMaterial`, `Scene`...) and typed properties for the ones the game sets often
@@ -107,9 +120,9 @@ JavaScript is the loader in `web/index.html`.
 **Tuning.** Constants marked `[measured]` in `Mparkour/Config.hs` come from an
 Overwatch Workshop log of Mercy's movement (GA speed and ease-out, the release
 into the dip, air control and drain, glide, slingshot and superjump
-speeds); the rest are still starting values. Change them there and run the
-tests; the `course sections clear` tests fail if a change makes the old course
-(the test map `test/maps/old-course.map`) impossible.
+speeds); the rest are starting values. Change them there and run the
+tests; the `course sections clear` tests fail if a change makes the test map
+`test/maps/test-course.map` impossible.
 
 ## Making courses
 

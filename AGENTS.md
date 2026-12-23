@@ -55,7 +55,8 @@ must pass. If a tech fails, a rule is wrong or missing. Fix the rule, never add 
 
 Tech names follow mercyparkour.codes/tech. Tags:
 - [SITE] = stated on a tech page. [USER] = from the project owner's knowledge of the game.
-  [HYP] = my hypothesis, verify by measurement. Unmarked = my design or a published figure.
+  [measured] = from Workshop logs of Overwatch (section 9). [HYP] = my hypothesis, verify by measurement.
+  Unmarked = my design or a published figure.
 - The tech pages give almost no timings, so all numbers are tunable starting values.
 
 Definitions [SITE]:
@@ -82,10 +83,9 @@ Keep all of these in one config file.
 | Run speed | 5.5 m/s | [HYP] |
 | Gravity, jump velocity, air acceleration | MEASURE | not published |
 | Glide fall clamp | 2 m/s | |
-| GA range / speed / cooldown | 30 m / 20 m/s / 1.5 s | sources give speeds of 17-25 m/s |
+| GA range / speed / cooldown | 30 m / 17 m/s / 1.5 s | speed [measured], see 6.1 |
 | GA start acceleration | high | reaches full speed in a few frames [HYP] |
 | GA end window | from about 7 m/s until landing | air control, see 6.1 [measured] |
-| GA arrival linger | 0.3 s | GA stays active after arrival [SITE] |
 | Crouch | 0.44 m lower, easing at 28/s | see 5.1 [measured] |
 | Launch speed range, cancel residual k_cancel, wall restitution | MEASURE | |
 | Beam range, LOS-loss grace | 15 m, 1.5 s | grace [SITE] |
@@ -98,8 +98,9 @@ Keep all of these in one config file.
 - 3D kinematic capsule, collide-and-slide against 3D geometry. You own the velocity vector; each phase
   requests a desired velocity and the player accelerates toward it with a per-phase limit.
 - **Fixed-timestep sim, decoupled from rendering.** Render at the display rate and interpolate between the
-  last two sim states. Some behaviour depends on tick granularity, so the sim rate is a constant of the game and must not follow the monitor. If
-  measurement shows the original behaves according to its own tick rate, pick yours to match.
+  last two sim states. Some behaviour depends on tick granularity, so the sim rate is a constant of the game and
+  must not follow the monitor. If measurement shows the original behaves according to its own tick rate, pick
+  yours to match.
 - **Timing windows (tech windows) are in milliseconds**, so feel is identical at any display
   rate.
 - **Collision response** keeps the tangent velocity and reflects a fraction of the normal velocity when the
@@ -170,20 +171,20 @@ second event simply sees the state the first one left behind.
     and passes under things like doorframes. GA steers ever more steeply up at its stop, so it ends in a hop.
   - GA from a settled crouch: the height no longer moves, so it flies like a plain GA.
   - Reverse crouch GA: stand up and GA nearly together. The flight is lifted, then comes down steeply.
-  - There is no timing window constant: the effect fades with the easing.
+  - The effect fades with the easing.
 - A pulling GA keeps the stance it started in, so the camera stays low for the whole crouch GA. [USER]
 
 ### 5.2 Landing jump (bunnyhop)
 
 - One stored bhop. Standing on any safe surface stores it. A jump from the ground uses it up, so a
   ground jump never gives a bhop. Walking off a ledge, a GA from the ground, a sling or a cancel all keep
-  it. [USER, Dec 2026]
+  it. [USER]
 - On the landing tick, if a bhop is stored and jump is held, jump immediately, skip friction and use it.
   Horizontal speed carries over, and the landing does not kill. [SITE]
 - Only one per stored bhop: the next landing with jump still held is a normal landing (a death on kill
   ground). A landing during GA flight never bhops; a landing while GA coasts does.
 - Bhop Reset comes out of this with no extra rule: touch a safe surface (a slippery prop or slab) between two
-  landings and the bhop is stored again. [USER, Dec 2026]
+  landings and the bhop is stored again. [USER]
 
 ---
 
@@ -205,15 +206,15 @@ second event simply sees the state the first one left behind.
 - GA flies to a fixed point 2.8 m short of the target and steers at that point from wherever it is. The speed is
   `min(17, a + 2.5 * distance left)`, where the arrival speed `a` is 7 m/s flying level and 5 m/s straight up or
   down. A crouch GA ends going up, so its hop always peaks near 1.2 m. [measured]
-- Arrival: GA stops pulling at that point, or when it gets no closer; GA stays active for the linger while the bar drains.
-- GA ends on key release, linger expiry, or a launch action. Cooldown starts when it ends.
+- Arrival: GA stops pulling at that point, or when it gets no closer. The end window follows.
+- GA ends on key release, on landing during the end window, or on a launch action. Cooldown starts when it ends.
 - Flight is blocked by collision. If an obstacle blocks it, the player stays in GA pushing against it.
 
 ### 6.2 Charge
 
 - Charge rises while GA is active. A fuller bar launches higher and farther. [SITE]
 - Start with charge growing over time (`charge += rate * dt`, clamped to 1). This explains propjump (charge
-  builds while pressed against an obstacle) and crouch GA (a longer flight and linger charge more).
+  builds while pressed against an obstacle) and crouch GA (a longer flight charges more).
   Switch to a distance-based or blended rule if measurement says so (section 9).
 
 ### 6.3 Actions during GA
@@ -232,7 +233,7 @@ second event simply sees the state the first one left behind.
 ### 6.4 Targeting and beam
 
 - Valid target: anchor in range with line of sight, always ranked as Overwatch's "GA Target Priority"
-  setting does with Prefer Facing: the faced crystal, or else the beamed one. There is no setting. [USER, Dec 2026]
+  setting does with Prefer Facing: the faced crystal, or else the beamed one. [USER]
 - A beam-attached target stays valid without line of sight until the beam breaks, 1.5 s after losing sight
   or range. [SITE]
 - A target latched at GA start stays valid for the same grace period, which is what Beamless Propjump
@@ -302,7 +303,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 2. Plain GA at 5, 10, 20 and 30 m: speed profile, total time, the arrival dip.
 3. Camera turned during the last part of the flight. Done with forward held: no effect until GA stops pulling,
    then normal air control (6.1). With no movement key held the camera does nothing. [USER]
-4. Crouch press and release on the ground. Done: no velocity, the body moves instead (5.1).
+4. Crouch press and release on the ground. Done: the body moves and the velocity stays the same (5.1).
 5. Sweep the crouch-to-GA delay. Done: the effect fades with the height easing (5.1).
 6. Crouch GA vs plain GA at equal distances, and blocked GA: time-based vs distance-based charge.
 7. Slingshot and superjump at several charge levels: launch speeds and the curve.
@@ -316,7 +317,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 - A level is a list of solid records (section 4, "Exact colliders") plus trigger records. The renderer and
   the physics are both generated from this one list.
-- Surfaces come in two kinds. [USER, Dec 2026]
+- Surfaces come in two kinds. [USER]
   - Ground: the floor and most obstacles (walls, pillars, roofs). Standing on Ground outside the current or
     next checkpoint circle returns you to the last checkpoint, also on top of a wall. Touching it from the
     side is safe. Old, completed checkpoints count as ground.
@@ -325,7 +326,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
     Touching it stores a bhop (Bhop Reset). Courses use it, for example on a wall top, to make you come in
     straight.
   Touching Ground while a GA is active (flight or coast) never returns you. Only standing on it after the
-  GA has ended does. Checkpoints and required orbs work as usual. [USER, Dec 2026]
+  GA has ended does. Checkpoints and required orbs work as usual. [USER]
   Kill zones also return you, anywhere. [USER]
 - Checkpoint: a flat circle on the ground, radius per checkpoint (2.8 m on the main course). It counts only
   when you land on the ground inside it, not while passing above it. It is drawn as the circle plus a short
@@ -338,7 +339,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   puts the orbs back. An attached beam stays on it when it moves (range and line of sight then count from the
   new place, but the move doesn't restart the 1.5 s timer, 6.4). A GA in progress doesn't change: it keeps
   flying to the place it targeted. The other places are drawn as gray crystals and can't be targeted or
-  beamed. [USER, Dec 2026]
+  beamed. [USER]
 - Refresh orbs give one GA use back and reset the GA cooldown mid-air. Required orbs must be collected
   before the next checkpoint counts: landing in it without them resets you, and the top half of the screen
   says "Pick up the orb. 0/1" (collected / needed) for 3 s. [USER]
@@ -358,8 +359,8 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   display). Run the fixed sim in an accumulator loop and interpolate.
 - Input: pointer lock with raw (unadjusted) mouse movement, because slingshot direction depends on the look
   direction. Take timestamps from the input events.
-- Window: the game never goes fullscreen by itself on a PC. For fullscreen, use the browser's own (F11):
-  pausing and the settings don't leave it. [USER]
+- Window: on a PC the game plays in the browser's window. The browser's own fullscreen (F11) works and stays
+  on through pausing and the settings. [USER]
 - Touch: phones play too, simply: an on-screen joystick and buttons, dragging to look, no pointer lock, in
   fullscreen where the browser has it. A PC never creates the touch buttons. [USER]
 - No allocations in the tick or render loop (typed arrays, preallocated vectors), to avoid garbage
@@ -369,34 +370,32 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 ### 11.1 Presentation [USER]
 
-- Settings: a page of the menu, with mouse sensitivity, frame timing, noise effects (off by default), the colorscheme and the key bindings. Every action takes any
-  number of bindings, each a key, a mouse button, or several held together. [USER]
+- Settings: a page of the menu, with mouse sensitivity, frame timing, noise effects (off by default), the
+  colorscheme and the key bindings. Every action takes any number of bindings, each a key, a mouse button, or
+  several held together.
 - Look: a grid on the ground, all in the colours of one colorscheme. Gruvbox dark is the default; gruvbox light,
   everforest and monokai come with the game, and players can add their own in the settings.
-  The wand is each scheme's closest colour to brown: the light orange in gruvbox. [USER, Dec 2026]
-- HUD: a vertical GA meter to the right of the crosshair, no beam meter. GA uses left are not counted on
-  screen; an ∞ symbol shows only when GA is unlimited. A finish banner shows the time and that free mode is
-  on.
+  The wand is each scheme's closest colour to brown: the light orange in gruvbox.
+- HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. A finish
+  banner shows the time and that free mode is on.
 - Viewmodel: a branchy wooden wand coming from the bottom-right corner. The GA beam is
   thick and comes from the wand tip. The tip glows yellow while GA is available (not in GA, off cooldown,
   uses left).
-- Target hover: the crystal under the crosshair gets a soft glow around it (a halo that
-  doesn't recolour the crystal: vertically stretched from the side, round from right above or below). While a
-  crystal is targeted, the wand's tip points straight at it, even though the wand is crooked: a ray out of the
-  tip hits the crystal. When a GA starts, the wand and the
-  crystal wiggle in sync: the crystal rocks as seen by the player, the same from every direction, and spins half a
-  turn. Its centre stays in place, so it always shows where the GA is going. [USER, Dec 2026]
-- Dissolves: orbs, crystals and checkpoints never just appear or disappear. They scatter into flying noise
-  grains when they go and gather from them when they come (0.45 s, crystals 0.35 s). A reached checkpoint sends two waves of
-  noise out over the ground, a green one and an aqua one. Its green grains turn aqua as the first passes. Only the look takes time: the rules change at once.
-  With the noise effects off, they fade smoothly instead.
+- Target hover: the crystal under the crosshair gets a soft glow around it (a halo
+  behind it: vertically stretched from the side, round from right above or below). While a crystal is
+  targeted, the crooked wand's tip points straight at it: a ray out of the tip hits the crystal. When a GA
+  starts, the wand and the crystal wiggle in sync: the crystal rocks as seen by the player, the same from every
+  direction, and spins half a turn. Its centre stays in place, so it always shows where the GA is going.
+- Dissolves: orbs, crystals and checkpoints scatter into flying noise grains when they go and gather from them
+  when they come (0.45 s, crystals 0.35 s). A reached checkpoint sends two waves of noise out over the ground,
+  a green one and an aqua one. Its green grains turn aqua as the first passes. Only the look takes time: the
+  rules change at once. With the noise effects off, everything fades smoothly.
 - Bhop: a green leaf on the wand shows that a bhop is stored. It grows from root to tip when one is
   stored, leans and swings as the player flies, and falls off when the bhop is used (also by a jump from the
   ground). A landing jump sends a wave of the same green out over the ground from under the player's feet, which
-  keeps up with them, and the wand casts it: it strikes down and swings back. The yellow glow on the wand's tip
-  is only about GA. [USER, Dec 2026]
-- The wand sways too, but it is heavier than the leaf and held in a hand: it lags a little when the player
-  speeds up, stops, lands or turns, and settles slowly without swinging. [USER, Dec 2026]
+  keeps up with them, and the wand casts it: it strikes down and swings back.
+- Wand sway: the wand is heavy and held in a hand. It lags a little when the player speeds up, stops, lands or
+  turns, and settles slowly without swinging.
 - Sounds, low-fi: ground hit, footsteps while walking on the ground, a GA sound (a choir), a pleasant
   glide sound (a looping choir that pauses between glides), checkpoint reached (the choir backwards, let
   go as a singing bowl), a choir when the course is finished, one note of the choir on a bhop, and a
