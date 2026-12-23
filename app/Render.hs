@@ -193,6 +193,7 @@ buildLevel shown level = do
       pure m
     forM_ [circle, wall] $ \d -> do
       (Three.depthWrite .= False) d.paint
+      setField d.paint "forceSinglePass" True -- Without depth, any order looks the same.
       add group d.mesh
     pure CheckpointView{colour, circle, wall}
   waves <- mapM makeWave [green, aqua]
@@ -449,9 +450,9 @@ dissolveTime = 0.45
 -- | Makes a mesh of a colour that isn't there yet.
 dissolving :: Double -> Double -> Int -> (MeshBasicMaterial -> IO Mesh) -> IO Dissolve
 dissolving spread flying colour build = do
-  -- Grains need no sorting, so both sides are drawn at once. The inside shows when
-  -- the grains fly past the eye.
-  paint <- scattering =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := True, "side" := doubleSide, "forceSinglePass" := True]
+  -- The inside shows when the grains fly past the eye. Three.js draws it before the
+  -- outside; in one pass they would cover each other in patches with the noise off.
+  paint <- scattering =<< new MeshBasicMaterial "MeshBasicMaterial" =<< object ["color" := colour, "transparent" := True, "side" := doubleSide]
   mesh <- build paint
   setVisible mesh False
   Dissolve mesh paint spread flying <$> newIORef (Presence 0 0)
