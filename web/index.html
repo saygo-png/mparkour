@@ -9,7 +9,8 @@
       :root { --bg: #2d353b; --fg: #d3c6aa; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); font: 15px/1.4 ui-monospace, "JetBrains Mono", monospace; color: var(--fg); -webkit-user-select: none; user-select: none; }
       #view { touch-action: none; position: fixed; inset: 0; display: block; }
-      .game > div { position: fixed; text-shadow: 0 1px 2px var(--bg); }
+      [hidden] { display: none !important; }
+      .hud > div, .menu { position: fixed; text-shadow: 0 1px 2px var(--bg); }
       .crosshair { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1px var(--bg); }
       .crosshair.ready { width: 14px; height: 14px; margin: -7px 0 0 -7px; background: none; border: 2px solid var(--yellow); box-sizing: border-box; }
       #gameter { left: calc(50% + 28px); top: 50%; width: 7px; height: 64px; margin-top: -32px; background: color-mix(in srgb, var(--bg) 69%, transparent); border: 1px solid var(--bg3); overflow: hidden; }
@@ -28,7 +29,7 @@
       .hint { bottom: 18px; left: 50%; transform: translateX(-50%); max-width: 64ch; text-align: center; background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 6px 12px; }
       .orbnotice { top: 25%; left: 50%; transform: translate(-50%, -50%); font-size: 26px; font-weight: 700; color: var(--purple); background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 8px 18px; }
       .maperror { top: 64px; left: 50%; transform: translateX(-50%); max-width: 80ch; background: color-mix(in srgb, var(--bg) 91%, transparent); border: 1px solid var(--red); color: var(--red); padding: 6px 12px; white-space: pre-wrap; z-index: 2; }
-      .menu { inset: 0; overflow-y: auto; background: color-mix(in srgb, var(--bg) 91%, transparent); display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 16px 0; box-sizing: border-box; text-shadow: none !important; }
+      .menu { inset: 0; z-index: 1; overflow-y: auto; background: color-mix(in srgb, var(--bg) 91%, transparent); display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 16px 0; box-sizing: border-box; text-shadow: none !important; }
       .buttons { display: flex; flex-direction: column; align-items: center; gap: 10px; }
       .menu h1 { margin: 0; font-size: 48px; letter-spacing: 2px; color: var(--yellow); }
       .menu button { font: inherit; color: var(--fg); background: var(--bg1); border: 1px solid var(--bg3); padding: 6px 14px; cursor: pointer; }
@@ -40,7 +41,7 @@
       .panel p, .panel .note { margin: 0; font-size: 13px; color: var(--fg4); }
       .panel button { padding: 3px 12px; }
       .panel .head, .panel .foot { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
-      .panel .row + .head { margin-top: 12px; }
+      .panel .keys .head { margin-top: 12px; }
       .panel .head button { margin-left: auto; } .panel .foot { justify-content: flex-end; }
       .panel .row { display: grid; grid-template-columns: 19ch 1fr; padding: 5px 0; border-top: 1px solid var(--bg1); }
       .panel .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -52,7 +53,7 @@
       .panel label { flex: 0 0 20ch; display: flex; align-items: center; gap: 6px; font-size: 13px; }
       .panel .danger { background: var(--red); color: var(--bg); font-weight: 700; }
       .wide { width: min(1100px, calc(100% - 32px)); }
-      .selection { display: flex; gap: 20px; align-items: start; padding: 8px 0; }
+      .selection { display: flex; flex-direction: row-reverse; gap: 20px; align-items: start; padding: 8px 0; }
       .maps { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
       .map { position: relative; }
       .map .start { width: 100%; height: 100%; padding: 0 0 6px; text-align: left; }
@@ -61,10 +62,11 @@
       .map img { display: block; width: 100%; aspect-ratio: 16 / 9; }
       .difficulty { display: flex; flex-wrap: wrap; justify-content: space-between; color: var(--aqua); }
       .completed { color: var(--green); }
+      .details:empty { display: none; }
       .details { flex: 0 0 max(200px, 28%); position: sticky; top: 0; display: grid; gap: 8px; }
       .details .past { max-height: 40vh; overflow-y: auto; font-size: 13px; color: var(--fg4); }
       /* On an upright phone the details are above the maps, and stay there. */
-      @media (max-width: 600px) { .selection { flex-direction: column-reverse; align-items: stretch; } .details { padding-bottom: 8px; background: var(--bg); } .details .past { max-height: 3em; } }
+      @media (max-width: 600px) { .selection { flex-direction: column; align-items: stretch; } .details { padding-bottom: 8px; background: var(--bg); } .details .past { max-height: 3em; } }
       .capture { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: color-mix(in srgb, var(--bg) 94%, transparent); font-size: 22px; }
       .settings { display: grid; grid-template-columns: auto auto; gap: 8px 12px; align-items: center; }
       .menu input { appearance: none; margin: 0; background: var(--bg3); }
