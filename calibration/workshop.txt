@@ -1,0 +1,162 @@
+variables {
+    global:
+        0: start
+        1: bot
+        2: height
+    player:
+        0: rec
+        1: run
+        2: posA
+        3: velA
+        4: lookA
+        5: infoA
+        6: posB
+        7: velB
+        8: lookB
+        9: infoB
+        10: posC
+        11: velC
+        12: lookC
+        13: infoC
+}
+
+subroutines {
+    0: setUp
+}
+
+//Strict optimizations enabled
+rule ("Set up") {
+    event {
+        Ongoing - Global;
+    }
+    actions {
+        Disable Built-In Game Mode Completion;
+        Set Global Variable(height, 10);
+        "The ground at the middle of the map."
+        Set Global Variable(start, Ray Cast Hit Position(Vector(0, 50, 0), Vector(0, -50, 0), Null, Null, False));
+    }
+}
+
+rule ("Player") {
+    event {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions {
+        Is Dummy Bot(Event Player) == False;
+        Has Spawned(Event Player) == True;
+    }
+    actions {
+        Start Forcing Player To Be Hero(Event Player, Hero(Mercy));
+        Create HUD Text(Event Player, Custom String("Interact: record | Reload: back to the start | Crouch + Reload: make this spot the start | Crouch + Interact: bot height"), Null, Null, Left, 0, Color(White), Null, Null, Visible To and String, Default Visibility);
+        Create HUD Text(Event Player, If-Then-Else((Event Player).rec, Custom String("RECORDING {0}", (Event Player).run), Custom String("Not recording")), Null, Null, Left, 1, Custom Color(255, 112, 122, 255), Null, Null, Visible To and String, Default Visibility);
+        Create HUD Text(Event Player, Custom String("You {0} | Bot {1}, {2} m up", Position Of(Event Player), Position Of(Global.bot), Global.height), Null, Null, Left, 2, Color(White), Null, Null, Visible To and String, Default Visibility);
+        Wait(1, Ignore Condition);
+        "No ground there: start where the player spawned."
+        If(Compare(Y Component Of(Global.start), <, -49));
+            Set Global Variable(start, Position Of(Event Player));
+        End;
+        Call Subroutine(setUp);
+    }
+}
+
+rule ("Reload") {
+    event {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions {
+        Is Dummy Bot(Event Player) == False;
+        Is Button Held(Event Player, Button(Reload)) == True;
+    }
+    actions {
+        If(Is Button Held(Event Player, Button(Crouch)));
+            Set Global Variable(start, Position Of(Event Player));
+        End;
+        Call Subroutine(setUp);
+    }
+}
+
+rule ("Subroutine setUp") {
+    event {
+        Subroutine;
+        setUp;
+    }
+    actions {
+        Destroy All Dummy Bots;
+        Teleport(Event Player, Global.start);
+        Set Facing(Event Player, Forward, To World);
+        "Bumping into the bot would push both of them away."
+        Disable Movement Collision With Players(Event Player);
+        Wait(0.25, Ignore Condition);
+        Create Dummy Bot(Hero(Mercy), Team Of(Event Player), -1, Add(Global.start, Vector(0, 0, 20)), Backward);
+        Wait(0.25, Ignore Condition);
+        Set Global Variable(bot, First Of(Filtered Array(All Players(All Teams), Is Dummy Bot(Current Array Element))));
+        Start Forcing Player Position(Global.bot, Add(Global.start, Vector(0, Global.height, 20)), True);
+        Wait(0.25, Ignore Condition);
+    }
+}
+
+rule ("Interact") {
+    event {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions {
+        Is Dummy Bot(Event Player) == False;
+        Is Button Held(Event Player, Button(Interact)) == True;
+    }
+    actions {
+        "Crouch + Interact moves the bot instead: 10, 15, 0 and 5 m up, in turn."
+        If(And(Is Button Held(Event Player, Button(Crouch)), Not((Event Player).rec)));
+            Set Global Variable(height, Modulo(Add(Global.height, 5), 20));
+            Abort;
+        End;
+        Set Player Variable(Event Player, rec, Not((Event Player).rec));
+        If((Event Player).rec);
+            Modify Player Variable(Event Player, run, Add, 1);
+            Log To Inspector(Custom String("scene {0} {1} {2}", (Event Player).run, Multiply(Global.start, 100), Multiply(Position Of(Global.bot), 100)));
+            "The ground around the start and the bot, to see that it is flat."
+            Log To Inspector(Custom String("ground {0} {1} {2}", Multiply(Ray Cast Hit Position(Add(Global.start, Vector(20, 30, 0)), Add(Global.start, Vector(20, -30, 0)), Null, Null, False), 100), Multiply(Ray Cast Hit Position(Add(Global.start, Vector(-20, 30, 0)), Add(Global.start, Vector(-20, -30, 0)), Null, Null, False), 100), Multiply(Ray Cast Hit Position(Add(Global.start, Vector(0, 30, -20)), Add(Global.start, Vector(0, -30, -20)), Null, Null, False), 100)));
+            Log To Inspector(Custom String("ground {0} {1} {2}", Multiply(Ray Cast Hit Position(Add(Global.start, Vector(20, 30, 40)), Add(Global.start, Vector(20, -30, 40)), Null, Null, False), 100), Multiply(Ray Cast Hit Position(Add(Global.start, Vector(-20, 30, 40)), Add(Global.start, Vector(-20, -30, 40)), Null, Null, False), 100), Multiply(Ray Cast Hit Position(Add(Global.start, Vector(0, 30, 40)), Add(Global.start, Vector(0, -30, 40)), Null, Null, False), 100)));
+    }
+}
+
+rule ("Log while recording") {
+    event {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions {
+        (Event Player).rec == True;
+    }
+    actions {
+        While((Event Player).rec);
+            Set Player Variable(Event Player, posA, Multiply(Position Of(Event Player), 100));
+            Set Player Variable(Event Player, velA, Multiply(Velocity Of(Event Player), 100));
+            Set Player Variable(Event Player, lookA, Multiply(Facing Direction Of(Event Player), 100));
+            Set Player Variable(Event Player, infoA, Vector(Multiply(Total Time Elapsed, 1000), Add(Add(Add(Add(Add(Add(Add(Add(Add(Add(Add(If-Then-Else(Compare(Z Component Of(Throttle Of(Event Player)), >, 0.1), 1, 0), If-Then-Else(Compare(X Component Of(Throttle Of(Event Player)), >, 0.1), 2, 0)), If-Then-Else(Compare(Z Component Of(Throttle Of(Event Player)), <, -0.1), 4, 0)), If-Then-Else(Compare(X Component Of(Throttle Of(Event Player)), <, -0.1), 8, 0)), If-Then-Else(Is Button Held(Event Player, Button(Jump)), 16, 0)), If-Then-Else(Is Button Held(Event Player, Button(Crouch)), 32, 0)), If-Then-Else(Is Button Held(Event Player, Button(Ability 1)), 64, 0)), If-Then-Else(Is Button Held(Event Player, Button(Primary Fire)), 128, 0)), If-Then-Else(Is On Ground(Event Player), 256, 0)), If-Then-Else(Is Using Ability 1(Event Player), 512, 0)), If-Then-Else(Is Crouching(Event Player), 1024, 0)), If-Then-Else(Is Firing Primary(Event Player), 2048, 0)), 0));
+            Wait(0.016, Ignore Condition);
+            Set Player Variable(Event Player, posB, Multiply(Position Of(Event Player), 100));
+            Set Player Variable(Event Player, velB, Multiply(Velocity Of(Event Player), 100));
+            Set Player Variable(Event Player, lookB, Multiply(Facing Direction Of(Event Player), 100));
+            Set Player Variable(Event Player, infoB, Vector(Multiply(Total Time Elapsed, 1000), Add(Add(Add(Add(Add(Add(Add(Add(Add(Add(Add(If-Then-Else(Compare(Z Component Of(Throttle Of(Event Player)), >, 0.1), 1, 0), If-Then-Else(Compare(X Component Of(Throttle Of(Event Player)), >, 0.1), 2, 0)), If-Then-Else(Compare(Z Component Of(Throttle Of(Event Player)), <, -0.1), 4, 0)), If-Then-Else(Compare(X Component Of(Throttle Of(Event Player)), <, -0.1), 8, 0)), If-Then-Else(Is Button Held(Event Player, Button(Jump)), 16, 0)), If-Then-Else(Is Button Held(Event Player, Button(Crouch)), 32, 0)), If-Then-Else(Is Button Held(Event Player, Button(Ability 1)), 64, 0)), If-Then-Else(Is Button Held(Event Player, Button(Primary Fire)), 128, 0)), If-Then-Else(Is On Ground(Event Player), 256, 0)), If-Then-Else(Is Using Ability 1(Event Player), 512, 0)), If-Then-Else(Is Crouching(Event Player), 1024, 0)), If-Then-Else(Is Firing Primary(Event Player), 2048, 0)), 0));
+            Wait(0.016, Ignore Condition);
+            Set Player Variable(Event Player, posC, Multiply(Position Of(Event Player), 100));
+            Set Player Variable(Event Player, velC, Multiply(Velocity Of(Event Player), 100));
+            Set Player Variable(Event Player, lookC, Multiply(Facing Direction Of(Event Player), 100));
+            Set Player Variable(Event Player, infoC, Vector(Multiply(Total Time Elapsed, 1000), Add(Add(Add(Add(Add(Add(Add(Add(Add(Add(Add(If-Then-Else(Compare(Z Component Of(Throttle Of(Event Player)), >, 0.1), 1, 0), If-Then-Else(Compare(X Component Of(Throttle Of(Event Player)), >, 0.1), 2, 0)), If-Then-Else(Compare(Z Component Of(Throttle Of(Event Player)), <, -0.1), 4, 0)), If-Then-Else(Compare(X Component Of(Throttle Of(Event Player)), <, -0.1), 8, 0)), If-Then-Else(Is Button Held(Event Player, Button(Jump)), 16, 0)), If-Then-Else(Is Button Held(Event Player, Button(Crouch)), 32, 0)), If-Then-Else(Is Button Held(Event Player, Button(Ability 1)), 64, 0)), If-Then-Else(Is Button Held(Event Player, Button(Primary Fire)), 128, 0)), If-Then-Else(Is On Ground(Event Player), 256, 0)), If-Then-Else(Is Using Ability 1(Event Player), 512, 0)), If-Then-Else(Is Crouching(Event Player), 1024, 0)), If-Then-Else(Is Firing Primary(Event Player), 2048, 0)), 0));
+            "Standing still isn't worth the space in the log."
+            If(Or(Or(Or(Compare((Event Player).posA, !=, (Event Player).posC), Compare((Event Player).lookA, !=, (Event Player).lookC)), Compare(Y Component Of((Event Player).infoA), !=, Y Component Of((Event Player).infoC))), Compare((Event Player).velA, !=, (Event Player).velC)));
+                Log To Inspector(Custom String("s {0}{1}{2}", (Event Player).infoA, (Event Player).posA, Custom String("{0}{1}", (Event Player).velA, (Event Player).lookA)));
+                Log To Inspector(Custom String("s {0}{1}{2}", (Event Player).infoB, (Event Player).posB, Custom String("{0}{1}", (Event Player).velB, (Event Player).lookB)));
+                Log To Inspector(Custom String("s {0}{1}{2}", (Event Player).infoC, (Event Player).posC, Custom String("{0}{1}", (Event Player).velC, (Event Player).lookC)));
+            End;
+            Wait(0.016, Ignore Condition);
+        End;
+    }
+}

@@ -107,6 +107,13 @@
       single-file = pkgs.callPackage ./nix/single-file.nix {
         haskellPackages = (wasmHaskellPackages pkgs).buildHaskellPackages;
       };
+      # Records keys and mouse, for comparing the game with Overwatch
+      # (calibration/README.md).
+      record-inputs =
+        pkgs.writers.writeHaskellBin "record-inputs" {
+          inherit (pkgs.haskell.packages.ghc912) ghc;
+        }
+        ./calibration/RecordInputs.hs;
     });
 
     # `nix flake check` runs the acceptance tests (test/Acceptance.hs)
@@ -156,9 +163,9 @@
       hlint = pkgs.runCommand "mparkour-hlint" {nativeBuildInputs = [pkgs.hlint];} ''
         cd ${lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [./.hlint.yaml ./src ./app ./test ./web/SingleFile.hs];
+          fileset = lib.fileset.unions [./.hlint.yaml ./src ./app ./test ./calibration ./web/SingleFile.hs];
         }}
-        hlint src app test web
+        hlint src app test calibration web
         touch $out
       '';
 
