@@ -39,8 +39,7 @@ data Sound
     Bhop
   | -- | Picking up an orb: a crow's caw (web/sounds/crow_caw.wav, CC0 by zeroisnotnull).
     OrbPickup
-  | -- | A singing bowl, struck, with a note of the choir (web/sounds/checkpoint.wav,
-    -- CC BY-NC 4.0 by GregorQuendel; the bowl is synthesized).
+  | -- | A note of a jouhikko, a bowed lyre (web/sounds/checkpoint.wav, CC BY 4.0 by jurpobiltema).
     CheckpointReached
   | -- | Reaching the last checkpoint: a choir (web/sounds/lun.mp3, CC BY-NC 3.0 by HuntersCrossbow).
     CourseFinished
