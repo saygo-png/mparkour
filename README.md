@@ -62,6 +62,7 @@ your colorschemes.
 | `src/Mparkour/Scenery.hs` | Random obstacles around the flights through a section. |
 | `src/Mparkour/Ways.hs` | Ways to get from a checkpoint to the next, played in the sim, and the fastest ones it finds. |
 | `web/maps/` | The courses, as TrenchBroom maps, which the map selection shows. The tests play `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
+| `calibration/` | Compares the game with Overwatch: an input recorder, a Workshop script, and a replay of both in the sim. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
 | `src/Mparkour/Ghosts.hs` | A run as its inputs, and the ghosts that play one in the sim: the others in a room, and the best run. |
 | `src/Mparkour/Bindings.hs` | Which keys do what: any number of bindings per action, each one or more keys held together. |
@@ -132,7 +133,8 @@ a property, `setField` writes one) and a few helpers in `Web`. The only JavaScri
 loader in `web/index.html`.
 
 **Tuning.** Constants marked `[measured]` in `Mparkour/Config.hs` come from
-Overwatch Workshop logs of Mercy's movement; the rest are starting values. Change
+Overwatch Workshop logs of Mercy's movement, and `calibration/` replays them in the sim to
+compare the two; the rest are starting values. Change
 them there and run the tests; the `course sections clear` tests fail if a change
 makes the test map `web/maps/test-course.map` impossible.
 
