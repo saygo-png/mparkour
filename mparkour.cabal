@@ -78,6 +78,16 @@ executable mparkour
       -optl-mexec-model=reactor
       "-optl-Wl,--export=start"
 
+-- Draws a map's preview for the map selection, while the site is built.
+executable preview
+  import: common-options
+  hs-source-dirs: preview
+  main-is: Main.hs
+  build-depends:
+    base,
+    bytestring,
+    mparkour,
+
 -- The acceptance tests of AGENTS.md section 8, run natively.
 test-suite acceptance
   import: common-options

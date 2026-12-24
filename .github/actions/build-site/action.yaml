@@ -113,8 +113,9 @@ runs:
     - name: Build website
       shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
       run: |
-        wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour
-        web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour)" publish
+        wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour exe:preview
+        bin() { wasm32-wasi-cabal list-bin --project-file=cabal.project.release "exe:$1"; }
+        web/build-site.sh "$(bin mparkour)" "$(bin preview)" publish
 
     # Plays the site in headless Chromium (test/e2e/play.mjs) before it is
     # deployed: from clicking Play through a scripted run of the course.

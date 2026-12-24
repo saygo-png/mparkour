@@ -3,7 +3,7 @@ module Main (main) where
 
 import Control.Monad (forM_, void)
 import CourseRuns (sectionRuns)
-import Data.List (group, isInfixOf, isSuffixOf, maximumBy, minimumBy)
+import Data.List (group, isInfixOf, isPrefixOf, isSuffixOf, maximumBy, minimumBy)
 import Data.Maybe (fromJust, isJust, isNothing, listToMaybe)
 import Data.Ord (comparing)
 import Mparkour.Bindings
@@ -24,16 +24,21 @@ import Text.Printf (printf)
 
 -- | Scenes run one after another; the slow capsule checks run in slices on the other cores.
 --
--- Course tests use test/maps/test-course.map, which must not change (its recorded
--- runs in test/CourseRuns.hs would break). The maps in web/maps are only checked to load.
+-- Course tests use web/maps/test-course.map, which must not change (its recorded
+-- runs in test/CourseRuns.hs would break). The other maps are only checked to load.
 main :: IO ()
 main = do
-  course <- loadMap "test/maps/test-course.map"
+  course <- loadMap "web/maps/test-course.map"
   gameMaps <- map ("web/maps/" <>) . filter (".map" `isSuffixOf`) <$> listDirectory "web/maps"
   defaultMain $
     testGroup
       "acceptance"
       [ testGroup "game maps load" [testCase path (void (loadMap path)) | path <- gameMaps]
+      , testCase "a map's difficulty" $ do
+          source <- readFile "web/maps/test-course.map"
+          let rated d = unlines [if "\"difficulty\"" `isPrefixOf` l then "\"difficulty\" " <> show d else l | l <- lines source]
+              read' = either (const "error") (maybe "none" difficultyName . (.difficulty)) . parseMap . rated
+          map read' ["", "low intermediate", "Super Expert", "Eazy"] @?= ["none", "Low Intermediate", "Super Expert", "error"]
       , testGroup "bindings" bindingTests
       , testGroup "colorschemes" [testCase name (length s @?= length roles) | (name, s) <- builtIn]
       , sequentialTestGroup "scenes" AllFinish (scenes course)
@@ -190,6 +195,8 @@ scene :: [(Material, Poly)] -> [Vec] -> [Vec] -> Level
 scene solids crystalList cps =
   Level
     { levelName = "test"
+    , description = ""
+    , difficulty = Nothing
     , solids = [Solid{material, poly} | (material, poly) <- solids]
     , crystals = [Crystal c (Turn 0 i) | (i, c) <- zip [0 ..] crystalList]
     , checkpoints = [Checkpoint{cpCentre = c, cpRadius = 3.5, cpGa = Unlimited, cpHint = ""} | c <- cps]

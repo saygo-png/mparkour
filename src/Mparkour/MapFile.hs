@@ -8,7 +8,7 @@
 --   their circle or sphere.
 -- * @crystal@ is a place for the crystal; its @checkpoint@ and @orbs@ say when
 --   it is there.
--- * @worldspawn@'s @name@ is the course's name.
+-- * @worldspawn@'s @name@, @description@ and @difficulty@ are what the map selection shows.
 --
 -- Map units are 32 to a metre, z up; the map's +y is the game's -z.
 -- Quake and Valve 220 faces both work.
@@ -183,6 +183,7 @@ data Part
 toLevel :: [Entity] -> Either String Level
 toLevel es = do
   world <- maybe (Left "the first entity must be worldspawn") Right (find ((== Just "worldspawn") . lookup "classname" . (.keys)) (take 1 es))
+  difficulty <- optional world "difficulty" Nothing (fmap Just . difficultyNamed)
   parts <- traverse part es
   let numbered = sortOn fst [(k, (n, c)) | CheckpointPart n k c <- parts]
   when (null numbered) (Left "the map has no checkpoint")
@@ -221,6 +222,8 @@ toLevel es = do
   Right
     Level
       { levelName = fromMaybe "Untitled" (lookup "name" world.keys)
+      , description = fromMaybe "" (lookup "description" world.keys)
+      , difficulty
       , solids = concat [s | Solids s <- parts]
       , crystals
       , checkpoints = map (snd . snd) numbered
@@ -238,13 +241,13 @@ part e = case lookup "classname" e.keys of
     | cls == "checkpoint" -> do
         (lo, hi) <- bounds
         k <- required "number" readMaybe
-        ga <- optional "ga" (Uses 1) gaLimit
+        ga <- optional e "ga" (Uses 1) gaLimit
         let centre = withY lo.y (0.5 *^ (lo + hi))
         Right (CheckpointPart e.entLine k Checkpoint{cpCentre = centre, cpRadius = radiusOf lo hi, cpGa = ga, cpHint = fromMaybe "" (lookup "hint" e.keys)})
     | cls == "crystal" -> do
         pos <- origin
         k <- required "checkpoint" readMaybe
-        picked <- optional "orbs" 0 readMaybe
+        picked <- optional e "orbs" 0 readMaybe
         Right (CrystalPart e.entLine pos (k, picked))
     | cls == "orb_refresh" -> do
         o <- orb
@@ -271,16 +274,21 @@ part e = case lookup "classname" e.keys of
     required k rd = case lookup k e.keys of
       Nothing -> Left (at e.entLine ("this entity needs a " <> k))
       Just v -> maybe (Left (at e.entLine ("can't read " <> k <> " " <> show v))) Right (rd v)
-    optional :: String -> a -> (String -> Maybe a) -> Either String a
-    optional k def rd = case lookup k e.keys of
-      Nothing -> Right def
-      Just v | all isSpace v -> Right def
-      Just v -> maybe (Left (at e.entLine ("can't read " <> k <> " " <> show v))) Right (rd v)
     gaLimit s
       | map toLower s == "unlimited" = Just Unlimited
       | otherwise = Uses <$> readMaybe s
     materialOf textures = if any ((== "slippery") . baseName) textures then Slippery else Ground
     baseName = map toLower . reverse . takeWhile (/= '/') . reverse
+
+-- | An entity's key, or a default when it is missing or blank.
+optional :: Entity -> String -> a -> (String -> Maybe a) -> Either String a
+optional e k def rd = case lookup k e.keys of
+  Nothing -> Right def
+  Just v | all isSpace v -> Right def
+  Just v -> maybe (Left (at e.entLine ("can't read " <> k <> " " <> show v))) Right (rd v)
+
+difficultyNamed :: String -> Maybe Difficulty
+difficultyNamed s = find ((== map toLower s) . map toLower . difficultyName) [minBound ..]
 
 solidOf :: ([String] -> Material) -> RawBrush -> Either String Solid
 solidOf material (RawBrush n faces) = case brushPoly (map fst faces) of

@@ -86,7 +86,7 @@ embedded site = Map.fromList <$> walk site
       here <- forM [(path, t) | path <- paths, path `notElem` dirs, Just t <- [lookup (takeExtension path) types]] $ \(path, t) ->
         (makeRelative site path,) . File t <$> BS.readFile path
       (here <>) . concat <$> mapM walk dirs
-    types = [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"), (".glb", "model/gltf-binary"), (".json", "application/json"), (".map", "text/plain")]
+    types = [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"), (".glb", "model/gltf-binary"), (".json", "application/json"), (".map", "text/plain"), (".webp", "image/webp")]
 
 shim :: Map.Map FilePath File -> Text
 shim files =

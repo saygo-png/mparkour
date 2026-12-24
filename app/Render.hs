@@ -839,20 +839,11 @@ makeWand colour = do
   tipAt <- newIORef Tip{point = V3 0 wandLength 0, along = up}
   let wand = Wand{group, wiggle, tip, tipMaterial, tipOverMaterial, tipAt}
   background $ do
-    models <- modelList
+    models <- filesIn "models"
     when ("wand.glb" `elem` models) $
       useModel wand wood main
         `orElse` call_ (jsg "console") "warn" [wandModel <> " didn't load, so the wand is the built-in stick." :: MisoString]
   pure wand
-
--- | The models the site has (listed by web/build-site.sh).
-modelList :: IO [MisoString]
-modelList =
-  ( do
-      response <- await =<< call (jsg "window") "fetch" ["models/list.json" :: MisoString]
-      fromJSValUnchecked =<< await =<< call response "json" ()
-  )
-    `orElse` pure []
 
 -- | A Blender wand (glTF binary), used instead of the fallback stick. It points up
 -- (+Z in Blender); the glow and beam start at the first object named @Tip*@

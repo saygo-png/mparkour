@@ -1,4 +1,4 @@
--- | Recorded input logs that clear each section of test/maps/test-course.map,
+-- | Recorded input logs that clear each section of web/maps/test-course.map,
 -- so the course stays completable as the rules are tuned (AGENTS.md section 10).
 module CourseRuns (sectionRuns) where
 

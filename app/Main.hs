@@ -3,8 +3,8 @@
 
 -- | The browser game: a miso app around the pure sim.
 --
--- The course is a TrenchBroom map: @maps/ground-run.map@, or @maps/NAME.map@
--- for @?map=NAME@. Under @nix run .#dev@ the map is reloaded when it changes.
+-- The courses are the TrenchBroom maps in @maps/@. Under @nix run .#dev@ the one being
+-- played is reloaded when it changes.
 --
 -- Each frame moves the "Model" on to the frame's time and draws the state
 -- interpolated between the last two ticks.
@@ -13,10 +13,12 @@ module Main (main) where
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, catch)
 import Control.Monad (forM_, unless, when)
-import Data.Char (isAlphaNum, toLower)
+import Data.Char (toLower)
 import Data.IORef
+import Data.List.NonEmpty (nonEmpty)
+import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Input (Input)
 import Input qualified
 import Miso (DOMRef, Effect, Phase (BUBBLE), Sub, View, component, defaultEvents, put, rAFSub, startApp, sync)
@@ -26,6 +28,7 @@ import Miso.DSL (fromJSValUnchecked, jsg, setField, (!))
 import Miso.Html.Element (div_)
 import Miso.Html.Property (class_, id_)
 import Miso.String (MisoString, fromMisoString, ms)
+import Miso.String qualified
 import Model
 import Mparkour.Config (tickDt)
 import Mparkour.MapFile (parseMap)
@@ -93,8 +96,8 @@ change game f = do
   let (m, result) = f before
   writeIORef game.model $! m
   unless (m.options `same` before.options) $ applyOptions game.input m.options >> Sound.setVolume game.audio m.options.volume >> Storage.saveOptions m.options
-  when (m.best /= before.best) $ forM_ m.best (Storage.saveBest m.mapName)
-  when (m.bestScore /= before.bestScore) $ Storage.saveBest infiniteName m.bestScore
+  when (isNothing before.cur.finishedAt && isJust m.cur.finishedAt) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.saveRuns g.file g.runs
+  when (m.bestScore /= before.bestScore) $ Storage.saveBest m.bestScore
   when (m.page /= before.page) $ case m.page of
     Rebinding _ -> Input.captureKeys game.input
     _other -> pure ()
@@ -141,70 +144,83 @@ frame m =
 
 main :: IO ()
 main = do
-  url <- mapUrl
-  loaded <- fetchMap url
+  files <- Web.filesIn "maps"
+  loaded <- sequence <$> mapM loadMap (filter (".map" `Miso.String.isSuffixOf`) files)
   case loaded of
-    Nothing -> failure ("Couldn't load " <> url <> ".")
-    Just (src, dev) -> case parseMap (fromMisoString src) of
-      Left err -> failure (url <> ": " <> ms err)
-      Right level -> do
-        Render.installShaders
-        input <- Input.install
-        audio <- Sound.new
-        phone <- flip Web.get "matches" =<< Web.call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
-        options <- Storage.loadOptions (Storage.defaultOptions phone)
-        applyOptions input options
-        bestTime <- Storage.loadBest (mapNameOf url)
-        bestScore <- fromMaybe 0 <$> Storage.loadBest infiniteName
-        seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
-        let start = initialModel level (mapNameOf url) phone options seed bestTime bestScore
-        model <- newIORef start
-        scene <- newIORef Nothing
-        let game = Game{model, input, audio, scene}
-        startApp
-          (Map.insert "input" BUBBLE defaultEvents)
-          (component (screenOf start) (update game) (viewScreen game)){Miso.subs = gameLoop game : [watchMap url src | dev]}
+    Left err -> failure err
+    Right maps | Just gameMaps <- nonEmpty (map (.gameMap) maps) -> do
+      Render.installShaders
+      input <- Input.install
+      audio <- Sound.new
+      phone <- flip Web.get "matches" =<< Web.call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
+      options <- Storage.loadOptions (Storage.defaultOptions phone)
+      applyOptions input options
+      bestScore <- fromMaybe 0 <$> Storage.loadBest
+      seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
+      let start = initialModel gameMaps phone options seed bestScore
+      model <- newIORef start
+      scene <- newIORef Nothing
+      let game = Game{model, input, audio, scene}
+      startApp
+        (Map.insert "input" BUBBLE defaultEvents)
+        (component (screenOf start) (update game) (viewScreen game))
+          { Miso.subs = gameLoop game : [watchMap game (Map.fromList [(l.gameMap.file, l.source) | l <- maps]) | any (.dev) maps]
+          }
+    _none -> failure "The site has no maps."
   where
-    failure msg = do
+    failure (msg :: MisoString) = do
       body <- jsg "document" ! ("body" :: MisoString)
       setField body "textContent" msg
 
--- | What infinite mode's best score is saved under. Maps' names end in @.map@.
-infiniteName :: MisoString
-infiniteName = "infinite"
+data Loaded = Loaded
+  { gameMap :: GameMap
+  , source :: MisoString
+  , dev :: Bool
+  -- ^ Served for development.
+  }
 
-mapNameOf :: MisoString -> MisoString
-mapNameOf = ms . reverse . takeWhile (/= '/') . reverse . fromMisoString
-
-mapUrl :: IO MisoString
-mapUrl = do
-  search <- Web.get (jsg "location") "search" :: IO MisoString
-  params <- Web.new "URLSearchParams" [search]
-  name <- fromJSValUnchecked =<< Web.call params "get" ["map" :: MisoString]
-  pure ("maps/" <> maybe "ground-run" (ms . filter safe . fromMisoString) name <> ".map")
+-- | Loads one of the files in @maps/@, or says why it can't.
+loadMap :: MisoString -> IO (Either MisoString Loaded)
+loadMap file = do
+  fetched <- fetchMap file
+  picture <- pictureUrl
+  runs <- Storage.loadRuns file
+  pure $ case fetched of
+    Nothing -> Left ("Couldn't load " <> file <> ".")
+    Just (source, dev) -> case parseMap (fromMisoString source) of
+      Left err -> Left (file <> ": " <> ms err)
+      Right mapLevel -> Right Loaded{gameMap = GameMap{file, mapLevel, picture, runs}, source, dev}
   where
-    safe c = isAlphaNum c || c `elem` ("-_" :: String)
+    -- Fetched, because the single HTML file of the game has its files behind @fetch@.
+    pictureUrl = do
+      response <- Web.await =<< Web.call (jsg "window") "fetch" ["maps/" <> Miso.String.dropEnd 4 file <> ".webp"]
+      blob <- Web.await =<< Web.call response "blob" ()
+      fromJSValUnchecked =<< Web.call (jsg "URL") "createObjectURL" [blob]
 
--- | A file's text, and whether the server marked it as served for development.
+-- | A map's text, and whether the server marked it as served for development.
 fetchMap :: MisoString -> IO (Maybe (MisoString, Bool))
-fetchMap url = (`Web.orElse` pure Nothing) $ do
+fetchMap file = (`Web.orElse` pure Nothing) $ do
   options <- Web.object ["cache" Web.:= ("no-store" :: MisoString)]
-  response <- Web.await =<< Web.call (jsg "window") "fetch" (url, options)
+  response <- Web.await =<< Web.call (jsg "window") "fetch" ("maps/" <> file, options)
   ok <- Web.get response "ok"
   headers <- response ! ("headers" :: MisoString)
   dev <- fromJSValUnchecked =<< Web.call headers "has" ["X-Mparkour-Dev" :: MisoString]
   text' <- fromJSValUnchecked =<< Web.await =<< Web.call response "text" ()
   pure (if ok then Just (text', dev) else Nothing)
 
--- | In development, polls the map and sends its text when it changes.
-watchMap :: MisoString -> MisoString -> Sub Screen Msg
-watchMap url initial sink _ = go initial
+-- | In development, polls the map being played and sends its text when it changes. Takes
+-- the text that each map has now.
+watchMap :: Game -> Map MisoString MisoString -> Sub Screen Msg
+watchMap game initial sink _ = go initial
   where
-    go lastText = do
+    go texts = do
       threadDelay 250000
-      new <- maybe lastText fst <$> fetchMap url
-      when (new /= lastText) $ sink (Change (changeMap new))
-      go new
+      file <- (.mapName) <$> readIORef game.model
+      fetchMap file >>= \case
+        Just (new, _) | Map.lookup file texts /= Just new -> do
+          sink (Change (changeMap file new))
+          go (Map.insert file new texts)
+        _same -> go texts
 
 #ifdef wasm32_HOST_ARCH
 -- | web/index.html calls this once the module is loaded.

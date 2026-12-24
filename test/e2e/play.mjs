@@ -1,7 +1,7 @@
 // End-to-end test: the built site in a real browser. It binds a key in the
 // settings, clicks Play, then plays the scripted course runs of
 // test/CourseRuns.hs with synthetic input on the test map they were recorded on
-// (test/maps/test-course.map, served alongside the site's own maps), one
+// (web/maps/test-course.map), one
 // section after another. It fails on any page error, if a section doesn't reach
 // its next checkpoint, or if the wand doesn't point at a crystal.
 //
@@ -55,9 +55,7 @@ async function courseRuns() {
 
 // * Serving the site
 
-const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".map": "text/plain" };
-
-const testMap = "maps/test-course.map";
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".map": "text/plain", ".webp": "image/webp" };
 
 function serve(dir) {
   const server = createServer(async (req, res) => {
@@ -66,7 +64,7 @@ function serve(dir) {
     // The browser asks for it, and a 404 would count as a page error.
     if (path === "favicon.ico") return res.writeHead(204).end();
     try {
-      const body = await readFile(path === testMap ? new URL("../maps/test-course.map", import.meta.url) : join(dir, path));
+      const body = await readFile(join(dir, path));
       res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
       res.end(body);
     } catch {
@@ -222,18 +220,32 @@ async function playSection(page, section, events, look) {
   return { look, reached };
 }
 
+/* Waits until the menu is there or gone. The browser stamps pointer lock changes with
+the real time, which the page's clock may have to catch up with. */
+async function menuShown(page, shown) {
+  for (let i = 0; i < 100 && (await page.locator(".menu").isVisible()) !== shown; i++) await page.clock.runFor(500);
+}
+
+/* Pauses, and goes to the map selection and back; true if it shows the run just
+finished. */
+async function runRemembered(page) {
+  await page.evaluate(() => document.exitPointerLock());
+  await menuShown(page, true);
+  await page.click("button:text-is('Maps')");
+  await page.clock.runFor(100);
+  await page.locator(".map", { hasText: "Test course" }).locator(".info").click();
+  await page.clock.runFor(100);
+  const shown = await page.locator(".details").textContent();
+  await page.click("button:text-is('Back')");
+  await page.clock.runFor(100);
+  return /^Test course.*Completed.*Best time: (\d+:[\d.]+)Past runs: \1$/.test(shown);
+}
+
 /* Starts infinite mode from the menu and walks out of the checkpoint; true if that
 ends the run and starts another. */
 async function infiniteRun(page) {
-  // The browser stamps pointer lock changes with the real time, which the page's
-  // clock may have to catch up with.
-  const menuShown = async (shown) => {
-    for (let i = 0; i < 100 && (await page.locator(".menu").isVisible()) !== shown; i++) await page.clock.runFor(500);
-  };
-  await page.evaluate(() => document.exitPointerLock());
-  await menuShown(true);
   await page.click("text=Infinite mode");
-  await menuShown(false);
+  await menuShown(page, false);
   const hint = page.locator(".hint");
   if ((await page.locator(".score").textContent()) !== "0" || /You reached/.test(await hint.textContent())) return false;
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" })));
@@ -244,7 +256,7 @@ async function infiniteRun(page) {
 async function main() {
   const runs = await courseRuns();
   const server = await serve(site);
-  const url = `http://127.0.0.1:${server.address().port}/?map=test-course`;
+  const url = `http://127.0.0.1:${server.address().port}/`;
   // Full Chromium in its new headless mode (Nix has no headless shell), with
   // SwiftShader for WebGL without a GPU.
   const browser = await chromium.launch({ channel: "chromium", args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
@@ -264,14 +276,18 @@ async function main() {
     if (await bindGa(page)) console.log("ok: the settings bind a key and remember it");
     else fail("binding a key in the settings doesn't stick");
     await page.click(".play", { timeout: 30_000 });
+    const card = page.locator(".map", { hasText: "Test course" });
+    if (/^Test courseEasy/.test(await card.textContent())) console.log("ok: Play opens the map selection");
+    else fail("the map selection doesn't show the test map as easy and not completed");
+    await card.locator(".start").click();
     const started = await page
       .waitForFunction(() => document.pointerLockElement && !document.querySelector(".menu"), null, { timeout: 10_000 })
       .then(() => true, () => false);
     if (!started) {
-      fail("Play doesn't start the game");
+      fail("picking a map doesn't start the game");
       return failed;
     }
-    console.log("ok: Play starts the game");
+    console.log("ok: picking a map starts the game");
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     await page.clock.runFor(500);
     if (await everyFrameShows(page)) console.log("ok: every frame shows the game moving on");
@@ -296,6 +312,8 @@ async function main() {
       if (await page.locator(".hint", { hasText: "Finished in" }).isVisible()) console.log("ok: the course is finished");
       else fail("all sections cleared, but the game doesn't show the course as finished");
     }
+    if (await runRemembered(page)) console.log("ok: the map selection shows the finished run");
+    else fail("the map selection doesn't show the finished run");
     if (await infiniteRun(page)) console.log("ok: infinite mode starts, and leaving the checkpoint on foot ends the run");
     else fail("infinite mode doesn't start, or doesn't end the run at a reset");
   } finally {

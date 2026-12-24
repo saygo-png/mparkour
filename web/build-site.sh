@@ -1,35 +1,36 @@
 #!/usr/bin/env bash
 # Puts the site together in OUT: index.html, the game's wasm with its JS half,
-# and the JS libraries the page loads. Used by nix/site.nix and by CI
+# the maps with their previews, and the JS libraries the page loads. Used by nix/site.nix and by CI
 # (.github/workflows/deploy.yaml).
 #
-# Usage: web/build-site.sh GAME.wasm OUT
-# Needs wasm32-wasi-ghc, wasm-opt and esbuild on PATH, and THREE and
-# BROWSER_WASI_SHIM set to those npm packages (the `wasm` dev shell sets them).
+# Usage: web/build-site.sh GAME.wasm PREVIEW.wasm OUT
+# Needs wasm32-wasi-ghc, wasm-opt, esbuild, wasmtime and cwebp on PATH, and THREE
+# and BROWSER_WASI_SHIM set to those npm packages (the `wasm` dev shell sets them).
 set -euo pipefail
 wasm=$1
-out=$2
+preview=$2
+out=$3
 
 mkdir -p "$out/vendor/three/addons/loaders" "$out/vendor/three/addons/utils" "$out/vendor/browser_wasi_shim"
 cp "$(dirname "$0")/index.html" "$out/index.html"
 # Sound files (credited in README.md).
 cp -r "$(dirname "$0")/sounds" "$out/sounds"
-# Models made in Blender, like the wand (web/models/README.md), and their
-# list: the game asks only for the models it lists, as asking for a missing one
-# is a 404.
+# Models made in Blender, like the wand (web/models/README.md).
 mkdir -p "$out/models"
-models=()
-for f in "$(dirname "$0")"/models/*.glb; do
-  [ -e "$f" ] || continue
-  cp "$f" "$out/models/"
-  models+=("\"$(basename "$f")\"")
+cp "$(dirname "$0")"/models/*.glb "$out/models" || true
+# The courses (TrenchBroom maps, editor/README.md), each with a preview for the map
+# selection (preview/Main.hs).
+mkdir -p "$out/maps"
+for map in "$(dirname "$0")"/maps/*.map; do
+  cp "$map" "$out/maps/"
+  wasmtime run -C cache=n "$preview" <"$map" |
+    cwebp -quiet -q 90 -resize 480 270 -o "$out/maps/$(basename "$map" .map).webp" -- -
 done
-(
-  IFS=,
-  echo "[${models[*]}]"
-) >"$out/models/list.json"
-# The courses (TrenchBroom maps, editor/README.md).
-cp -r "$(dirname "$0")/maps" "$out/maps"
+# Lists what is there for the game, as asking for a missing file is a 404.
+for folder in models maps; do
+  files=$(cd "$out/$folder" && printf ',"%s"' *)
+  echo "[${files:1}]" >"$out/$folder/list.json"
+done
 # Makes the game about 40% smaller (20% when compressed), and up to 10% faster.
 wasm-opt -O3 --enable-bulk-memory --enable-reference-types --enable-simd --enable-sign-ext \
   --enable-nontrapping-float-to-int --enable-mutable-globals --enable-multivalue --enable-extended-const \

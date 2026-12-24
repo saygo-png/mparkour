@@ -10,7 +10,9 @@ module View (
 ) where
 
 import Data.List (delete, find, (!?))
-import Data.Maybe (fromMaybe, isJust)
+import Data.List.NonEmpty (nonEmpty)
+import Data.Map qualified as Map
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import FrameStats qualified
 import Miso (View, text)
 import Miso qualified
@@ -33,7 +35,8 @@ import Web qualified
 
 -- | The game as the page shows it: equal while the page looks the same, apart from
 -- what 'showLive' keeps up to date. Miso builds the whole page again when this
--- changes, which takes longer than the rest of a frame.
+-- changes, which takes longer than the rest of a frame. The maps' runs aren't compared: they
+-- change together with 'finishedAt'.
 data Screen = Screen
   { game :: Model
   , ready :: Bool
@@ -47,7 +50,7 @@ instance Eq Screen where
   a == b = a.game.options `same` b.game.options && a.ready == b.ready && shown a.game == shown b.game
     where
       shown m =
-        ( (m.playing, m.started, m.page, m.best, m.course, m.mapError, m.frames)
+        ( (m.playing, m.started, m.page, m.course, m.mapError, m.frames)
         , (m.lastScore, m.bestScore)
         , (m.cur.checkpoint, m.cur.deaths, m.cur.gaLeft, (\n -> (n.orbsHave, n.orbsNeed)) <$> m.cur.orbNotice, m.cur.finishedAt)
         )
@@ -71,9 +74,13 @@ resetSettings m = m{page = Settings, options = (defaultOptions m.phone){curve = 
 
 -- | All of the page but the canvas.
 viewHud :: Screen -> [View () () Screen Msg]
-viewHud s = hud s ++ [touchButtons | m.phone, m.playing] ++ [if m.page == MainMenu then menu m else settings m | not m.playing]
+viewHud s = hud s ++ [touchButtons | m.phone, m.playing] ++ [page | not m.playing]
   where
     m = s.game
+    page = case m.page of
+      MainMenu -> menu m
+      Maps selected -> mapSelection selected m
+      _settings -> settings m
 
 -- | Shows what changes in almost every frame, without miso: 'hud' leaves these empty.
 showLive :: Model -> IO ()
@@ -158,9 +165,11 @@ menu m =
     [class_ "menu"]
     [ h1_ [] [text "mparkour"]
     , p_ [] [text "Reach every checkpoint. Touching the ground outside a checkpoint will reset you."]
-    , button_ [class_ "play", onClick (Play id)] [text (if m.started then "Resume" else "Play")]
-    , button_ [onClick (Play switchMode)] [text (if isJust m.infinite then "Back to the course" else "Infinite mode")]
-    , button_ [onClick (open Settings)] [text "Settings"]
+    , div_ [class_ "buttons"] $
+        [button_ [class_ "play", onClick (if m.started then Play id else open (Maps Nothing))] [text (if m.started then "Resume" else "Play")]]
+          ++ [button_ [onClick (open (Maps Nothing))] [text "Maps"] | m.started]
+          ++ [button_ [onClick (Play startInfinite)] [text "Infinite mode"] | isNothing m.infinite]
+          ++ [button_ [onClick (open Settings)] [text "Settings"]]
     , div_
         [class_ "controls"]
         [ table_
@@ -179,9 +188,44 @@ menu m =
                 ]
             ]
         ]
-    , p_ [] [text (Miso.String.unwords (["Best time: " <> ms (clock b) <> "." | Just b <- [m.best]] ++ ["Best infinite run: " <> ms (checkpointCount m.bestScore) <> "." | m.bestScore > 0]))]
+    , p_ [] [text ("Best infinite run: " <> ms (checkpointCount m.bestScore) <> ".") | m.bestScore > 0]
     , tuning m
     ]
+
+-- | The maps to choose from, and beside them the details of one: another page of the menu.
+mapSelection :: Maybe MisoString -> Model -> View () () Screen Msg
+mapSelection selected m =
+  div_
+    [class_ "menu"]
+    [ div_
+        [class_ "panel wide"]
+        [ div_ [class_ "head"] [h1_ [] [text "Maps"], button_ [class_ "back", onClick (open MainMenu)] [text "Back"]]
+        , div_ [class_ "selection"] (div_ [class_ "maps"] (map tile (mapsInOrder m)) : [details g | Just g <- [(`Map.lookup` m.maps) =<< selected]])
+        ]
+    ]
+  where
+    tile g =
+      div_
+        [class_ "map"]
+        [ button_ [class_ "start", onClick (Play (playMap g))] [img_ [src_ g.picture], h2_ [] [text (ms g.mapLevel.levelName)], difficulty g]
+        , button_
+            [class_ (if selected == Just g.file then "info picked" else "info"), onClick (open (Maps (if selected == Just g.file then Nothing else Just g.file)))]
+            [text "Details"]
+        ]
+    details g =
+      div_
+        [class_ "details"]
+        ( [ h2_ [] [text (ms g.mapLevel.levelName)]
+          , difficulty g
+          , div_ [] [text (ms g.mapLevel.description)]
+          ]
+            ++ [div_ [] [text ("Best time: " <> ms (clock (minimum runs)))] | Just runs <- [nonEmpty g.runs]]
+            ++ [div_ [class_ "past"] [text ("Past runs: " <> Miso.String.intercalate ", " (map (ms . clock) g.runs))] | not (null g.runs)]
+        )
+    difficulty g =
+      div_ [class_ "difficulty"] $
+        span_ [] [text (maybe "" (ms . difficultyName) g.mapLevel.difficulty)]
+          : [span_ [class_ "completed"] [text "✓ Completed"] | not (null g.runs)]
 
 -- | The settings: another page of the menu.
 settings :: Model -> View () () Screen Msg

@@ -50,7 +50,7 @@
       mparkour = self.callCabal2nix "mparkour" (lib.fileset.toSource {
         root = ./.;
         # web/maps for the tests, which check that the game's maps load.
-        fileset = lib.fileset.unions [./mparkour.cabal ./src ./app ./test ./web/maps];
+        fileset = lib.fileset.unions [./mparkour.cabal ./src ./app ./preview ./test ./web/maps];
       }) {};
     };
     wasmHaskellPackagesWith = pkgs: overrides:
@@ -132,7 +132,7 @@
         site = site pkgs (optimizedWasmHaskellPackages pkgs);
         tests = lib.fileset.toSource {
           root = ./test;
-          fileset = lib.fileset.unions [./test/e2e ./test/CourseRuns.hs ./test/maps];
+          fileset = lib.fileset.unions [./test/e2e ./test/CourseRuns.hs];
         };
       };
 
@@ -156,7 +156,7 @@
       hlint = pkgs.runCommand "mparkour-hlint" {nativeBuildInputs = [pkgs.hlint];} ''
         cd ${lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [./.hlint.yaml ./src ./app ./test ./web/SingleFile.hs];
+          fileset = lib.fileset.unions [./.hlint.yaml ./src ./app ./preview ./test ./web/SingleFile.hs];
         }}
         hlint src app test web
         touch $out
@@ -213,7 +213,7 @@
       wasm = pkgs.mkShellNoCC {
         # The node wasm32-wasi-ghc runs, for post-link.mjs: a second one would
         # only grow the Nix store CI restores.
-        packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs_latest pkgs.binaryen pkgs.esbuild];
+        packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs_latest pkgs.binaryen pkgs.esbuild pkgs.wasmtime pkgs.libwebp];
         THREE = inputs.three;
         BROWSER_WASI_SHIM = inputs.browser-wasi-shim;
       };

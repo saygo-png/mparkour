@@ -418,6 +418,11 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - Settings: a page of the menu, with mouse sensitivity, frame timing, volume, noise effects
   (off by default), rain (on by default), the colorscheme and the key bindings. Every action takes any
   number of bindings, each a key, a mouse button, or several held together.
+- Maps: Play opens the map selection, a grid that has room for many maps. Each shows a preview picture that
+  the build draws, its title, difficulty and whether it has been completed. Clicking a map plays it. Its
+  Details button opens a sidebar beside the maps with the description, the best time and the times of past
+  completed runs. The difficulties are those of https://mercyparkour.codes/extras: Beginner, Easy, Low
+  Intermediate, Intermediate, High Intermediate, Hard, Very Hard, Expert, Super Expert.
 - Look: a grid on the ground, all in the colours of one colorscheme. Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
