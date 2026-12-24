@@ -52,7 +52,7 @@ import Data.Coerce (Coercible, coerce)
 import Miso.DSL (JSVal, ToArgs, ToJSVal, ToObject, jsg, (!), (#))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
-import Mparkour.Math (Quaternion (..), V3 (..), Vec)
+import Mparkour.Math (Quaternion (..), Vec (..))
 
 -- | Things that can be placed in the scene.
 class (Coercible o JSVal, ToObject o, ToJSVal o) => Object3D o where
@@ -173,7 +173,7 @@ setSize :: WebGLRenderer -> Int -> Int -> IO ()
 setSize renderer width height = void (renderer # "setSize" $ (width, height, True))
 
 render :: WebGLRenderer -> Scene -> PerspectiveCamera -> IO ()
-render renderer scene camera = void (renderer # "render" $ (scene, camera))
+render (WebGLRenderer renderer) (Scene scene) (PerspectiveCamera camera) = jsRender renderer scene camera
 
 -- * What 'Render.draw' sets every frame
 
@@ -182,6 +182,7 @@ render renderer scene camera = void (renderer # "render" $ (scene, camera))
 -- more time than everything else in it.
 #ifdef wasm32_HOST_ARCH
 foreign import javascript unsafe "$1.visible = !!$2" jsVisible :: JSVal -> Bool -> IO ()
+foreign import javascript unsafe "$1.render($2, $3)" jsRender :: JSVal -> JSVal -> JSVal -> IO ()
 foreign import javascript unsafe "$1.frustumCulled = !!$2" jsFrustumCulled :: JSVal -> Bool -> IO ()
 foreign import javascript unsafe "$1.opacity = $2" jsOpacity :: JSVal -> Double -> IO ()
 foreign import javascript unsafe "$1.depthWrite = !!$2" jsDepthWrite :: JSVal -> Bool -> IO ()
@@ -198,6 +199,9 @@ jsVisible _ _ = pure ()
 jsFrustumCulled _ _ = pure ()
 jsDepthWrite _ _ = pure ()
 jsForceSinglePass _ _ = pure ()
+
+jsRender :: JSVal -> JSVal -> JSVal -> IO ()
+jsRender _ _ _ = pure ()
 
 jsOpacity :: JSVal -> Double -> IO ()
 jsOpacity _ _ = pure ()

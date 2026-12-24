@@ -60,8 +60,10 @@ update game = \case
 -- waits for the next frame whenever it draws the page.
 gameLoop :: Game -> Sub Screen Msg
 gameLoop game sink = rAFSub id $ \t -> do
+  before <- readIORef game.model
   nextFrame game t `catch` \(e :: SomeException) -> Miso.consoleError (ms (show e))
-  sink . Show =<< readIORef game.model
+  now <- readIORef game.model
+  when (Screen now /= Screen before) $ sink (Show now)
 
 nextFrame :: Game -> Double -> IO ()
 nextFrame game t = do
