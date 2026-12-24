@@ -17,7 +17,7 @@ import Control.Monad (forM, forM_, unless, when)
 import Data.Char (toLower)
 import Data.IORef
 import Data.List (isPrefixOf)
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Grain (extendChunk, glslColour, grained, grainedSprite, installGrain, scattering, shaded, shadedAlong, twinkle)
@@ -30,8 +30,8 @@ import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Math
 import Mparkour.Scheme
-import System.Random (mkStdGen, randomRs)
-import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Points (..), PointsMaterial (..), Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, setOffset, setPosition, setQuaternion, setRepeat, setScale, (.=))
+import System.Random (mkStdGen, randomRs, uniformR)
+import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), InstancedBufferAttribute (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Points (..), PointsMaterial (..), Scene (..), ShaderMaterial (..), Sprite (..), SpriteMaterial (..), Uniform (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, setOffset, setPosition, setQuaternion, setRepeat, setScale, (.=))
 import Three qualified
 import Web hiding (new)
 import Web qualified
@@ -49,6 +49,7 @@ data Scene3D = Scene3D
   , checkpointWaves :: [Wave]
   , leaf :: Leaf
   , stars :: Stars
+  , shower :: Rain
   , drawn :: IORef Drawn
   }
 
@@ -110,6 +111,8 @@ data Frame = Frame
   -- ^ GA is available: the wand's tip glows.
   , noise :: Bool
   -- ^ Draw with the noise ("Grain"), or smoothly.
+  , rain :: Maybe Double
+  -- ^ How hard it rains, from 0 to 1, if it does.
   }
 
 -- | Call it once, before anything is drawn.
@@ -158,11 +161,13 @@ setup colour canvas = do
   add scene leaf.blade
   stars <- makeStars (colour Fg)
   add scene stars.sky
+  shower <- makeRain (blend 0.5 (colour Blue) (colour Fg))
+  add scene shower.drops
 
   paints <- makePaints colour
   time <- seconds
   drawn <- newIORef Drawn{size = (0, 0), levelView = Nothing, noisy = Nothing, motion = motionless time}
-  pure Scene3D{colour, renderer, scene, paints, camera, wand, beam, bhopWave, checkpointWaves, leaf, stars, drawn}
+  pure Scene3D{colour, renderer, scene, paints, camera, wand, beam, bhopWave, checkpointWaves, leaf, stars, shower, drawn}
 
 -- | Frees the GPU's memory when the canvas is gone.
 close :: Scene3D -> IO ()
@@ -468,6 +473,179 @@ starFragment =
   #endif
 
   """
+
+-- * Rain
+
+-- | All raindrops, drawn at once. The GPU moves them: a drop is only sent to it when it
+-- starts to fall, with where and when it will hit a surface.
+data Rain = Rain
+  { drops :: Mesh
+  , hits :: InstancedBufferAttribute
+  -- ^ Where each drop hits, and when, in seconds.
+  , surfaces :: InstancedBufferAttribute
+  -- ^ The way the surface faces there, and a random number from 0 to 1.
+  , clock :: Uniform
+  , amount :: Uniform
+  -- ^ How hard it rains.
+  }
+
+-- | How many drops there are at a time, and how many start to fall in a second. Each
+-- takes the place of the oldest.
+dropCount, dropsPerSecond :: Int
+dropCount = 3200
+dropsPerSecond = 800
+
+-- | In m/s.
+dropSpeed :: Double
+dropSpeed = 9
+
+makeRain :: Colour -> IO Rain
+makeRain colour = do
+  geo <- new BufferGeometry "InstancedBufferGeometry" ()
+  -- Triangles around a circle of radius 1, each with its number as z: the falling drop,
+  -- its ripple, and the droplets that jump up.
+  setAttribute geo "position" 3 (concat [[x, y, part] | part <- [0 .. 5], (x, y) <- [(-sqrt 3, -1), (sqrt 3, -1), (0, 2)]])
+  let perDrop name = do
+        attribute <- new InstancedBufferAttribute "InstancedBufferAttribute" . (,4 :: Int) =<< Three.floats (replicate (4 * dropCount) 0)
+        call_ geo "setAttribute" (name :: MisoString, attribute)
+        pure attribute
+  hits <- perDrop "hit"
+  surfaces <- perDrop "surface"
+  let uniform = fmap Uniform . toJSVal =<< object ["value" := (0 :: Double)]
+  clock <- uniform
+  amount <- uniform
+  uniforms <- object ["time" := clock, "amount" := amount]
+  defines <- object ["COLOUR" := glslColour colour, "SPEED" := show dropSpeed]
+  paint <- new ShaderMaterial "ShaderMaterial" =<< object ["uniforms" := uniforms, "defines" := defines, "vertexShader" := rainVertex, "fragmentShader" := rainFragment, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
+  drops <- newMesh geo paint
+  (Three.frustumCulled .= False) drops
+  setField drops "renderOrder" (1 :: Int) -- Over the checkpoints' circles.
+  pure Rain{drops, hits, surfaces, clock, amount}
+
+rainVertex :: MisoString
+rainVertex =
+  """
+  uniform float time;
+  uniform float amount;
+  attribute vec4 hit;
+  attribute vec4 surface;
+  varying vec2 vAt;
+  varying float vDensity;
+  flat varying int vPart;
+
+  void main() {
+    vPart = int( position.z );
+    vAt = position.xy;
+    float since = time - hit.w;
+    float height = - since * SPEED;
+    vec3 middle = hit.xyz + vec3( 0.0, max( height, 0.0 ), 0.0 );
+    vec3 toEye = cameraPosition - middle;
+    float away = length( toEye );
+    // What is thinner than a pixel is drawn a pixel wide, but fainter.
+    float pixel = away / ( projectionMatrix[ 1 ][ 1 ] * 540.0 );
+    vec3 across = normalize( cross( surface.xyz, vec3( 0.0, 0.0, 1.0 ) ) );
+    vec3 along = cross( surface.xyz, across );
+    vec3 at;
+
+    if ( vPart == 0 ) {
+      // It goes into the surface from its lower end on.
+      float bottom = max( height, 0.0 );
+      float top = height + 0.65;
+      vDensity = top > 0.0 ? 0.7 : 0.0;
+      at = hit.xyz + vec3( 0.0, position.y < 0.0 ? bottom : top, 0.0 );
+      float width = max( 0.008, pixel );
+      vDensity *= 0.008 / width;
+      at += position.x * width * normalize( vec3( toEye.z, 0.0, - toEye.x ) + vec3( 1e-6, 0.0, 0.0 ) );
+    } else if ( vPart == 1 ) {
+      float age = since / 0.9;
+      vDensity = age > 0.0 && age < 1.0 ? 0.9 * ( 1.0 - age ) * ( 1.0 - age ) : 0.0;
+      float radius = ( 0.14 + 0.16 * surface.w ) * sqrt( max( age, 0.0 ) );
+      at = hit.xyz + 0.045 * surface.xyz + radius * ( position.x * across + position.y * along );
+    } else {
+      // Thrown up and outward, and falling back.
+      float angle = 1.5708 * ( position.z + 0.6 * sin( 40.0 * surface.w + 9.0 * position.z ) );
+      float up = 0.9 + 0.6 * fract( 7.0 * surface.w + 0.37 * position.z );
+      float jump = up * since - 3.0 * since * since;
+      vDensity = since > 0.0 && jump > 0.0 ? 0.8 : 0.0;
+      at = hit.xyz + 0.5 * since * ( cos( angle ) * across + sin( angle ) * along ) + jump * surface.xyz;
+      float size = max( 0.011, pixel );
+      vDensity *= 0.011 * 0.011 / ( size * size );
+      vec3 right = normalize( vec3( toEye.z, 0.0, - toEye.x ) + vec3( 1e-6, 0.0, 0.0 ) );
+      at += size * ( position.x * right + position.y * normalize( cross( toEye, right ) ) );
+    }
+
+    // From a light rain, with a sixth of the drops, to all of them.
+    vDensity *= smoothstep( 0.0, 0.1, 0.15 + 0.95 * amount - fract( 61.0 * surface.w ) );
+    // Gone before the fog starts, and not right in the player's face.
+    vDensity *= smoothstep( 0.5, 3.0, away ) * ( 1.0 - smoothstep( 12.0, 25.0, away ) );
+    gl_Position = vDensity > 0.0 ? projectionMatrix * viewMatrix * vec4( at, 1.0 ) : vec4( 2.0, 2.0, 2.0, 1.0 );
+  }
+  """
+
+rainFragment :: MisoString
+rainFragment =
+  """
+  varying vec2 vAt;
+  varying float vDensity;
+  flat varying int vPart;
+
+  // A ring this wide, blurred to at least a pixel.
+  float ring( float from, float radius ) {
+    float width = max( 0.1, fwidth( from ) );
+    return 0.1 / width * max( 1.0 - abs( from - radius ) / width, 0.0 );
+  }
+
+  void main() {
+    float from = length( vAt );
+    float share = vPart == 0 ? max( 0.5 - 0.5 * vAt.y, 0.0 ) * max( 1.0 - vAt.x * vAt.x, 0.0 )
+      : vPart == 1 ? ring( from, 0.88 ) + 0.5 * ring( from, 0.5 )
+      : 1.0 - smoothstep( 0.5, 1.0, from );
+    gl_FragColor = vec4( COLOUR, share * vDensity );
+  }
+  """
+
+-- | Sends the drops to the GPU that started to fall since the last frame. All of them, as
+-- if it had rained all along, when the last frame was somewhere else or without rain.
+drawRain :: Rain -> Frame -> Motion -> Motion -> IO ()
+drawRain r f was now = do
+  setVisible r.drops (isJust f.rain)
+  forM_ f.rain $ \amount -> do
+    (Three.value .= amount) r.amount
+    (Three.value .= now.time) r.clock
+    forM_ [max (lastDrop + 1) (newest - dropCount + 1) .. newest] $ \i -> do
+      let (at, time, facing, random) = raindrop f.eye.y centre below i
+          place = i `mod` dropCount
+      Three.setVertex r.hits place at time
+      Three.setVertex r.surfaces place facing random
+  where
+    moved = f.eye - was.lastEye
+    elsewhere = not was.raining || was.inLevel /= now.inLevel || norm moved > 3
+    dropsAt time = floor (time * fromIntegral dropsPerSecond) :: Int
+    newest = dropsAt now.time
+    lastDrop = if elsewhere then newest - dropCount else dropsAt was.time
+    -- It takes about a second to come down to the player, who will be further by then.
+    centre = if elsewhere then f.eye else f.eye + horizontal (speedOf (now.time - was.time) was.lastEye f.eye)
+    below = [p | s <- f.level.solids, let p = s.poly, all (\axis -> axis p.polyMin < axis centre + rainReach && axis p.polyMax > axis centre - rainReach) [(.x), (.z)]]
+
+-- | How far from the player it rains, in metres.
+rainReach :: Double
+rainReach = 26
+
+-- | Where and when a drop hits, the way the surface faces there, and a random number. It
+-- falls onto the highest surface, so it is dry under a roof. Takes the height of the eye,
+-- the middle of the rain, and what may be hit.
+raindrop :: Double -> Vec -> [Poly] -> Int -> (Vec, Double, Vec, Double)
+raindrop eyeHeight centre below i = (V3 x ground z, started + (max ground eyeHeight + 10 - ground) / dropSpeed, facing, w)
+  where
+    (u, g1) = uniformR (0, 1) (mkStdGen i)
+    (v, g2) = uniformR (0, 2 * pi) g1
+    (w, _) = uniformR (0, 1) g2
+    -- Denser close to the player.
+    away = rainReach * u ** 0.7 :: Double
+    V3 x _ z = centre + away *^ V3 (cos v) 0 (sin v)
+    started = fromIntegral i / fromIntegral dropsPerSecond
+    (ground, facing) = foldl' higher (eyeHeight - 40, up) (mapMaybe (topAt x z) below)
+    higher a b = if fst b > fst a then b else a
 
 -- * Dissolving
 
@@ -927,6 +1105,7 @@ data Motion = Motion
   , reached :: (Int, Double)
   -- ^ The checkpoint the player is at, and when they reached it.
   , lastEye :: Vec
+  , raining :: Bool
   , glow :: Double
   -- ^ Of the wand's tip, from 0 to 1.
   , aim :: Quaternion
@@ -949,6 +1128,7 @@ motionless time =
     , settled = Nothing
     , reached = (0, 0)
     , lastEye = 0
+    , raining = False
     , glow = 0
     , aim = wandRest
     , swayNow = resting 0
@@ -976,6 +1156,7 @@ advance tip now f was =
     , settled = if was.settled == asked || swapped && dissolvesHere == was.dissolvesHere && crystalsHere == was.crystalsHere then asked else Nothing
     , reached
     , lastEye = f.eye
+    , raining = isJust f.rain
     , -- A quarter of the way in every frame.
       glow = was.glow + 0.25 * ((if f.gaReady then 1 else 0) - was.glow)
     , aim
@@ -1040,6 +1221,7 @@ draw s f = do
   setPosition s.stars.sky f.eye
   (Three.opacity .= time) s.stars.starPaint
   unless (isJust was.settled && was.settled == now.settled) $ sequence_ (zipWith3 dissolve lv.dissolves was.dissolvesHere now.dissolvesHere)
+  drawRain s.shower f old.motion now
   drawCheckpoint s f was now
   drawCrystals lv f was now
   case f.bhop of

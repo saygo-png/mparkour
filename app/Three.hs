@@ -10,6 +10,7 @@ module Three (
   newMesh,
   newPerspectiveCamera,
   floats,
+  setVertex,
 
   -- * Properties
   Property,
@@ -19,6 +20,7 @@ module Three (
   setScale,
   setRepeat,
   setOffset,
+  value,
 
   -- * Rendering
   setSize,
@@ -47,6 +49,9 @@ module Three (
   MeshLambertMaterial (..),
   SpriteMaterial (..),
   PointsMaterial (..),
+  ShaderMaterial (..),
+  Uniform (..),
+  InstancedBufferAttribute (..),
   CanvasTexture (..),
   Color (..),
   Fog (..),
@@ -130,6 +135,18 @@ newtype PointsMaterial = PointsMaterial JSVal
   deriving newtype (ToObject, ToJSVal)
   deriving anyclass (Material)
 
+newtype ShaderMaterial = ShaderMaterial JSVal
+  deriving newtype (ToObject, ToJSVal)
+  deriving anyclass (Material)
+
+-- | A number that a 'ShaderMaterial' gets, the same for everything it paints.
+newtype Uniform = Uniform JSVal
+  deriving newtype (ToObject, ToJSVal)
+
+-- | Four numbers for each copy of a mesh.
+newtype InstancedBufferAttribute = InstancedBufferAttribute JSVal
+  deriving newtype (ToObject, ToJSVal)
+
 newtype CanvasTexture = CanvasTexture JSVal
   deriving newtype (ToObject, ToJSVal)
 
@@ -158,12 +175,16 @@ newPerspectiveCamera fov aspect near far = new PerspectiveCamera "PerspectiveCam
 floats :: [Double] -> IO JSVal
 floats xs = withArrayLen xs (flip jsFloats)
 
+-- | Changes the numbers of one copy of a mesh.
+setVertex :: InstancedBufferAttribute -> Int -> Vec -> Double -> IO ()
+setVertex (InstancedBufferAttribute a) i (V3 x y z) = jsVertex a i x y z
+
 -- | A property that objects of type @o@ have, holding an @a@: how to set it.
 newtype Property o a = Property (JSVal -> a -> IO ())
 
 -- | Sets a property: @(opacity .= 0.5) material@.
 (.=) :: (Coercible o JSVal) => Property o a -> a -> o -> IO ()
-(Property set .= value) o = set (coerce o) value
+(Property set .= a) o = set (coerce o) a
 
 infixr 4 .=
 
@@ -173,6 +194,9 @@ setScale o (V3 x y z) = jsScale (coerce o) x y z
 
 setQuaternion :: (Object3D o) => o -> Quaternion -> IO ()
 setQuaternion o (Quaternion w (V3 x y z)) = jsQuaternion (coerce o) x y z w
+
+value :: Property Uniform Double
+value = Property jsValue
 
 -- | How often a texture repeats over a unit of its coordinates, and where it starts.
 setRepeat, setOffset :: CanvasTexture -> Double -> Double -> IO ()
@@ -219,6 +243,8 @@ foreign import javascript unsafe "$1.forceSinglePass = !!$2" jsForceSinglePass :
 foreign import javascript unsafe "$1.position.set($2, $3, $4)" jsPosition :: JSVal -> Double -> Double -> Double -> IO ()
 foreign import javascript unsafe "$1.scale.set($2, $3, $4)" jsScale :: JSVal -> Double -> Double -> Double -> IO ()
 foreign import javascript unsafe "$1.quaternion.set($2, $3, $4, $5)" jsQuaternion :: JSVal -> Double -> Double -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.value = $2" jsValue :: JSVal -> Double -> IO ()
+foreign import javascript unsafe "$1.setXYZW($2, $3, $4, $5, $6); $1.addUpdateRange(4 * $2, 4); $1.needsUpdate = true" jsVertex :: JSVal -> Int -> Double -> Double -> Double -> Double -> IO ()
 foreign import javascript unsafe "$1.repeat.set($2, $3)" jsRepeat :: JSVal -> Double -> Double -> IO ()
 foreign import javascript unsafe "$1.offset.set($2, $3)" jsOffset :: JSVal -> Double -> Double -> IO ()
 foreign import javascript unsafe "$1.traverse(o => [o.geometry, o.material?.alphaMap, o.material].forEach(x => x?.kept || x?.dispose()))" jsDispose :: JSVal -> IO ()
@@ -237,8 +263,12 @@ jsForceSinglePass _ _ = pure ()
 jsRender :: JSVal -> JSVal -> JSVal -> IO ()
 jsRender _ _ _ = pure ()
 
-jsOpacity :: JSVal -> Double -> IO ()
+jsOpacity, jsValue :: JSVal -> Double -> IO ()
 jsOpacity _ _ = pure ()
+jsValue _ _ = pure ()
+
+jsVertex :: JSVal -> Int -> Double -> Double -> Double -> Double -> IO ()
+jsVertex _ _ _ _ _ _ = pure ()
 
 jsRepeat, jsOffset :: JSVal -> Double -> Double -> IO ()
 jsRepeat _ _ _ = pure ()

@@ -38,9 +38,9 @@ game checks that before it adds it.
 the sliders change the flight live. When it feels right, copy the values shown
 under them into `src/Mparkour/Config.hs` to make them the default.
 
-**Settings.** The menu's settings page has the look sensitivity, a toggle mode
+**Settings.** The menu's settings page has the look sensitivity, the volumes of the music and the effects, a toggle mode
 for GA (on by default on phones), the frame timing display, the noise effects
-(smooth shading when off), the colorscheme and the keys. Every action takes any
+(smooth shading when off), rain, the colorscheme and the keys. Every action takes any
 number of bindings: `+` adds one, clicking one removes it. A binding is a key or a mouse button, or several held
 together, like `Shift` + `F` + `E`. The browser remembers them. Reset puts
 all of the settings page back to its defaults, `defaultOptions` in `app/Storage.hs`.
@@ -249,6 +249,9 @@ web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.rel
 - [144BPM_Frigid_Loops_Blacksmith52_choir](https://freesound.org/people/Blacksmith52/sounds/852135/)
   by Blacksmith52 (CC0), the glide sound: `web/sounds/glide.mp3`. Changed: the end
   blends into the start, so that it loops cleanly, and converted to MP3.
+- [Ambient-01_JungleHills.wav](https://freesound.org/people/larval1977/sounds/38487/)
+  by larval1977 (CC0), the background music: `web/sounds/music.mp3`. Changed: quieter,
+  the end blends into the start, so that it loops cleanly, and converted to MP3.
 - [Surface-Stable Fractal Dithering](https://runevision.com/tech/dither3d/) by
   Rune Skovbo Johansen (runevision), which the game's noise shading
   (`app/Grain.hs`) is modelled on. Its source:
