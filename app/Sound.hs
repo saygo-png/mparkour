@@ -40,7 +40,7 @@ data Sound
     Bhop
   | -- | Picking up an orb: a crow's caw (web/sounds/crow_caw.wav, CC0 by zeroisnotnull).
     OrbPickup
-  | -- | A note of a jouhikko, a bowed lyre (web/sounds/checkpoint.wav, CC BY 4.0 by jurpobiltema).
+  | -- | A clink of a wine glass (web/sounds/checkpoint.wav, CC0 by lmr9).
     CheckpointReached
   | -- | Reaching the last checkpoint: a choir (web/sounds/lun.mp3, CC BY-NC 3.0 by HuntersCrossbow).
     CourseFinished
@@ -177,7 +177,7 @@ play (Audio ref) sound = readIORef ref >>= mapM_ go
         if charge >= 1 then playSample s LaunchFull 0.55 else playSample s LaunchPart (0.35 + 0.35 * charge)
       Bhop -> playSample s BhopNote 0.6
       OrbPickup -> playSample s Caw 0.8
-      CheckpointReached -> playSample s Checkpoint 0.8
+      CheckpointReached -> playSample s Checkpoint 1.2
       CourseFinished -> playSample s Choir 0.4
       Death -> tone s "sawtooth" 300 60 0.35 0.12
 
