@@ -113,8 +113,7 @@ frame m =
     , levelNumber = m.course.number
     , -- Respawns jump; the rest is interpolated.
       eye = if norm (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
-    , yaw = if m.playing then m.camYaw else m.cur.yaw
-    , pitch = if m.playing then m.camPitch else m.cur.pitch
+    , view = if m.playing then look m.camYaw m.camPitch else look m.cur.yaw m.cur.pitch
     , crystals = activeCrystals (levelOf m) m.cur
     , target = maybe (gaTarget (levelOf m) m.cur) (Just . (.gaGoal)) m.cur.ga
     , beamed = fst <$> m.cur.beam

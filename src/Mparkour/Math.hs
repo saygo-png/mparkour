@@ -27,7 +27,7 @@ module Mparkour.Math (
   conjugate,
   fromUnitVectors,
   aiming,
-  slerp,
+  between,
 ) where
 
 import GHC.Records (HasField (..))
@@ -151,19 +151,11 @@ aiming point along from target = fromUnitVectors (rotate from (normOr up hit)) (
     near = dot point along
     hit = point + (sqrt (max 0 (near * near + dot target target - dot point point)) - near) *^ along
 
--- | Spherical interpolation, the short way round.
-slerp :: Quaternion -> Quaternion -> Double -> Quaternion
-slerp a b0 t
-  | cosHalf >= 1 = a
-  | sinHalf < 1e-6 = unit (mix (1 - t) t)
-  | otherwise = mix (sin ((1 - t) * half) / sinHalf) (sin (t * half) / sinHalf)
+-- | A rotation some of the way (0 to 1) from one to another, the short way round.
+between :: Quaternion -> Quaternion -> Double -> Quaternion
+between a@(Quaternion aw av) b t = unit (Quaternion ((1 - t) * aw + bw) ((1 - t) *^ av + bv))
   where
-    d = qdot a b0
-    (b, cosHalf) = if d < 0 then (scale (-1) b0, -d) else (b0, d)
-    sinHalf = sqrt (1 - cosHalf * cosHalf)
-    half = atan2 sinHalf cosHalf
-    mix ka kb = add (scale ka a) (scale kb b)
-    add (Quaternion aw av) (Quaternion bw bv) = Quaternion (aw + bw) (av + bv)
+    Quaternion bw bv = scale (if qdot a b < 0 then -t else t) b
 
 scale :: Double -> Quaternion -> Quaternion
 scale k (Quaternion w v) = Quaternion (k * w) (k *^ v)

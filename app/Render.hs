@@ -62,8 +62,12 @@ data Drawn = Drawn
 data LevelView = LevelView
   { shown :: Int
   , meshes :: Group
-  , orbs :: [Dissolve]
-  , checkpointViews :: [[CheckpointView]]
+  , dissolves :: [Dissolve]
+  -- ^ The orbs, then each checkpoint's circle and wall in each of the
+  -- 'checkpointRoles', so that one can dissolve into another.
+  , aquaMasks :: [CanvasTexture]
+  -- ^ Of each checkpoint's aqua circle: 'draw' stretches it to spread the aqua over
+  -- the circle.
   , crystalViews :: [CrystalView]
   , waves :: [Wave]
   }
@@ -80,22 +84,13 @@ data CrystalView = CrystalView
   -- ^ The target glow.
   }
 
--- | A checkpoint in one of the 'checkpointRoles'. Each checkpoint has all of them, so
--- that one can dissolve into another.
-data CheckpointView = CheckpointView
-  { circle :: Dissolve
-  , wall :: Dissolve
-  , mask :: Maybe CanvasTexture
-  -- ^ Of the aqua circle: 'draw' stretches it to spread the aqua over the circle.
-  }
-
 data Frame = Frame
   { level :: Level
   , levelNumber :: Int
   -- ^ Changes when a new level replaces the old one.
   , eye :: Vec
-  , yaw :: Double
-  , pitch :: Double
+  , view :: Quaternion
+  -- ^ The way the eye looks.
   , crystals :: [Vec]
   -- ^ The active ones: yellow, the others gray.
   , target :: Maybe Vec
@@ -190,28 +185,27 @@ buildLevel colour shown level = do
     pure orb
   -- Thinner toward the top.
   wallFade <- linearMask [(0, 0.1), (1, 1)]
-  checkpointViews <- forM level.checkpoints $ \c -> forM checkpointRoles $ \role -> do
+  (aquaMasks, checkpointDissolves) <- fmap unzip . forM level.checkpoints $ \c -> do
     let rim a = V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
-    mask <- if role == Aqua then Just <$> radialMask 256 [(0.7, 1), (0.95, 0)] else pure Nothing
-    forM_ mask $ \m -> setOffset m 0.5 0.5
-    circle <- dissolving 0 1 (colour role) $ \paint -> do
-      forM_ mask $ setField paint "alphaMap"
-      m <- polygonMesh [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]] paint
-      setPosition m c.cpCentre
-      pure m
-    wall <- dissolving 0 1 (colour role) $ \paint -> do
-      setField paint "alphaMap" wallFade
-      geo <- cylinder True c.cpRadius c.cpRadius 0.49 64
-      m <- newMesh geo paint
-      setPosition m c.cpCentre
-      pure m
-    forM_ [circle, wall] $ \d -> do
-      (Three.depthWrite .= False) d.paint
-      add group d.mesh
-    pure CheckpointView{circle, wall, mask}
+    aquaMask <- radialMask 256 [(0.7, 1), (0.95, 0)]
+    setOffset aquaMask 0.5 0.5
+    views <- forM checkpointRoles $ \role -> do
+      circle <- dissolving 0 1 (colour role) $ \paint -> do
+        when (role == Aqua) $ setField paint "alphaMap" aquaMask
+        polygonMesh [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]] paint
+      wall <- dissolving 0 1 (colour role) $ \paint -> do
+        setField paint "alphaMap" wallFade
+        geo <- cylinder True c.cpRadius c.cpRadius 0.49 64
+        newMesh geo paint
+      forM_ [circle, wall] $ \d -> do
+        (Three.depthWrite .= False) d.paint
+        setPosition d.mesh c.cpCentre
+        add group d.mesh
+      pure [circle, wall]
+    pure (aquaMask, concat views)
   waves <- mapM (makeWave . colour) [Green, Aqua]
   forM_ waves $ add group . fst
-  pure LevelView{shown, meshes = group, orbs, checkpointViews, crystalViews, waves}
+  pure LevelView{shown, meshes = group, dissolves = orbs ++ concat checkpointDissolves, aquaMasks, crystalViews, waves}
 
 -- | The meshes of the frame's level: the ones it has, or new ones for a new level.
 levelFor :: Scene3D -> Frame -> Maybe LevelView -> IO LevelView
@@ -465,14 +459,23 @@ fade dt opacity was
 checkpointRoles :: [Role]
 checkpointRoles = [Green, Aqua, Gray]
 
--- | The opacities of a checkpoint's circle and wall in one of its colours: the next
--- one is bright, the current one softer, and the ones behind it gray with no wall.
-checkpointOpacity :: Frame -> Double -> Int -> Role -> (Double, Double)
-checkpointOpacity f sinceReached i role
-  | role == shown = (circle, wall)
-  | swapping && role == Aqua = (circle, 0)
-  | otherwise = (0, 0)
+-- | The opacity that each of a level's 'dissolves' should have, some seconds after its
+-- checkpoint was reached.
+opacities :: Frame -> Double -> [Double]
+opacities f sinceReached =
+  [if Set.member i f.collected then 0 else 1 | (i, _) <- zip [0 ..] f.level.orbs]
+    ++ concat [checkpointOpacities f sinceReached i | (i, _) <- zip [0 ..] f.level.checkpoints]
+
+-- | The opacities of a checkpoint's circle and wall in each of the 'checkpointRoles':
+-- the next one is bright, the current one softer, and the ones behind it gray with no
+-- wall.
+checkpointOpacities :: Frame -> Double -> Int -> [Double]
+checkpointOpacities f sinceReached i = concatMap inRole checkpointRoles
   where
+    inRole role
+      | role == shown = [circle, wall]
+      | swapping && role == Aqua = [circle, 0]
+      | otherwise = [0, 0]
     current = i == f.checkpoint
     -- While the first wave crosses it, the green stays and the aqua spreads over
     -- it. Both have the same grains, so each grain changes colour.
@@ -674,7 +677,9 @@ crystalSpin f toEye = axisAngle toEye (1.6 * angle) <> axisAngle up (pi * left ^
     (left, angle) = wiggleOf f
 
 wandWiggle :: Frame -> Quaternion
-wandWiggle f = axisAngle (V3 0 0 1) (snd (wiggleOf f))
+wandWiggle f
+  | isJust f.sinceGa = axisAngle (V3 0 0 1) (snd (wiggleOf f))
+  | otherwise = mempty
 
 -- * How the wand moves
 
@@ -695,14 +700,16 @@ wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
 
 -- | The wand casts a bhop: it strikes down at the ground and swings back in a loop.
 strike :: Frame -> Quaternion
-strike f = axisAngle up (0.35 * cast * sin (2 * pi * swing)) <> axisAngle (V3 1 0 0) (-(0.9 * cast * sin (pi * swing)))
+strike f
+  | cast > 0 = axisAngle up (0.35 * cast * sin (2 * pi * swing)) <> axisAngle (V3 1 0 0) (-(0.9 * cast * sin (pi * swing)))
+  | otherwise = mempty
   where
-    cast = maybe 0 (\(_, t) -> max 0 (1 - t / 0.5)) f.bhop
+    cast = maybe 0 (\(_, t) -> 1 - t / 0.5) f.bhop
     swing = sqrt (1 - cast)
 
 -- | Where a point of the wand is in the world, by the wand's 'hand'.
 onWand :: Frame -> Quaternion -> Vec -> Vec
-onWand f hand p = f.eye + rotate (look f.yaw f.pitch) (wandBase + rotate hand (rotate (wandWiggle f) p))
+onWand f hand p = f.eye + rotate f.view (wandBase + rotate hand (rotate (wandWiggle f) p))
 
 -- * Swaying
 
@@ -814,7 +821,7 @@ moveLeaf dt held eyeWas eye root was
 leafTurn :: Frame -> LeafState -> Quaternion
 leafTurn f l = leant (rotate still (V3 0 (-1) 0)) l.bend <> still <> flutter
   where
-    still = look f.yaw f.pitch <> strike f <> axisAngle (V3 0 0 1) (pi + 0.1)
+    still = f.view <> strike f <> axisAngle (V3 0 0 1) (pi + 0.1)
     flutter = axisAngle (V3 0 0 1) (2 * l.fallen + 0.6 * sin (8 * l.fallen))
 
 vec3 :: JSVal -> IO Vec
@@ -828,10 +835,8 @@ data Motion = Motion
   -- ^ In seconds.
   , inLevel :: Maybe Int
   -- ^ The number of the level that the lists are for.
-  , orbsHere :: [Presence]
+  , dissolvesHere :: [Presence]
   , crystalsHere :: [Presence]
-  , checkpointsHere :: [[(Presence, Presence)]]
-  -- ^ Each checkpoint's circle and wall, in each of the 'checkpointRoles'.
   , reached :: (Int, Double)
   -- ^ The checkpoint the player is at, and when they reached it.
   , lastEye :: Vec
@@ -852,9 +857,8 @@ motionless time =
   Motion
     { time
     , inLevel = Nothing
-    , orbsHere = []
+    , dissolvesHere = []
     , crystalsHere = []
-    , checkpointsHere = []
     , reached = (0, 0)
     , lastEye = 0
     , glow = 0
@@ -871,9 +875,8 @@ enter f m
   | otherwise =
       m
         { inLevel = Just f.levelNumber
-        , orbsHere = map (const gone) f.level.orbs
+        , dissolvesHere = map (const gone) (opacities f 0)
         , crystalsHere = map (const gone) f.level.crystals
-        , checkpointsHere = map (const [(gone, gone) | _ <- checkpointRoles]) f.level.checkpoints
         , reached = (maxBound, 0)
         }
 
@@ -883,13 +886,9 @@ advance tip now f was =
   Motion
     { time = now
     , inLevel = was.inLevel
-    , orbsHere = zipWith (\i -> fade dt (if Set.member i f.collected then 0 else 1)) [0 ..] was.orbsHere
+    , dissolvesHere = forced (zipWith (fade dt) (opacities f sinceReached) was.dissolvesHere)
     , -- 30% faster than the other dissolves.
-      crystalsHere = zipWith (\c -> fade (1.3 * dt) (if c.crystalPos `elem` f.crystals then 1 else 0)) f.level.crystals was.crystalsHere
-    , checkpointsHere =
-        [ [(fade dt circle c, fade dt wall w) | (role, (c, w)) <- zip checkpointRoles views, let (circle, wall) = checkpointOpacity f sinceReached i role]
-        | (i, views) <- zip [0 ..] was.checkpointsHere
-        ]
+      crystalsHere = forced (zipWith (\c -> fade (1.3 * dt) (if c.crystalPos `elem` f.crystals then 1 else 0)) f.level.crystals was.crystalsHere)
     , reached
     , lastEye = f.eye
     , -- A quarter of the way in every frame.
@@ -901,7 +900,9 @@ advance tip now f was =
     }
   where
     dt = now - was.time
-    view = look f.yaw f.pitch
+    -- Lists are lazy: what a frame leaves uncomputed would keep the frame before it, and
+    -- so all of them, in memory.
+    forced xs = foldr seq xs xs
     -- A reached checkpoint sends out waves; going back to an earlier one doesn't.
     reached = case compare f.checkpoint (fst was.reached) of
       GT -> (f.checkpoint, now)
@@ -909,12 +910,12 @@ advance tip now f was =
       EQ -> was.reached
     sinceReached = now - snd reached
     -- The tip points at the crystal, not the whole wand, which is crooked.
-    aimed = maybe wandRest (\b -> aiming tip.point tip.along wandRest (rotate (conjugate view) (b - f.eye) - wandBase)) f.target
-    aim = slerp was.aim aimed 0.25
+    aimed = maybe wandRest (\b -> aiming tip.point tip.along wandRest (rotate (conjugate f.view) (b - f.eye) - wandBase)) f.target
+    aim = between was.aim aimed 0.25
     steady = strike f <> aim
-    along = rotate (view <> steady) up
-    swayNow = swaying wandSway dt (f.eye + rotate view wandBase + wandLength *^ along) was.swayNow
-    hand = conjugate view <> leant along swayNow <> view <> steady
+    along = rotate (f.view <> steady) up
+    swayNow = swaying wandSway dt (f.eye + rotate f.view wandBase + wandLength *^ along) was.swayNow
+    hand = conjugate f.view <> leant along swayNow <> f.view <> steady
 
 -- * Drawing
 
@@ -938,12 +939,12 @@ draw s f = do
   writeIORef s.drawn Drawn{size, levelView = Just lv, noisy = Just f.noise, motion = now}
 
   setPosition s.camera f.eye
-  setQuaternion s.camera (look f.yaw f.pitch)
+  setQuaternion s.camera f.view
   setPosition s.stars.sky f.eye
   forM_ (zip [0 ..] s.stars.twinkles) $ \(i, paint) ->
     (Three.opacity .= 0.55 + 0.45 * sin (time * (0.7 + 0.1 * i) + 2 * i)) paint
-  sequence_ (zipWith3 dissolve lv.orbs was.orbsHere now.orbsHere)
-  drawCheckpoints lv f was now
+  sequence_ (zipWith3 dissolve lv.dissolves was.dissolvesHere now.dissolvesHere)
+  drawCheckpoint lv f now
   drawCrystals lv f was now
   forM_ f.bhop $ \(ground, since) ->
     -- It keeps up with the player, who would outrun it.
@@ -969,17 +970,14 @@ applyNoise s on = do
     none <- isUndefined material
     unless none (setGrain on material)
 
-drawCheckpoints :: LevelView -> Frame -> Motion -> Motion -> IO ()
-drawCheckpoints lv f was now = do
-  forM_ (zip3 lv.checkpointViews was.checkpointsHere now.checkpointsHere) $ \(views, before, after) ->
-    forM_ (zip3 views before after) $ \(v, (circleWas, wallWas), (circleNow, wallNow)) -> do
-      dissolve v.circle circleWas circleNow
-      dissolve v.wall wallWas wallNow
-  forM_ (zip3 [0 ..] f.level.checkpoints lv.checkpointViews) $ \(i, c, views) -> when (i == f.checkpoint) $ do
+-- | The waves that a reached checkpoint sends out.
+drawCheckpoint :: LevelView -> Frame -> Motion -> IO ()
+drawCheckpoint lv f now =
+  forM_ (take 1 (drop f.checkpoint (zip f.level.checkpoints lv.aquaMasks))) $ \(c, aquaMask) -> do
     let age = waveAge (now.time - snd now.reached)
         -- 'polygonMesh' has 10 m to a texture unit.
         k = 5 / (c.cpRadius * waveReach * max 0.001 age)
-    forM_ views $ \v -> forM_ v.mask $ \m -> setRepeat m k k
+    setRepeat aquaMask k k
     forM_ (zip [0, 0.3] lv.waves) $ \(behind, wave) ->
       runWave wave c.cpCentre (c.cpRadius * waveReach * (age - behind)) (age - behind)
 
@@ -1006,11 +1004,13 @@ drawWand wand f now = do
 
 drawLeaf :: Leaf -> Frame -> LeafState -> IO ()
 drawLeaf leaf f now = do
-  setVisible leaf.blade (now.fallen < 1)
-  setPosition leaf.blade (f.eye + now.from)
-  setQuaternion leaf.blade (leafTurn f now)
-  setOffset leaf.growth 0 (0.6 * (1 - now.grown))
-  forM_ leaf.halves (Three.opacity .= 1 - now.fallen ^ (2 :: Int))
+  let there = now.fallen < 1
+  setVisible leaf.blade there
+  when there $ do
+    setPosition leaf.blade (f.eye + now.from)
+    setQuaternion leaf.blade (leafTurn f now)
+    setOffset leaf.growth 0 (0.6 * (1 - now.grown))
+    forM_ leaf.halves (Three.opacity .= 1 - now.fallen ^ (2 :: Int))
 
 -- | The beam from the wand's tip to the beamed crystal.
 drawBeam :: Mesh -> Vec -> Maybe Vec -> IO ()
