@@ -3,6 +3,7 @@
 -- | The page around the canvas: the HUD, the menu with its settings, and the touch buttons.
 module View (
   Screen (..),
+  screenOf,
   Msg (..),
   viewHud,
   showLive,
@@ -26,22 +27,29 @@ import Mparkour.Level
 import Mparkour.Math
 import Mparkour.Scheme
 import Mparkour.Sim
-import Storage (Options (..), defaultOptions, schemeOf)
+import Storage (Options (..), defaultOptions, same, schemeOf)
 import Text.Read (readMaybe)
 import Web qualified
 
 -- | The game as the page shows it: equal while the page looks the same, apart from
 -- what 'showLive' keeps up to date. Miso builds the whole page again when this
 -- changes, which takes longer than the rest of a frame.
-newtype Screen = Screen Model
+data Screen = Screen
+  { game :: Model
+  , ready :: Bool
+  -- ^ GA would start now.
+  }
+
+screenOf :: Model -> Screen
+screenOf game = Screen{game, ready = canGa (levelOf game) game.cur}
 
 instance Eq Screen where
-  Screen a == Screen b = shown a == shown b
+  a == b = a.game.options `same` b.game.options && a.ready == b.ready && shown a.game == shown b.game
     where
       shown m =
-        ( (m.playing, m.started, m.page, m.options, m.best, m.course, m.mapError, m.frames)
+        ( (m.playing, m.started, m.page, m.best, m.course, m.mapError, m.frames)
         , (m.lastScore, m.bestScore)
-        , (canGa (levelOf m) m.cur, m.cur.checkpoint, m.cur.deaths, m.cur.gaLeft, (\n -> (n.orbsHave, n.orbsNeed)) <$> m.cur.orbNotice, m.cur.finishedAt)
+        , (m.cur.checkpoint, m.cur.deaths, m.cur.gaLeft, (\n -> (n.orbsHave, n.orbsNeed)) <$> m.cur.orbNotice, m.cur.finishedAt)
         )
 
 data Msg
@@ -62,18 +70,16 @@ resetSettings :: Model -> Model
 resetSettings m = m{page = Settings, options = (defaultOptions m.phone){curve = m.options.curve, ownSchemes = m.options.ownSchemes}}
 
 -- | All of the page but the canvas.
-viewHud :: Model -> [View () () Screen Msg]
-viewHud m = hud m ++ [touchButtons | m.phone, m.playing] ++ [if m.page == MainMenu then menu m else settings m | not m.playing]
+viewHud :: Screen -> [View () () Screen Msg]
+viewHud s = hud s ++ [touchButtons | m.phone, m.playing] ++ [if m.page == MainMenu then menu m else settings m | not m.playing]
+  where
+    m = s.game
 
 -- | Shows what changes in almost every frame, without miso: 'hud' leaves these empty.
 showLive :: Model -> IO ()
-showLive m = do
-  Web.setText "time" (ms (clock (runSeconds p)))
-  Web.setText "fps" (ms (round m.fps :: Int) <> " fps")
-  -- The GA meter: charge while flying, else the cooldown.
-  Web.setAttribute "gameter" "class" (if isJust p.ga then "charge" else if p.cooldown > 0 then "cooldown" else "ready")
-  Web.setAttribute "gafill" "style" ("height: " <> ms (round (100 * clamp01 gaFill) :: Int) <> "%")
+showLive m = Web.showNumbers (ms (clock (runSeconds p))) (round m.fps) (isJust p.ga) (p.cooldown > 0) (round (100 * clamp01 gaFill))
   where
+    -- The GA meter: charge while flying, else the cooldown.
     p = m.cur
     gaFill = maybe (1 - p.cooldown / gaCooldown) (chargeOf . (.gaTime)) p.ga
 
@@ -92,9 +98,9 @@ touchButtons =
   where
     command = ms . show
 
-hud :: Model -> [View () () Screen Msg]
-hud m =
-  [ div_ [class_ ("crosshair" <> if canGa (levelOf m) p then " ready" else "")] []
+hud :: Screen -> [View () () Screen Msg]
+hud Screen{game = m, ready} =
+  [ div_ [class_ ("crosshair" <> if ready then " ready" else "")] []
   , div_
       [class_ "status"]
       -- Both modes have the time second: miso keeps the element, with the text of 'showLive'.

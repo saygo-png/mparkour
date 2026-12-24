@@ -239,6 +239,8 @@ obstacle poly =
 
 -- | Whether a player whose feet follow a path touches no part of a solid.
 misses :: Path -> Obstacle -> Bool
-misses p o = clear leg o.block [Side (dot out p.vel) (offset - dot out p.at) | (out, offset) <- o.faces] 0 p.lasts
+misses p o = any beside o.faces || clear leg o.block [Side (dot out p.vel) (offset - dot out p.at) | (out, offset) <- o.faces] 0 p.lasts
   where
     leg = Leg{start = p.at.y, climb = p.vel.y, pull = p.pull, lasts = p.lasts}
+    -- Most solids are on one side of the whole path. 'clear' would find the same, but slowly.
+    beside (out, offset) = dot out p.at > offset && dot out (p.at + p.lasts *^ p.vel) > offset

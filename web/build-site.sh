@@ -4,8 +4,8 @@
 # (.github/workflows/deploy.yaml).
 #
 # Usage: web/build-site.sh GAME.wasm OUT
-# Needs wasm32-wasi-ghc on PATH, and THREE and BROWSER_WASI_SHIM set to those
-# npm packages (the `wasm` dev shell sets them).
+# Needs wasm32-wasi-ghc, wasm-opt and esbuild on PATH, and THREE and
+# BROWSER_WASI_SHIM set to those npm packages (the `wasm` dev shell sets them).
 set -euo pipefail
 wasm=$1
 out=$2
@@ -30,7 +30,10 @@ done
 ) >"$out/models/list.json"
 # The courses (TrenchBroom maps, editor/README.md).
 cp -r "$(dirname "$0")/maps" "$out/maps"
-cp "$wasm" "$out/mparkour.wasm"
+# Makes the game about 40% smaller (20% when compressed), and up to 10% faster.
+wasm-opt -O3 --enable-bulk-memory --enable-reference-types --enable-simd --enable-sign-ext \
+  --enable-nontrapping-float-to-int --enable-mutable-globals --enable-multivalue --enable-extended-const \
+  "$wasm" -o "$out/mparkour.wasm"
 # Generates the JS half of the `foreign import javascript`s (miso's and the game's).
 "$(wasm32-wasi-ghc --print-libdir)/post-link.mjs" -i "$out/mparkour.wasm" -o "$out/ghc_wasm_jsffi.js"
 # GHC's code makes a lot of garbage, and the browser's pauses to collect it drop
@@ -54,7 +57,7 @@ replace "{try { $unregister } catch {}}" \
 decoder="new TextDecoder('utf-8', {fatal: true})"
 replace "($decoder)" "(globalThis.mparkourTextDecoder ??= $decoder)"
 printf '%s\n' "$jsffi" >"$out/ghc_wasm_jsffi.js"
-cp "$THREE"/build/three.module.js "$THREE"/build/three.core.js "$out/vendor/three"
+esbuild --minify --log-level=warning --outdir="$out/vendor/three" "$THREE"/build/three.module.js "$THREE"/build/three.core.js
 cp "$THREE"/examples/jsm/loaders/GLTFLoader.js "$out/vendor/three/addons/loaders"
 cp "$THREE"/examples/jsm/utils/BufferGeometryUtils.js "$THREE"/examples/jsm/utils/SkeletonUtils.js "$out/vendor/three/addons/utils"
 cp "$BROWSER_WASI_SHIM"/dist/*.js "$out/vendor/browser_wasi_shim"

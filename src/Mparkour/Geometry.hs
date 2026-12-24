@@ -133,43 +133,65 @@ closestOnSegment a b p
 
 -- | Signed distance from a point to the polyhedron (negative inside), and the outward direction.
 signedDistance :: Poly -> Vec -> (Double, Vec)
-signedDistance poly p = case nonEmpty [closestOnFace face | (dist, face) <- toList faces, dist > 0] of
-  Nothing -> (d, f.fNormal)
-  Just candidates ->
-    let q = nearest candidates
-     in (norm (p - q), normOr f.fNormal (p - q))
-  where
-    faces = fmap (\face -> (dot face.fNormal p - face.fOffset, face)) poly.pFaces
-    (d, f) = maximumOn fst faces
-    nearest = minimumOn (\x -> norm (p - x))
-    closestOnFace face =
-      let q0 = p - (dot face.fNormal p - face.fOffset) *^ face.fNormal
-          inside = all (\(a, b) -> dot (cross (b - a) (q0 - a)) face.fNormal >= 0) face.fEdges
-       in if inside then q0 else nearest (fmap (\(a, b) -> closestOnSegment a b p) face.fEdges)
+signedDistance poly p = case nearestTo poly p of Near d normal -> (d, normal)
 
-maximumOn, minimumOn :: (Ord b) => (a -> b) -> NonEmpty a -> a
-maximumOn f = foldl1' (\x y -> if f y > f x then y else x)
-minimumOn f = foldl1' (\x y -> if f y < f x then y else x)
+data Near = Near Double Vec
+
+-- | 'signedDistance' as loops that keep their numbers in registers. The sim spends most of
+-- its time here.
+nearestTo :: Poly -> Vec -> Near
+nearestTo poly p
+  | outmost <= 0 = Near outmost facing
+  | otherwise = let away = p - nearest in Near (norm away) (normOr facing away)
+  where
+    first :| rest = poly.pFaces
+    above face = dot face.fNormal p - face.fOffset
+    Near outmost facing = furthest (above first) first.fNormal rest
+    furthest !d !n = \case
+      [] -> Near d n
+      f : fs -> let d' = above f in if d' > d then furthest d' f.fNormal fs else furthest d n fs
+    -- The nearest point is on a face that is turned to p.
+    nearest = overFaces (1 / 0) p (toList poly.pFaces)
+    overFaces !d !q = \case
+      [] -> q
+      f : fs
+        | dist <= 0 -> overFaces d q fs
+        | all (\(a, b) -> dot (cross (b - a) (q0 - a)) f.fNormal >= 0) f.fEdges -> closer d q q0 (\d' q' -> overFaces d' q' fs)
+        | otherwise -> overEdges d q fs (toList f.fEdges)
+        where
+          dist = above f
+          q0 = p - dist *^ f.fNormal
+    overEdges !d !q fs = \case
+      [] -> overFaces d q fs
+      (a, b) : es -> closer d q (closestOnSegment a b p) (\d' q' -> overEdges d' q' fs es)
+    closer d q q' go = let d' = norm (p - q') in if d' < d then go d' q' else go d q
 
 -- | A capsule: segment between sphere centres, and radius.
 data Capsule = Capsule Vec Vec Double
 
 -- | Penetration depth and push-out direction, if the capsule touches the polyhedron.
--- The distance is convex along the segment, so golden-section search finds the minimum.
+--
+-- The distance is convex along the segment, and the direction away from the polyhedron says
+-- which way it grows. Where it grows from one end on, that end is the nearest point: so it is
+-- for all floors, walls and ceilings. Only an edge or a corner beside the capsule needs a
+-- golden-section search.
 capsuleContact :: Capsule -> Poly -> Maybe (Double, Vec)
 capsuleContact (Capsule a b r) poly
   | not (aabbOverlap (vmin a b - pad) (vmax a b + pad) poly.polyMin poly.polyMax) = Nothing
   -- Cheap separating-plane test, for shapes whose boxes overlap but don't touch.
   | any separates poly.pFaces = Nothing
-  | depth > 0 = Just (depth, normal)
-  | otherwise = Nothing
+  | dot normal0 axis >= 0 = touching atA
+  | dot normal1 axis <= 0 = touching (if d1 < d0 then atB else atA)
+  | otherwise = touching (nearer (nearer atA atB) (at (goldenMin (\t -> case at t of Near d _ -> d) 0 1 (28 :: Int))))
   where
     pad = V3 r r r
+    axis = b - a
     separates face = dot face.fNormal a - face.fOffset >= r && dot face.fNormal b - face.fOffset >= r
-    at t = signedDistance poly (a + t *^ (b - a))
-    best = goldenMin (fst . at) 0 1 (28 :: Int)
-    (d, normal) = minimumOn fst (at 0 :| [at 1, at best])
-    depth = r - d
+    at t = nearestTo poly (a + t *^ axis)
+    atA@(Near d0 normal0) = at 0
+    atB@(Near d1 normal1) = at 1
+    nearer x@(Near dx _) y@(Near dy _) = if dy < dx then y else x
+    touching (Near d normal) = if d < r then Just (r - d, normal) else Nothing
 
 -- | The minimum of a unimodal function on an interval.
 goldenMin :: (Double -> Double) -> Double -> Double -> Int -> Double

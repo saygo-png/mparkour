@@ -5,12 +5,14 @@
 {
   runCommand,
   nodejs,
+  binaryen,
+  esbuild,
   wasmHaskellPackages,
   three,
   browser-wasi-shim,
 }:
 runCommand "mparkour-site" {
-  nativeBuildInputs = [wasmHaskellPackages.ghc nodejs];
+  nativeBuildInputs = [wasmHaskellPackages.ghc nodejs binaryen esbuild];
   THREE = three;
   BROWSER_WASI_SHIM = browser-wasi-shim;
 } ''

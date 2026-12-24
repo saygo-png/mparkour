@@ -18,8 +18,7 @@ module Web (
   timeStamp,
 
   -- * The page
-  setText,
-  setAttribute,
+  showNumbers,
 
   -- * Promises and errors
   orElse,
@@ -124,20 +123,13 @@ fillGradient g = do
   ctx <- ask
   liftIO (setField ctx "fillStyle" g)
 
--- | Sets the text of the element with an id, if it is there and has another text.
-setText :: MisoString -> MisoString -> IO ()
-setText name value = do
-  n <- toJSVal name
-  v <- toJSVal value
-  jsSetText n v
-
--- | Sets an attribute of the element with an id, if it is there: its name and value.
-setAttribute :: MisoString -> MisoString -> MisoString -> IO ()
-setAttribute name attribute value = do
-  n <- toJSVal name
-  a <- toJSVal attribute
-  v <- toJSVal value
-  jsSetAttribute n a v
+-- | Shows the numbers that change in almost every frame, where the page has their elements:
+-- the time, the frames per second, and the GA meter (whether GA is active or cooling down,
+-- and how full the bar is, in percent).
+showNumbers :: MisoString -> Int -> Bool -> Bool -> Int -> IO ()
+showNumbers time fps flying cooling fill = do
+  t <- toJSVal time
+  jsShowNumbers t fps flying cooling fill
 
 -- What runs in every frame or mouse event is one call from wasm to JS each, as in "Three".
 #ifdef wasm32_HOST_ARCH
@@ -148,8 +140,7 @@ foreign import javascript unsafe "$1.currentTime" jsCurrentTime :: JSVal -> IO D
 foreign import javascript unsafe "$1.movementX" jsMovementX :: JSVal -> IO Double
 foreign import javascript unsafe "$1.movementY" jsMovementY :: JSVal -> IO Double
 foreign import javascript unsafe "$1.timeStamp" jsTimeStamp :: JSVal -> IO Double
-foreign import javascript unsafe "const e = document.getElementById($1); if (e && e.textContent !== $2) e.textContent = $2;" jsSetText :: JSVal -> JSVal -> IO ()
-foreign import javascript unsafe "const e = document.getElementById($1); if (e && e.getAttribute($2) !== $3) e.setAttribute($2, $3);" jsSetAttribute :: JSVal -> JSVal -> JSVal -> IO ()
+foreign import javascript unsafe "const show = (id, key, now) => { const e = document.getElementById(id); if (e && e.shown !== now) { e.shown = now; e[key] = now; } }; show('time', 'textContent', $1); show('fps', 'textContent', $2 + ' fps'); show('gameter', 'className', $3 ? 'charge' : $4 ? 'cooldown' : 'ready'); show('gafill', 'style', 'height: ' + $5 + '%');" jsShowNumbers :: JSVal -> Int -> Bool -> Bool -> Int -> IO ()
 #else
 -- Native builds are only for the editor and the linters.
 jsNow :: IO Double
@@ -165,9 +156,6 @@ jsMovementX _ = pure 0
 jsMovementY _ = pure 0
 jsTimeStamp _ = pure 0
 
-jsSetText :: JSVal -> JSVal -> IO ()
-jsSetText _ _ = pure ()
-
-jsSetAttribute :: JSVal -> JSVal -> JSVal -> IO ()
-jsSetAttribute _ _ _ = pure ()
+jsShowNumbers :: JSVal -> Int -> Bool -> Bool -> Int -> IO ()
+jsShowNumbers _ _ _ _ _ = pure ()
 #endif
