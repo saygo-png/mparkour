@@ -220,6 +220,25 @@ async function playSection(page, section, events, look) {
   return { look, reached };
 }
 
+/* Starts infinite mode from the menu and walks out of the checkpoint; true if that
+ends the run and starts another. */
+async function infiniteRun(page) {
+  // The browser stamps pointer lock changes with the real time, which the page's
+  // clock may have to catch up with.
+  const menuShown = async (shown) => {
+    for (let i = 0; i < 100 && (await page.locator(".menu").isVisible()) !== shown; i++) await page.clock.runFor(500);
+  };
+  await page.evaluate(() => document.exitPointerLock());
+  await menuShown(true);
+  await page.click("text=Infinite mode");
+  await menuShown(false);
+  const hint = page.locator(".hint");
+  if ((await page.locator(".score").textContent()) !== "0" || /You reached/.test(await hint.textContent())) return false;
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" })));
+  await page.clock.runFor(1500);
+  return /You reached 0 checkpoints/.test(await hint.textContent());
+}
+
 async function main() {
   const runs = await courseRuns();
   const server = await serve(site);
@@ -275,6 +294,8 @@ async function main() {
       if (await page.locator(".hint", { hasText: "Finished in" }).isVisible()) console.log("ok: the course is finished");
       else fail("all sections cleared, but the game doesn't show the course as finished");
     }
+    if (await infiniteRun(page)) console.log("ok: infinite mode starts, and leaving the checkpoint on foot ends the run");
+    else fail("infinite mode doesn't start, or doesn't end the run at a reset");
   } finally {
     await browser.close();
     server.close();

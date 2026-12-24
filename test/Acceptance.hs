@@ -9,12 +9,15 @@ import Data.Ord (comparing)
 import Mparkour.Bindings
 import Mparkour.Config
 import Mparkour.Geometry
+import Mparkour.Infinite
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
+import Mparkour.Reach
 import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim
 import System.Directory (listDirectory)
+import System.Random (mkStdGen)
 import Test.Tasty
 import Test.Tasty.HUnit
 import Text.Printf (printf)
@@ -35,6 +38,7 @@ main = do
       , testGroup "colorschemes" [testCase name (length s @?= length roles) | (name, s) <- builtIn]
       , sequentialTestGroup "scenes" AllFinish (scenes course)
       , testCase "a crooked wand's tip aims at the target" crookedAim
+      , testGroup "infinite mode" infiniteTests
       , testGroup "no_invisible_walls" [testCaseInfo ("x = " <> show x) (noInvisibleWalls course x) | x <- [-10, -7.5 .. 10]]
       ]
 
@@ -119,6 +123,60 @@ scenes course =
       ]
   , testGroup "course sections clear" [testCase ("section " <> show i) (sectionClears course i events) | (i, events) <- sectionRuns]
   ]
+
+infiniteTests :: [TestTree]
+infiniteTests =
+  [testCase ("the sim can do what the checker says, course " <> show seed) (infiniteCourse seed) | seed <- [1 .. 8]]
+    ++ [testCase ("nothing appears in sight, course " <> show seed) (appearsInFog seed) | seed <- [1 .. 8]]
+    ++ [ testCase "an easy section is possible" $ assertBool "" (possible [] (V3 0 0 (-25)))
+       , testCase "the checkpoint is too far" $ assertBool "" (not (possible [] (V3 0 0 (-200))))
+       , testCase "the wall is too high" $ assertBool "" (not (possible [box (V3 0 20 (-19)) (V3 100 20 1)] (V3 0 0 (-25))))
+       , testCase "the wall hides the crystal" $ assertBool "" (not (possible [box (V3 0 2 (-5)) (V3 10 2 1)] (V3 0 0 (-25))))
+       , testCase "the crystal is out of range" $ assertBool "" (isNothing (solve [] (Slack 0 0) Section{from = 0, crystal = V3 0 5 (-40), to = goal (V3 0 0 (-50))}))
+       ]
+  where
+    possible solids to = isJust (solve (map obstacle solids) (Slack 0 0) Section{from = 0, crystal = V3 0 5 (-14), to = goal to})
+    goal c = Checkpoint{cpCentre = c, cpRadius = 3, cpGa = Uses 1, cpHint = ""}
+
+-- | Plays the checker's way through every section of an infinite course, also with the
+-- launch off by as much as it says it may be.
+infiniteCourse :: Int -> Assertion
+infiniteCourse seed = mapM_ section [0 .. 24]
+  where
+    courses = iterate extend (newInfinite 0 (mkStdGen seed))
+    section n = do
+      -- With the solids of the three that come after it, too.
+      let course = courses !! (n + 4)
+          stage = course.latest !! 3
+          solids = concatMap (\s -> s.platform <> s.blocks) course.latest
+          start = (newPlayer course.level){checkpoint = n, pos = stage.section.from}
+          clears launch = case script solids stage.section launch of
+            Nothing -> False
+            Just events -> any ((> n) . (.checkpoint)) (takeWhile ((== 0) . (.deaths)) (runFrom course.level start events 12))
+      assertBool ("section " <> show n <> ": " <> show stage.launch) (all clears (stage.launch : offBy stage.slack stage.launch))
+
+-- | Goes along an infinite course and looks at what gets added to it. The corners of a
+-- 21:9 screen show 2.4 times as far as the fog reaches.
+appearsInFog :: Int -> Assertion
+appearsInFog seed = go (0 :: Int) 0 (iterate (keepAhead 0) (inFront (newInfinite 0 (mkStdGen seed))) !! 30)
+  where
+    go 30 _ _ = pure ()
+    go n player i
+      | norm (goal - player) < 1 = go (n + 1) goal i
+      | otherwise = do
+          assertBool ("the next 4 sections are there, at section " <> show n) (length i.level.checkpoints > n + 5)
+          assertBool ("nothing appears in sight, at section " <> show n) (all (> 2.4 * fogFar) distances)
+          go n next longer
+      where
+        goal = (i.level.checkpoints !! (n + 1)).cpCentre
+        next = player + normalize (goal - player)
+        longer = keepAhead next i
+        distances =
+          [fst (signedDistance s.poly next) | s <- new (.solids)]
+            <> [norm (c.crystalPos - next) | c <- new (.crystals)]
+            <> [norm (c.cpCentre - next) - c.cpRadius | c <- new (.checkpoints)]
+        new :: (Level -> [a]) -> [a]
+        new things = drop (length (things i.level)) (things longer.level)
 
 -- * Scenes and scripts
 

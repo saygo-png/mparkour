@@ -40,13 +40,15 @@ instance Eq Screen where
     where
       shown m =
         ( (m.playing, m.started, m.page, m.options, m.best, m.course, m.mapError, m.frames)
+        , (m.lastScore, m.bestScore)
         , (canGa (levelOf m) m.cur, m.cur.checkpoint, m.cur.deaths, m.cur.gaLeft, (\n -> (n.orbsHave, n.orbsNeed)) <$> m.cur.orbNotice, m.cur.finishedAt)
         )
 
 data Msg
   = -- | The game changed: show it.
     Show Model
-  | Play
+  | -- | Starts or resumes playing, after a change.
+    Play (Model -> Model)
   | Change (Model -> Model)
 
 open :: Page -> Msg
@@ -95,11 +97,16 @@ hud m =
   [ div_ [class_ ("crosshair" <> if canGa (levelOf m) p then " ready" else "")] []
   , div_
       [class_ "status"]
-      ( [ div_ [] [text ("Checkpoint " <> ms (p.checkpoint + 1) <> " / " <> ms (length m.course.level.checkpoints))]
-        , div_ [id_ "time"] []
-        , div_ [] [text ("Deaths " <> ms p.deaths)]
-        , div_ [id_ "fps"] []
-        ]
+      -- Both modes have the time second: miso keeps the element, with the text of 'showLive'.
+      ( ( if isJust m.infinite
+            then [div_ [class_ "score"] [text (ms p.checkpoint)], div_ [id_ "time"] [], div_ [] [text ("Best " <> ms m.bestScore)]]
+            else
+              [ div_ [] [text ("Checkpoint " <> ms (p.checkpoint + 1) <> " / " <> ms (length m.course.level.checkpoints))]
+              , div_ [id_ "time"] []
+              , div_ [] [text ("Deaths " <> ms p.deaths)]
+              ]
+        )
+          ++ [div_ [id_ "fps"] []]
           ++ [FrameStats.view m.frames | m.options.showFrames]
       )
   , div_ [id_ "gameter"] [div_ [id_ "gafill"] []]
@@ -113,12 +120,19 @@ hud m =
     ++ [div_ [class_ "hint"] [text ("Finished in " <> ms (clock (runSeconds p)) <> ". Free mode: the ground is safe and GA is unlimited. " <> keysFor RestartRun m <> " to run again")] | m.playing, isJust p.finishedAt]
   where
     p = m.cur
-    hintText = unwords (map onKeys (words (maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint))))
+    hintText
+      | isJust m.infinite, p.checkpoint > 0 = ""
+      | isJust m.infinite = maybe "" (\n -> "You reached " <> checkpointCount n <> ". ") m.lastScore <> "How far can you get? One reset ends the run."
+      | otherwise = levelHint
+    levelHint = unwords (map onKeys (words (maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint))))
     -- Hints name the default keys.
     onKeys = \case
       "Shift" -> shortNames (Act GA) m.options.bindings
       "Space" -> shortNames (Act Jump) m.options.bindings
       w -> w
+
+checkpointCount :: Int -> String
+checkpointCount n = show n <> (if n == 1 then " checkpoint" else " checkpoints")
 
 -- | A command's keys, for text.
 keysFor :: Command -> Model -> MisoString
@@ -138,7 +152,8 @@ menu m =
     [class_ "menu"]
     [ h1_ [] [text "mparkour"]
     , p_ [] [text "Reach every checkpoint. Touching the ground outside a checkpoint will reset you."]
-    , button_ [class_ "play", onClick Play] [text (if m.started then "Resume" else "Play")]
+    , button_ [class_ "play", onClick (Play id)] [text (if m.started then "Resume" else "Play")]
+    , button_ [onClick (Play switchMode)] [text (if isJust m.infinite then "Back to the course" else "Infinite mode")]
     , button_ [onClick (open Settings)] [text "Settings"]
     , div_
         [class_ "controls"]
@@ -158,7 +173,7 @@ menu m =
                 ]
             ]
         ]
-    , p_ [] [text (maybe "" (\b -> "Best: " <> ms (clock b)) m.best)]
+    , p_ [] [text (Miso.String.unwords (["Best time: " <> ms (clock b) <> "." | Just b <- [m.best]] ++ ["Best infinite run: " <> ms (checkpointCount m.bestScore) <> "." | m.bestScore > 0]))]
     , tuning m
     ]
 

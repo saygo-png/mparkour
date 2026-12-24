@@ -29,17 +29,21 @@ library
   hs-source-dirs: src
   exposed-modules:
     Mparkour.Bindings
+    Mparkour.Clearance
     Mparkour.Config
     Mparkour.Geometry
+    Mparkour.Infinite
     Mparkour.Level
     Mparkour.MapFile
     Mparkour.Math
+    Mparkour.Reach
     Mparkour.Scheme
     Mparkour.Sim
 
   build-depends:
     base >=4.18 && <5,
     containers >=0.6 && <0.9,
+    random,
 
 -- The browser game: a miso app around the sim, rendering with three.js.
 executable mparkour
@@ -92,5 +96,6 @@ test-suite acceptance
     containers,
     directory,
     mparkour,
+    random,
     tasty >=1.4,
     tasty-hunit >=0.10,
