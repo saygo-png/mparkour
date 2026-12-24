@@ -5,11 +5,12 @@ module Mparkour.Math (
   clamp01,
 
   -- * Vectors
-  V3 (..),
-  Vec,
+  Vec (..),
   up,
   withY,
   horizontal,
+  vmin,
+  vmax,
   dot,
   cross,
   norm,
@@ -38,32 +39,25 @@ lerp a b t = a + (b - a) * t
 clamp01 :: Double -> Double
 clamp01 = max 0 . min 1
 
--- | A 3D vector. Arithmetic works per axis.
-data V3 a = V3 a a a
-  deriving stock (Eq, Show, Functor, Foldable)
+-- | A point or vector in metres; y is up. Arithmetic works per axis. Its numbers are
+-- stored right in it, so there is only one object in memory for each vector.
+data Vec = V3 Double Double Double
+  deriving stock (Eq, Show)
 
-instance Applicative V3 where
-  pure a = V3 a a a
-  V3 f g h <*> V3 x y z = V3 (f x) (g y) (h z)
-
--- Written out per axis: the unoptimized dev build doesn't inline liftA2/sum.
-instance (Num a) => Num (V3 a) where
+instance Num Vec where
   V3 a b c + V3 x y z = V3 (a + x) (b + y) (c + z)
   V3 a b c - V3 x y z = V3 (a - x) (b - y) (c - z)
   V3 a b c * V3 x y z = V3 (a * x) (b * y) (c * z)
   negate (V3 x y z) = V3 (negate x) (negate y) (negate z)
-  abs = fmap abs
-  signum = fmap signum
-  fromInteger = pure . fromInteger
+  abs (V3 x y z) = V3 (abs x) (abs y) (abs z)
+  signum (V3 x y z) = V3 (signum x) (signum y) (signum z)
+  fromInteger n = let k = fromInteger n in V3 k k k
 
-instance HasField "x" (V3 a) a where getField (V3 x _ _) = x
+instance HasField "x" Vec Double where getField (V3 x _ _) = x
 
-instance HasField "y" (V3 a) a where getField (V3 _ y _) = y
+instance HasField "y" Vec Double where getField (V3 _ y _) = y
 
-instance HasField "z" (V3 a) a where getField (V3 _ _ z) = z
-
--- | A point or vector in metres; y is up.
-type Vec = V3 Double
+instance HasField "z" Vec Double where getField (V3 _ _ z) = z
 
 up :: Vec
 up = V3 0 1 0
@@ -73,6 +67,11 @@ withY y (V3 x _ z) = V3 x y z
 
 horizontal :: Vec -> Vec
 horizontal (V3 x _ z) = V3 x 0 z
+
+-- | The smaller and the larger number on each axis.
+vmin, vmax :: Vec -> Vec -> Vec
+vmin (V3 a b c) (V3 x y z) = V3 (min a x) (min b y) (min c z)
+vmax (V3 a b c) (V3 x y z) = V3 (max a x) (max b y) (max c z)
 
 dot :: Vec -> Vec -> Double
 dot (V3 a b c) (V3 x y z) = a * x + b * y + c * z

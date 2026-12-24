@@ -183,10 +183,6 @@ goldenMin f lo0 hi0 = go lo0 hi0 c0 (f c0) d0 (f d0)
       | fc <= fd = let c' = d - g * (d - lo) in go lo d c' (f c') c fc (n - 1)
       | otherwise = let d' = c + g * (hi - c) in go c hi d fd d' (f d') (n - 1)
 
-vmin, vmax :: Vec -> Vec -> Vec
-vmin (V3 a b c) (V3 x y z) = V3 (min a x) (min b y) (min c z)
-vmax (V3 a b c) (V3 x y z) = V3 (max a x) (max b y) (max c z)
-
 aabbOverlap :: Vec -> Vec -> Vec -> Vec -> Bool
 aabbOverlap aMin aMax bMin bMax = below aMin bMax && below bMin aMax
   where

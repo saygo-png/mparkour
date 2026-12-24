@@ -282,7 +282,7 @@ glideLoopLength = 271950 / 44100
 -- * Synthesis
 
 now :: Synth -> IO Double
-now s = get s.ctx "currentTime"
+now s = currentTime s.ctx
 
 gainNode :: JSVal -> Double -> IO JSVal
 gainNode ctx level = do

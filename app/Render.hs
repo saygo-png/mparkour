@@ -926,7 +926,7 @@ seconds = (/ 1000) <$> performanceNow
 draw :: Scene3D -> Frame -> IO ()
 draw s f = do
   old <- readIORef s.drawn
-  size <- (,) <$> get (jsg "window") "innerWidth" <*> get (jsg "window") "innerHeight"
+  size <- windowSize
   when (old.size /= size) $ resize s size
   lv <- levelFor s f old.levelView
   let noisyWas = if Just f.levelNumber == ((.shown) <$> old.levelView) then old.noisy else Nothing

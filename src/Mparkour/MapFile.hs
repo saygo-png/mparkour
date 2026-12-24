@@ -261,7 +261,7 @@ part e = case lookup "classname" e.keys of
       polys <- traverse (fmap (.poly) . solidOf (const Ground)) e.brushes
       case nonEmpty polys of
         Nothing -> Left (at e.entLine ("this " <> fromMaybe "" (lookup "classname" e.keys) <> " needs a brush: its size is the size in the game"))
-        Just ps -> Right (foldl1' (liftA2 min) (fmap (.polyMin) ps), foldl1' (liftA2 max) (fmap (.polyMax) ps))
+        Just ps -> Right (foldl1' vmin (fmap (.polyMin) ps), foldl1' vmax (fmap (.polyMax) ps))
     -- Half the brush's width, across x and z.
     radiusOf lo hi = (hi.x - lo.x + hi.z - lo.z) / 4
     orb = do

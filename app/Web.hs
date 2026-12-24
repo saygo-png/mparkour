@@ -12,6 +12,8 @@ module Web (
   get,
   keepForever,
   performanceNow,
+  windowSize,
+  currentTime,
 
   -- * The page
   setText,
@@ -53,7 +55,15 @@ object fields = do
 
 -- | @performance.now()@, in ms.
 performanceNow :: IO Double
-performanceNow = fromJSValUnchecked =<< call (jsg "performance") "now" ()
+performanceNow = jsNow
+
+-- | The page's width and height, in CSS pixels.
+windowSize :: IO (Int, Int)
+windowSize = (,) <$> jsWidth <*> jsHeight
+
+-- | The clock of an audio context, in seconds.
+currentTime :: JSVal -> IO Double
+currentTime = jsCurrentTime
 
 -- | @new globalThis[name](...args)@.
 new :: (ToArgs args) => MisoString -> args -> IO JSVal
@@ -119,11 +129,26 @@ setAttribute name attribute value = do
   v <- toJSVal value
   jsSetAttribute n a v
 
+-- What runs every frame is one call from wasm to JS each, as in "Three".
 #ifdef wasm32_HOST_ARCH
+foreign import javascript unsafe "performance.now()" jsNow :: IO Double
+foreign import javascript unsafe "window.innerWidth" jsWidth :: IO Int
+foreign import javascript unsafe "window.innerHeight" jsHeight :: IO Int
+foreign import javascript unsafe "$1.currentTime" jsCurrentTime :: JSVal -> IO Double
 foreign import javascript unsafe "const e = document.getElementById($1); if (e && e.textContent !== $2) e.textContent = $2;" jsSetText :: JSVal -> JSVal -> IO ()
 foreign import javascript unsafe "const e = document.getElementById($1); if (e && e.getAttribute($2) !== $3) e.setAttribute($2, $3);" jsSetAttribute :: JSVal -> JSVal -> JSVal -> IO ()
 #else
 -- Native builds are only for the editor and the linters.
+jsNow :: IO Double
+jsNow = pure 0
+
+jsWidth, jsHeight :: IO Int
+jsWidth = pure 0
+jsHeight = pure 0
+
+jsCurrentTime :: JSVal -> IO Double
+jsCurrentTime _ = pure 0
+
 jsSetText :: JSVal -> JSVal -> IO ()
 jsSetText _ _ = pure ()
 

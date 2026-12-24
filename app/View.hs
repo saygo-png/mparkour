@@ -8,7 +8,6 @@ module View (
   showLive,
 ) where
 
-import Data.Fixed (divMod')
 import Data.List (delete, find, (!?))
 import Data.Maybe (fromMaybe, isJust)
 import FrameStats qualified
@@ -28,7 +27,6 @@ import Mparkour.Math
 import Mparkour.Scheme
 import Mparkour.Sim
 import Storage (Options (..), defaultOptions, schemeOf)
-import Text.Printf (printf)
 import Text.Read (readMaybe)
 import Web qualified
 
@@ -127,9 +125,12 @@ keysFor :: Command -> Model -> MisoString
 keysFor c m = ms (shortNames c m.options.bindings)
 
 clock :: Double -> String
-clock s = printf "%d:%05.2f" minutes seconds
+clock s = show minutes <> ":" <> twoDigits seconds <> "." <> twoDigits hundredths
   where
-    (minutes, seconds) = s `divMod'` 60 :: (Int, Double)
+    -- In whole numbers: printf and divMod' of a Double are slow, and this runs every frame.
+    (wholeSeconds, hundredths) = (round (100 * s) :: Int) `quotRem` 100
+    (minutes, seconds) = wholeSeconds `quotRem` 60
+    twoDigits n = [c | n < 10, c <- "0"] <> show n
 
 menu :: Model -> View () () Screen Msg
 menu m =
