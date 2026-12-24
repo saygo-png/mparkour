@@ -404,10 +404,11 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   targeted, the crooked wand's tip points straight at it: a ray out of the tip hits the crystal. When a GA
   starts, the wand and the crystal wiggle in sync: the crystal rocks as seen by the player, the same from every
   direction, and spins half a turn. Its centre stays in place, so it always shows where the GA is going.
-- Dissolves: orbs, crystals and checkpoints scatter into flying noise grains when they go and gather from them
-  when they come (0.45 s, crystals 0.35 s). A reached checkpoint sends two waves of noise out over the ground,
-  a green one and an aqua one. Its green grains turn aqua as the first passes. Only the look takes time: the
-  rules change at once. With the noise effects off, everything fades smoothly.
+- Dissolves: orbs, crystals and checkpoints scatter into flying noise grains when they go and gather from
+  them when they come (0.45 s, crystals 0.35 s, checkpoints 0.3 s). A reached checkpoint sends two waves of
+  noise out over the ground, a green one and an aqua one, 0.6 s in all. Its green grains turn aqua as the
+  first passes. Only the look takes time: the rules change at once. With the noise effects off, everything
+  fades smoothly.
 - Bhop: a green leaf on the wand shows that a bhop is stored. It grows from root to tip when one is
   stored, leans and swings as the player flies, and falls off when the bhop is used (also by a jump from the
   ground). A landing jump sends a wave of the same green out over the ground from under the player's feet, which
