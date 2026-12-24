@@ -201,8 +201,7 @@ install = do
   listen win "mousemove" $ \e -> do
     s <- readIORef ref
     when (s.mode == Playing && not s.touch) $ do
-      dx <- get e "movementX"
-      dy <- get e "movementY"
+      (dx, dy) <- movement e
       t <- eventTime e
       change (turn t dx dy)
   listen win "pointerdown" $ \e -> do
@@ -241,7 +240,7 @@ directions e = do
 eventTime :: JSVal -> IO Double
 eventTime e = do
   now <- Web.performanceNow
-  t <- get e "timeStamp"
+  t <- timeStamp e
   pure (if not (isNaN t || isInfinite t) && t > 0 && t <= now + 1000 then t else now)
 
 pointerLocked :: IO Bool
