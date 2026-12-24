@@ -72,7 +72,7 @@ nextFrame game t = do
   camera <- Input.currentLook game.input
   (m, sounds) <- change game (stepFrame t raws camera)
   mapM_ (Sound.play game.audio) sounds
-  Sound.setGa game.audio (if m.playing then (.gaCharge) <$> m.cur.ga else Nothing)
+  Sound.setGa game.audio (if m.playing then chargeOf . (.gaTime) <$> m.cur.ga else Nothing)
   Sound.setGlide game.audio (m.playing && gliding m.cur)
   start <- Web.performanceNow
   readIORef game.scene >>= mapM_ (`Render.draw` frame m)

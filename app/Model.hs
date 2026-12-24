@@ -197,7 +197,7 @@ stepFrame t raws (camYaw, camPitch) m0 =
         -- After a launch the sim still holds GA, so let go before pressing again.
         toggled = \case
           Release GA -> []
-          Press GA -> Release GA : [Press GA | isNothing m.cur.ga, not m.cur.gaArmed]
+          Press GA -> Release GA : [Press GA | isNothing m.cur.ga]
           k -> [k]
 
 -- | Runs the ticks that are due.
@@ -255,7 +255,7 @@ soundsOf :: PlayerState -> PlayerState -> [Sound]
 soundsOf before after
   | after.deaths > before.deaths = [Death]
   | otherwise =
-      [Launch g.gaCharge | isNothing after.ga, after.launchHeld, Just g <- [before.ga]]
+      [Launch (chargeOf g.gaTime) | isNothing after.ga, after.boost > 0, Just g <- [before.ga]]
         ++ [Bhop | bhopped before after]
         ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
         ++ [if isJust after.finishedAt then CourseFinished else CheckpointReached | after.checkpoint > before.checkpoint]

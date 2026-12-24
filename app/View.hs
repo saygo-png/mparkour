@@ -75,7 +75,7 @@ showLive m = do
   Web.setAttribute "gafill" "style" ("height: " <> ms (round (100 * clamp01 gaFill) :: Int) <> "%")
   where
     p = m.cur
-    gaFill = maybe (1 - p.cooldown / gaCooldown) (.gaCharge) p.ga
+    gaFill = maybe (1 - p.cooldown / gaCooldown) (chargeOf . (.gaTime)) p.ga
 
 -- | Only for touch screens. "Input" reads the commands from the ids.
 touchButtons :: View () () Screen Msg

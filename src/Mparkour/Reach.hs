@@ -19,14 +19,14 @@ module Mparkour.Reach (
   script,
 ) where
 
-import Data.List (find)
+import Data.List (find, mapAccumL)
 import Data.Maybe (isJust)
 import Mparkour.Clearance
 import Mparkour.Config
 import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Math
-import Mparkour.Sim (Action (..), Event (..), EventKind (..), dirOf, slingDir)
+import Mparkour.Sim (Action (..), Event (..), EventKind (..), arrivalSpeed, chargeOf, dirOf, launchVelocity, stopFrom)
 
 -- | The way from one checkpoint to the next.
 data Section = Section
@@ -100,70 +100,117 @@ offBy slack launch =
 gaAt :: Section -> Double -> Maybe (Vec, Double)
 gaAt section time
   | far <= easing || time < 0.1 || left <= 0 = Nothing
-  | otherwise = Just (section.from + (far - left) *^ dir, min 1 (chargeRate * time))
+  | otherwise = Just (section.from + (far - left) *^ dir, chargeOf time)
   where
-    toCrystal = section.crystal - (section.from + V3 0 (standHeight / 2) 0)
-    dir = normalize toCrystal
-    far = norm toCrystal - gaRelease / gaEase
-    arriving = gaSteepRelease + (gaRelease - gaSteepRelease) * norm (horizontal dir)
+    centre = section.from + V3 0 (standHeight / 2) 0
+    toStop = stopFrom centre section.crystal - centre
+    dir = normalize toStop
+    far = norm toStop
     -- It slows down over the last metres.
-    easing = (gaSpeed - arriving) / gaEase
+    easing = (gaSpeed - gaRelease) / gaEase
+    -- The speed it slows down to changes a little on the way. This is it halfway.
+    slowest = arrivalSpeed gaRelease ((gaSpeed + gaRelease) / 2 *^ dir)
+    rate = (gaSpeed - slowest) / easing
     -- Getting up to speed costs this much of the way.
     lag = gaSpeed * gaSpeed / (2 * gaAccel) - gaSpeed * tickDt / 2
     cruise = far - gaSpeed * time + lag
     -- The speed falls with the distance left, so that decays exponentially.
     left
       | cruise >= easing = cruise
-      | otherwise = (easing + arriving / gaEase) * exp (-(gaEase * (easing - cruise) / gaSpeed)) - arriving / gaEase
+      | otherwise = (easing + slowest / rate) * exp (-(rate * (easing - cruise) / gaSpeed)) - slowest / rate
+
+-- | How far a launch gets over the ground in some seconds, and how fast it still is then.
+covered :: Double -> Double -> (Double, Double)
+covered v s
+  | v <= runSpeed || s <= boostTime = (v * s, v)
+  | otherwise = (v * boostTime + runSpeed * late + extra * (1 - slowed) / airDrain, runSpeed + extra * slowed)
+  where
+    late = s - boostTime
+    extra = v - runSpeed
+    slowed = exp (-(airDrain * late))
+
+-- | How long a launch takes to get that far over the ground (Newton's method).
+timeTo :: Double -> Double -> Double
+timeTo v far = closer (closer (closer (closer (far / v))))
+  where
+    closer s = let (at, now) = covered v s in s + (far - at) / now
 
 -- | A 'Leg' of a flight in space.
 data Path = Path {at :: Vec, vel :: Vec, pull :: Double, lasts :: Double}
-
-end :: Path -> Vec
-end p = p.at + p.lasts *^ p.vel - V3 0 (p.pull * p.lasts * p.lasts / 2) 0
 
 -- | The input that plays a launch from standing still, if that gets the player to the
 -- checkpoint without touching a solid. They hold jump to glide for as long as it takes.
 script :: [Obstacle] -> Section -> Launch -> Maybe [Event]
 script solids section launch = do
-  (feet, charge) <- gaAt section launch.after
+  (feet, charge) <- gaAt section start
   let to = section.to.cpCentre
       toCrystal = section.crystal - (section.from + V3 0 (standHeight - eyeBelowTop) 0)
-      sling pitch = lerp slingMin slingMax charge *^ slingDir launch.yaw pitch
-      -- The speed upward, then over the ground until the peak, and after it.
-      (speed, before, over) = case launch.move of
-        Sling pitch -> let v = sling pitch in (v.y, horizontal v, horizontal v)
-        Superjump -> (lerp superjumpMin superjumpMax charge, 0, runSpeed *^ dirOf launch.yaw 0)
-      -- The ticks slow the player down before they move them.
-      climb = speed - gravity * tickDt / 2
-      up' = Path feet (withY climb before) gravity (climb / gravity)
-      dive = Path (end up') over gravity (glideFallSpeed / gravity)
-      glide = Path (end dive) (withY (-glideFallSpeed) over) 0 hold
-      fall = Path (end glide) glide.vel gravity (fallTime ((end glide).y - landing.y))
+      flying = launchVelocity charge $ case launch.move of
+        Sling pitch -> dirOf launch.yaw pitch
+        Superjump -> up
+      -- The player moves for a tick before gravity slows them down.
+      climb = flying.y + gravity * tickDt / 2
+      rise = climb / gravity
+      -- The direction over the ground, how far the player is that way after some seconds,
+      -- and when they are above the checkpoint.
+      (ahead, over, arrival) = case launch.move of
+        Sling _ -> let v = norm (horizontal flying) in (normalize (horizontal flying), fst . covered v, timeTo v away)
+        Superjump -> (dirOf launch.yaw 0, \s -> runSpeed * max 0 (s - rise), rise + away / runSpeed)
+      away = dot (to - feet) ahead
       -- A little above the ground, for rounding.
-      landing = to + V3 0 0.01 0
+      landing = to.y + 0.01
+      -- From the peak the speed eases to that of the glide. A fall from the peak with this
+      -- pull ends up at the same height.
+      divePull = gravity / (2 * log 2)
+      dive = glideFallSpeed / divePull
+      high = feet.y + climb * rise / 2 - glideFallSpeed * dive / 2 - landing
       -- Glide until the fall from there ends at the checkpoint, or as close as that gets.
-      high = (end dive).y - landing.y
-      time = dot (to - end dive) over / dot over over
-      hold = max 0 (min (high / glideFallSpeed) (time - sqrt (max 0 (2 * (high - glideFallSpeed * time) / gravity))))
-      after s = Event (100 + 1000 * (launch.after + s)) launch.yaw
-      release = up'.lasts + dive.lasts + hold
+      left = arrival - rise - dive
+      hold = max 0 (min (high / glideFallSpeed) (left - sqrt (max 0 (2 * (high - glideFallSpeed * left) / gravity))))
+      drop' = high - glideFallSpeed * hold
+      falling = fallTime drop'
+      ((total, _), flight) =
+        concat
+          <$> mapAccumL
+            (\(t, y) (lasts, v, pull) -> ((t + lasts, y + v * lasts - pull * lasts * lasts / 2), legs t y lasts v pull))
+            (0, feet.y)
+            [ (rise, climb, gravity)
+            , (dive, 0, divePull)
+            , (hold, -glideFallSpeed, 0)
+            , (falling, -glideFallSpeed, 2 * (drop' - glideFallSpeed * falling) / (falling * falling))
+            ]
+      -- A part of the flight, cut where the player slows down over the ground.
+      legs t y lasts v pull =
+        [ Path (withY (y + v * a - pull * a * a / 2) (feet + over (t + a) *^ ahead)) (withY (v - pull * a) (((over (t + b) - over (t + a)) / (b - a)) *^ ahead)) pull (b - a)
+        | let cuts = 0 : filter (\c -> c > 0 && c < lasts) (map (subtract t . (boostTime +)) [0, 0.15, 0.35, 0.6, 1, 1.6]) ++ [lasts]
+        , (a, b) <- zip cuts (drop 1 cuts)
+        , b > a
+        ]
+      release = rise + dive + hold
       -- From a standstill the player speeds up to 'runSpeed', as if they started later.
-      forward = max 0.05 (up'.lasts - runSpeed / (2 * airAccel))
+      forward = max 0.05 (rise - runSpeed / (2 * airAccel))
       ga = Path (section.from + V3 0 0.01 0) (feet - section.from) 0 1
-  if climb > 0 && norm over > 1 && high > 0 && norm (end fall - to) <= section.to.cpRadius - margin && and [misses p s | s <- solids, p <- [ga, up', dive, glide, fall]]
+  if climb > 0 && away > 0 && high > 0 && norm (horizontal (feet + over total *^ ahead - to)) <= section.to.cpRadius - margin && and [misses p s | s <- solids, p <- ga : flight]
     then
       Just $
-        [Event 100 (yawTo toCrystal) (asin (toCrystal.y / norm toCrystal)) (Press GA)]
+        [Event begin (yawTo toCrystal) (asin (toCrystal.y / norm toCrystal)) (Press GA)]
           ++ case launch.move of
             Sling pitch -> [after 0 pitch (Press Jump), after release pitch (Release Jump)]
             Superjump -> [after 0 0 (Press Crouch), after 0.05 0 (Press Jump), after forward 0 (Press Forward), after release 0 (Release Jump)]
           ++ [after 5 0 (Release a) | a <- [Crouch, Forward, GA]]
     else Nothing
+  where
+    -- Inputs come in the middle of a tick, so that rounding can't move them to another.
+    onTick s = tickDt * fromIntegral (round (s / tickDt) :: Int)
+    begin = 6.5 * tickMs
+    start = onTick launch.after
+    after s = Event (begin + 1000 * (start + onTick s)) launch.yaw
 
 -- | How long a fall takes that starts at a glide's speed.
 fallTime :: Double -> Double
-fallTime high = (sqrt (glideFallSpeed * glideFallSpeed + 2 * gravity * max 0 high) - glideFallSpeed) / gravity
+fallTime high = (acosh (cosh began * exp (gravity * max 0 high / (fallSpeed * fallSpeed))) - began) * fallSpeed / gravity
+  where
+    began = atanh (glideFallSpeed / fallSpeed)
 
 -- | How far the checker keeps the player away from solids and from a checkpoint's edge.
 margin :: Double

@@ -85,7 +85,7 @@ keeps your schemes.
 | `web/models/` | Models made in Blender (glTF binary), like the wand, `wand.glb`. Optional; see its README for how to export one. |
 
 **The sim** (`Mparkour.Sim`) is `tickPlayer :: Level -> [Event] -> PlayerState
--> PlayerState` at a fixed 120 Hz. It reads nothing but its arguments, so a run
+-> PlayerState` at a fixed 62.5 Hz, like Overwatch. It reads nothing but its arguments, so a run
 is the level, the sim rate and the input log, and replaying the log reproduces
 it: the tests do exactly that. An `Event` is a key press or release (or a look
 change) with its time in milliseconds and the look direction at that moment, so
@@ -133,12 +133,10 @@ canvas DSL. The maths of where things go (camera, wand, beam) is done in
 Haskell with `Mparkour.Math`, and three.js only gets the results. The only
 JavaScript is the loader in `web/index.html`.
 
-**Tuning.** Constants marked `[measured]` in `Mparkour/Config.hs` come from an
-Overwatch Workshop log of Mercy's movement (GA speed and ease-out, the release
-into the dip, air control and drain, glide, slingshot and superjump
-speeds); the rest are starting values. Change them there and run the
-tests; the `course sections clear` tests fail if a change makes the test map
-`test/maps/test-course.map` impossible.
+**Tuning.** Constants marked `[measured]` in `Mparkour/Config.hs` come from
+Overwatch Workshop logs of Mercy's movement; the rest are starting values. Change
+them there and run the tests; the `course sections clear` tests fail if a change
+makes the test map `test/maps/test-course.map` impossible.
 
 ## Making courses
 

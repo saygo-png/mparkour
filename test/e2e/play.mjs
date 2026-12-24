@@ -138,8 +138,7 @@ const checkpointShown = (page) =>
 
 /* True if the game moves on in every animation frame, seen on its timer: drawn late
 and several at a time, frames would still count as 144 fps but look like fewer.
-The timer shows hundredths of a second and a tick is shorter (1/120 s), so in a
-frame with one tick instead of two, about one in 12, it may stay the same. */
+The timer shows hundredths of a second, and a frame has a tick (16 ms) or two. */
 async function everyFrameShows(page) {
   const time = () => page.evaluate(() => document.querySelector("#time")?.textContent);
   let before = await time();
