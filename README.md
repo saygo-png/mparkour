@@ -225,12 +225,15 @@ web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.rel
   `web/sounds/lun.mp3`. Changed: converted to MP3.
 - [Symphonic Choir Arpeggio - I - Variation II](https://freesound.org/people/GregorQuendel/sounds/685055/)
   by GregorQuendel ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/),
-  so not for commercial use), the GA, launch, bhop and checkpoint sounds:
-  `web/sounds/ga.wav`, `web/sounds/launch.wav`, `web/sounds/launch_full.wav`,
-  `web/sounds/bhop.wav` and `web/sounds/checkpoint.wav`. Changed: the opening is
+  so not for commercial use), the GA, launch and bhop sounds:
+  `web/sounds/ga.wav`, `web/sounds/launch.wav`, `web/sounds/launch_full.wav`
+  and `web/sounds/bhop.wav`. Changed: the opening is
   evened out into a smooth swell, and short pieces are overlapped into chords, some
-  of them an octave or two up or down. The checkpoint sound is a single note an
-  octave up, with a synthesized singing bowl. The bhop sound is a single note.
+  of them an octave or two up or down. The bhop sound is a single note.
+- [jouhikko.wav](https://freesound.org/people/jurpobiltema/sounds/194582/) by
+  jurpobiltema ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), the
+  checkpoint sound: `web/sounds/checkpoint.wav`. Changed: cut to the note itself,
+  its clipped peaks rebuilt, noise removed, and softened.
 - [144BPM_Frigid_Loops_Blacksmith52_choir](https://freesound.org/people/Blacksmith52/sounds/852135/)
   by Blacksmith52 (CC0), the glide sound: `web/sounds/glide.mp3`. Changed: the end
   blends into the start, so that it loops cleanly, and converted to MP3.

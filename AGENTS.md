@@ -398,8 +398,8 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - Wand sway: the wand is heavy and held in a hand. It lags a little when the player speeds up, stops, lands or
   turns, and settles slowly without swinging.
 - Sounds, low-fi: ground hit, footsteps while walking on the ground, a GA sound (a choir), a pleasant
-  glide sound (a looping choir that pauses between glides), checkpoint reached (a short, crisp strike
-  of a singing bowl with a note of the choir in it), a choir when the course is finished, one note of the choir on a bhop, and a
+  glide sound (a looping choir that pauses between glides), checkpoint reached (one short, soft note
+  of a jouhikko, a bowed lyre), a choir when the course is finished, one note of the choir on a bhop, and a
   crow caw on orb pickup. The GA sound follows the GA bar: it swells while the bar fills and blooms into
   a steady chord when it is full. When GA ends without a launch it trails off, sinking in pitch. A
   slingshot or superjump ends it upwards with a burst of the choir, a bigger and brighter one at full
