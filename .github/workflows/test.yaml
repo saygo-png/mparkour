@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   # The native flake checks: the acceptance tests (test/Acceptance.hs), hlint,
-  # stan and the formatting. Their dependencies come from cache.nixos.org, but for miso,
+  # stan, the proofs and the formatting. Their dependencies come from cache.nixos.org, but for miso,
   # which is cached here (~1 min). The end-to-end test runs in
   # deploy.yaml, on the site it builds.
   checks:
@@ -41,12 +41,13 @@ jobs:
       - name: Import miso
         run: .github/nix-local-builds.sh restore "$RUNNER_TEMP/local-builds"
 
-      - name: Acceptance tests, hlint and stan
+      - name: Acceptance tests, hlint, stan and the proofs
         run: |
           nix build --no-link --print-build-logs \
             .#checks.x86_64-linux.acceptance \
             .#checks.x86_64-linux.hlint \
             .#checks.x86_64-linux.stan \
+            .#checks.x86_64-linux.proofs \
             .#checks.x86_64-linux.formatting
 
       # Only main saves: pull requests' caches would crowd out main's.

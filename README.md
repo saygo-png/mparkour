@@ -11,7 +11,7 @@ nix run              # build and serve on http://localhost:8000
 nix run . -- 8080    # another port
 nix run .#optimized  # optimized like the deployed build (slower to build)
 nix run .#dev        # in the repository: reloads the map when it changes
-nix flake check      # the acceptance tests, the end-to-end test, hlint and stan
+nix flake check      # the acceptance tests, the end-to-end test, hlint, stan and the proofs
 ```
 
 Controls (the menu's settings change the keys): mouse to look, `WASD` to move,
@@ -28,6 +28,11 @@ refresh orbs give it back. Reaching a checkpoint resets GA's cooldown. On levels
 the GA meter. Reaching the last checkpoint stops the timer and starts free
 mode: the ground is safe everywhere, deaths stop counting, every crystal
 can be used and GA is unlimited, until you restart the run.
+
+**Infinite mode.** The menu's other mode is a random course without an end that
+gets harder. The score is the number of checkpoints you reach, and one reset ends
+the run. Every section is possible with one GA and a slingshot or a superjump: the
+game checks that before it adds it.
 
 **Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
 the sliders change the flight live. When it feels right, copy the values shown
@@ -53,6 +58,9 @@ keeps your schemes.
 | `src/Mparkour/Geometry.hs` | Convex polyhedra from level records, exact signed distance, capsule contacts, line of sight. |
 | `src/Mparkour/Level.hs` | Level records: solids, crystals, checkpoints, orbs. |
 | `src/Mparkour/MapFile.hs` | Reads a TrenchBroom `.map` into a level. |
+| `src/Mparkour/Infinite.hs` | Infinite mode's courses: random sections that get harder, kept only if they can be done. |
+| `src/Mparkour/Reach.hs` | The passability checker: finds a launch that gets through a section. |
+| `src/Mparkour/Clearance.hs` | Its collision maths: whether a whole flight misses a block. |
 | `web/maps/` | The courses, as TrenchBroom maps (`ground-run.map` is the one the game plays). |
 | `test/maps/` | Maps the tests play: `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
@@ -71,6 +79,7 @@ keeps your schemes.
 | `app/Three.hs` | Types for the parts of three.js the game uses. |
 | `app/Web.hs` | Small helpers over miso's JS DSL: objects, method calls, promises, canvas textures. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
+| `test/proofs/ClearanceProofs.hs` | The Liquid Haskell proof that `Clearance.hs` is right. |
 | `test/e2e/play.mjs` | The end-to-end test: the built site in headless Chromium, from Play through the course runs of `test/CourseRuns.hs`. |
 | `web/index.html` | Loads three.js and the wasm module, then calls `start` (the game's `main`). |
 | `web/models/` | Models made in Blender (glTF binary), like the wand, `wand.glb`. Optional; see its README for how to export one. |
@@ -86,6 +95,13 @@ desired velocity and gravity, move and collide in sub-steps, the landing jump,
 then checkpoints, orbs and kill zones. Techs (slingshot, superjump, crouch GA,
 cancel GA slingshot, bunnyhop, propjump, ...) are not coded anywhere; they come
 out of those rules, and the tests check that they do.
+
+**The passability checker** (`Mparkour.Reach`) simulates nothing. It cuts a flight
+into a few legs that only rise or only fall, so a leg misses a solid if it is above
+or below it at both ends of the time that it is within the solid's sides.
+[Liquid Haskell](https://ucsd-progsys.github.io/liquidhaskell/) proves that
+(for real numbers: rounding is not covered). The tests play the launches it finds in
+the sim.
 
 **Exact colliders.** Every solid is a convex polyhedron built from one record
 (a brush from the map: the space inside its planes). The physics uses its exact

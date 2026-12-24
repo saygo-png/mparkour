@@ -139,6 +139,13 @@ beamRange = 15
 -- | A beam or GA target stays valid this long without line of sight.
 sightGrace = 1.5
 
+-- * Drawing
+
+-- | Nothing further than this many metres in front of the camera is drawn. The fog is fully
+-- thick there.
+fogFar :: Double
+fogFar = 120
+
 -- * HUD
 
 -- | How long the "Pick up the orb" notice stays up.

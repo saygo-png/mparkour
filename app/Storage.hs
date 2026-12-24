@@ -1,7 +1,7 @@
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | What the game remembers between visits: settings, keys, colorschemes and best times per map.
+-- | What the game remembers between visits: settings, keys, colorschemes, and the best of each map and of infinite mode.
 module Storage (
   Options (..),
   defaultOptions,
@@ -81,10 +81,10 @@ data Settings = Settings
   }
   deriving stock (Show, Read)
 
-loadBest :: MisoString -> IO (Maybe Double)
+loadBest :: (Read a) => MisoString -> IO (Maybe a)
 loadBest = loadShown . bestKey
 
-saveBest :: MisoString -> Double -> IO ()
+saveBest :: (Show a) => MisoString -> a -> IO ()
 saveBest = saveShown . bestKey
 
 -- | An on/off setting, by name, and what it is until it's saved.

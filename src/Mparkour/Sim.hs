@@ -21,6 +21,8 @@ module Mparkour.Sim (
   -- * Queries (for the camera, HUD and tests)
   eyePos,
   lookDir,
+  dirOf,
+  slingDir,
   centre,
   activeCrystals,
   gaTarget,
@@ -221,10 +223,11 @@ eyePos p = p.pos + V3 0 (p.height - eyeBelowTop) 0
 lookDir :: PlayerState -> Vec
 lookDir p = dirOf p.yaw p.pitch
 
--- | The look direction lifted by 'slingLift', capped at straight up.
-slingDir :: PlayerState -> Vec
-slingDir p = dirOf p.yaw (min (pi / 2) (p.pitch + slingLift))
+-- | The direction of a slingshot, from the yaw and pitch of the look: lifted by 'slingLift', capped at straight up.
+slingDir :: Double -> Double -> Vec
+slingDir yaw pitch = dirOf yaw (min (pi / 2) (pitch + slingLift))
 
+-- | The direction of a yaw and a pitch.
 dirOf :: Double -> Double -> Vec
 dirOf yaw pitch = V3 (-(sin yaw * cos pitch)) (sin pitch) (-(cos yaw * cos pitch))
 
@@ -356,7 +359,7 @@ press :: Level -> Action -> PlayerState -> PlayerState
 press level a p = case a of
   Jump
     -- Slingshot (6.3).
-    | Just g <- p.ga -> launch (lerp slingMin slingMax g.gaCharge *^ slingDir p) p
+    | Just g <- p.ga -> launch (lerp slingMin slingMax g.gaCharge *^ slingDir p.yaw p.pitch) p
     | p.grounded -> p{vel = withY jumpVelocity (horizontal p.vel), grounded = False, bhopStored = False}
     -- In the air, jump only glides (while held).
     | otherwise -> p

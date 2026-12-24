@@ -9,6 +9,7 @@ module Three (
   new,
   newMesh,
   newPerspectiveCamera,
+  floats,
 
   -- * Properties
   Property,
@@ -22,6 +23,7 @@ module Three (
   -- * Rendering
   setSize,
   render,
+  dispose,
 
   -- * Classes
   Object3D (..),
@@ -49,6 +51,8 @@ module Three (
 
 import Control.Monad (void)
 import Data.Coerce (Coercible, coerce)
+import Foreign.Marshal.Array (withArrayLen)
+import Foreign.Ptr (Ptr)
 import Miso.DSL (JSVal, ToArgs, ToJSVal, ToObject, jsg, (!), (#))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
@@ -147,6 +151,10 @@ newMesh geometry material = new Mesh "Mesh" (geometry, material)
 newPerspectiveCamera :: Double -> Double -> Double -> Double -> IO PerspectiveCamera
 newPerspectiveCamera fov aspect near far = new PerspectiveCamera "PerspectiveCamera" (fov, aspect, near, far)
 
+-- | A @Float32Array@ of these numbers, made in one call however many there are.
+floats :: [Double] -> IO JSVal
+floats xs = withArrayLen xs (flip jsFloats)
+
 -- | A property that objects of type @o@ have, holding an @a@: how to set it.
 newtype Property o a = Property (JSVal -> a -> IO ())
 
@@ -175,6 +183,10 @@ setSize renderer width height = void (renderer # "setSize" $ (width, height, Tru
 render :: WebGLRenderer -> Scene -> PerspectiveCamera -> IO ()
 render (WebGLRenderer renderer) (Scene scene) (PerspectiveCamera camera) = jsRender renderer scene camera
 
+-- | Frees the GPU's memory of everything in a group (three.js doesn't).
+dispose :: Group -> IO ()
+dispose (Group g) = jsDispose g
+
 -- * What 'Render.draw' sets every frame
 
 -- Each is one call from wasm to JS. Miso's DSL makes ten or more for the same: one
@@ -192,6 +204,8 @@ foreign import javascript unsafe "$1.scale.set($2, $3, $4)" jsScale :: JSVal -> 
 foreign import javascript unsafe "$1.quaternion.set($2, $3, $4, $5)" jsQuaternion :: JSVal -> Double -> Double -> Double -> Double -> IO ()
 foreign import javascript unsafe "$1.repeat.set($2, $3)" jsRepeat :: JSVal -> Double -> Double -> IO ()
 foreign import javascript unsafe "$1.offset.set($2, $3)" jsOffset :: JSVal -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.traverse(o => [o.geometry, o.material?.alphaMap, o.material].forEach(x => x?.dispose()))" jsDispose :: JSVal -> IO ()
+foreign import javascript unsafe "new Float32Array(new Float64Array(__exports.memory.buffer, $1, $2))" jsFloats :: Ptr Double -> Int -> IO JSVal
 #else
 -- Native builds are only for the editor and the linters.
 jsVisible, jsFrustumCulled, jsDepthWrite, jsForceSinglePass :: JSVal -> Bool -> IO ()
@@ -216,4 +230,10 @@ jsScale _ _ _ _ = pure ()
 
 jsQuaternion :: JSVal -> Double -> Double -> Double -> Double -> IO ()
 jsQuaternion _ _ _ _ _ = pure ()
+
+jsDispose :: JSVal -> IO ()
+jsDispose _ = pure ()
+
+jsFloats :: Ptr Double -> Int -> IO JSVal
+jsFloats _ _ = DSL.toJSVal ([] :: [Double])
 #endif

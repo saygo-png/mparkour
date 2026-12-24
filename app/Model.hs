@@ -6,6 +6,7 @@ module Model (
   Course (..),
   initialModel,
   restart,
+  switchMode,
   changeMap,
   stepFrame,
   levelOf,
@@ -22,12 +23,14 @@ import Input (Raw (..), RawKind (..))
 import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Bindings
 import Mparkour.Config (glideFallSpeed, tickDt, tickMs)
+import Mparkour.Infinite (Infinite (..), inFront, keepAhead, newInfinite)
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
 import Mparkour.Sim
 import Sound (Sound (..))
 import Storage (Options (..))
+import System.Random (StdGen, splitGen)
 
 data Model = Model
   { playing :: Bool
@@ -57,6 +60,16 @@ data Model = Model
   , bhop :: Maybe (Double, Int)
   -- ^ The height of the ground at the last bhop, and its tick.
   , course :: Course
+  , mapLevel :: Level
+  -- ^ The map's course, also while infinite mode plays another.
+  , infinite :: Maybe Infinite
+  -- ^ In infinite mode, where the course comes from.
+  , seed :: StdGen
+  -- ^ For the next infinite course.
+  , lastScore :: Maybe Int
+  -- ^ The checkpoints reached in the infinite run that just ended.
+  , bestScore :: Int
+  -- ^ The most checkpoints reached in an infinite run.
   , mapError :: Maybe MisoString
   -- ^ Why the latest map didn't load; the previous course stays.
   }
@@ -77,8 +90,8 @@ data Course = Course {number :: Int, level :: Level}
 instance Eq Course where
   a == b = a.number == b.number
 
-initialModel :: Level -> MisoString -> Bool -> Options -> Maybe Double -> Model
-initialModel level mapName phone options best =
+initialModel :: Level -> MisoString -> Bool -> Options -> StdGen -> Maybe Double -> Int -> Model
+initialModel level mapName phone options seed best bestScore =
   Model
     { playing = False
     , started = False
@@ -102,16 +115,41 @@ initialModel level mapName phone options best =
     , walked = 0
     , bhop = Nothing
     , course = Course 0 level
+    , mapLevel = level
+    , infinite = Nothing
+    , seed
+    , lastScore = Nothing
+    , bestScore
     , mapError = Nothing
     }
   where
     p0 = newPlayer level
 
 restart :: Model -> Model
-restart m =
-  m{prev = p, cur = p, simTick = 0, simClock = 0, pending = [], bhop = Nothing}
+restart m
+  | isJust m.infinite = newRun m
+  | otherwise = m{prev = p, cur = p, simTick = 0, simClock = 0, pending = [], bhop = Nothing}
   where
     p = newPlayer m.course.level
+
+-- | From the map's course to infinite mode, or back.
+switchMode :: Model -> Model
+switchMode m
+  | isJust m.infinite = restart (setLevel m.mapLevel m{infinite = Nothing})
+  | otherwise = (newRun m){lastScore = Nothing}
+
+-- | Another infinite course, which starts the way the player looks. The clock and what the
+-- player holds go on.
+newRun :: Model -> Model
+newRun m = (setLevel infinite.level m){infinite = Just infinite, seed = later, lastScore = Just m.cur.checkpoint, prev = p, cur = p, bhop = Nothing}
+  where
+    (now, later) = splitGen m.seed
+    infinite = inFront (newInfinite m.cur.yaw now)
+    p = (newPlayer infinite.level){yaw = m.cur.yaw, pitch = m.cur.pitch, held = m.cur.held}
+
+-- | Another course.
+setLevel :: Level -> Model -> Model
+setLevel level m = m{course = Course (m.course.number + 1) level}
 
 -- | Swaps in a new version of the map, keeping the place in the run unless its
 -- checkpoint is gone. If it doesn't load, the course stays.
@@ -119,10 +157,11 @@ changeMap :: MisoString -> Model -> Model
 changeMap src m = case parseMap (fromMisoString src) of
   Left err -> m{mapError = Just (ms err)}
   Right level
-    | m.cur.checkpoint < length level.checkpoints -> m'
-    | otherwise -> restart m'
+    | isJust m.infinite -> loaded
+    | m.cur.checkpoint < length level.checkpoints -> setLevel level loaded
+    | otherwise -> restart (setLevel level loaded)
     where
-      m' = m{course = Course (m.course.number + 1) level, mapError = Nothing}
+      loaded = m{mapLevel = level, mapError = Nothing}
 
 -- | The most ticks run in one frame; after a longer stall the run time skips ahead.
 maxTicksPerFrame :: Int
@@ -176,15 +215,16 @@ tickEnd m = fromIntegral (m.simTick + 1) * tickMs
 
 runTick :: Model -> (Model, [Sound])
 runTick m =
-  ( m
-      { prev = m.cur
-      , cur = next
-      , simTick = m.simTick + 1
-      , pending = later
-      , walked
-      , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
-      , best = if finished then Just (maybe time (min time) m.best) else m.best
-      }
+  ( afterTick m now $
+      m
+        { prev = m.cur
+        , cur = next
+        , simTick = m.simTick + 1
+        , pending = later
+        , walked
+        , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
+        , best = if finished then Just (maybe time (min time) m.best) else m.best
+        }
   , soundsOf m.cur next <> steps
   )
   where
@@ -194,8 +234,22 @@ runTick m =
     finished = isNothing m.cur.finishedAt && isJust next.finishedAt
     time = runSeconds next
 
+-- | In infinite mode a reset ends the run, and the course grows where the player can't see
+-- it. Takes the game before the tick, the tick's events, and the game after it.
+afterTick :: Model -> [Event] -> Model -> Model
+afterTick before now m = case m.infinite of
+  Just i
+    | m.cur.deaths > before.cur.deaths || any ((== Respawn) . (.evKind)) now -> newRun m
+    | otherwise ->
+        let longer = keepAhead m.cur.pos i
+         in m{infinite = Just longer, course = Course m.course.number longer.level, bestScore = max m.bestScore m.cur.checkpoint}
+  _other -> m
+
+-- | The level that the sim plays. Infinite courses are made for the default GA curve.
 levelOf :: Model -> Level
-levelOf m = m.course.level{gaCurve = m.options.curve}
+levelOf m
+  | isJust m.infinite = m.course.level
+  | otherwise = m.course.level{gaCurve = m.options.curve}
 
 soundsOf :: PlayerState -> PlayerState -> [Sound]
 soundsOf before after

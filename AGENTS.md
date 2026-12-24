@@ -350,6 +350,23 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   Respawn is instant, with GA state, charge and cooldown reset.
 - A level is valid when the intended tech script from section 8 passes and no cheaper script does.
 
+### 10.1 Infinite mode
+
+- A course of random sections without an end. The score is the number of checkpoints reached; the best one is
+  remembered. [USER]
+- Any reset (death or the reset key) ends the run. The next one starts at once, on a new course that begins the
+  way the player looks.
+- Every section is possible: a checker finds a way through it before it becomes part of the course. [USER]
+- The checker is maths, not a simulation [USER]: a GA is a straight line, and a launch rises, falls, glides and
+  falls again. It finds one GA and a slingshot or superjump that lands in the checkpoint without touching
+  anything, also when the player is off by some time and angle. Liquid Haskell proves its collision maths
+  [USER], and the tests play its launches in the sim.
+- Sections get harder: the slack shrinks from 90 ms and 5 degrees to 30 ms and 1.5 degrees, checkpoints get
+  smaller, and gaps, walls, heights and turns larger. Some may have an easier way than the intended one.
+- The geometry is varied: checkpoints are on the ground and on platforms, some higher and some lower than the one
+  before [USER]. Walls, windows, doors, bars, towers and pillars are in the way.
+- The course is built further ahead than the fog lets the player see, so nothing appears in view. [USER]
+
 ---
 
 ## 11. Web implementation notes

@@ -110,7 +110,7 @@
     });
 
     # `nix flake check` runs the acceptance tests (test/Acceptance.hs)
-    # natively, the end-to-end test in a browser, hlint, stan and checks the
+    # natively, the end-to-end test in a browser, hlint, stan, the proofs and checks the
     # formatting.
     checks = eachSystem (system: pkgs: let
       # Without the docs nixpkgs builds by default: nothing here reads them,
@@ -131,6 +131,21 @@
           fileset = lib.fileset.unions [./test/e2e ./test/CourseRuns.hs ./test/maps];
         };
       };
+
+      # Liquid Haskell's proof that the passability checker's maths is right
+      # (test/proofs/ClearanceProofs.hs): its GHC plugin fails the build if not.
+      proofs =
+        pkgs.runCommand "mparkour-proofs" {
+          nativeBuildInputs = [(pkgs.haskell.packages.ghc912.ghcWithPackages (p: [p.liquidhaskell])) pkgs.z3];
+        } ''
+          cp -r --no-preserve=mode ${lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [./src/Mparkour/Clearance.hs ./test/proofs];
+          }} work
+          cd work
+          LANG=C.UTF-8 ghc -XGHC2024 -fplugin=LiquidHaskell -package liquidhaskell -isrc -outputdir "$TMPDIR/build" test/proofs/ClearanceProofs.hs
+          touch $out
+        '';
 
       formatting = treefmtFor.${system}.config.build.check self;
 

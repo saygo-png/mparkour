@@ -16,7 +16,7 @@ import Control.Monad (forM_, when)
 import Data.Char (isAlphaNum, toLower)
 import Data.IORef
 import Data.Map qualified as Map
-import Data.Maybe (isNothing)
+import Data.Maybe (fromMaybe, isNothing)
 import Input (Input)
 import Input qualified
 import Miso (DOMRef, Effect, Phase (BUBBLE), Sub, View, component, defaultEvents, put, rAFSub, startApp, sync)
@@ -36,6 +36,7 @@ import Render qualified
 import Sound qualified
 import Storage (Options (..), schemeOf)
 import Storage qualified
+import System.Random (mkStdGen)
 import View
 import Web qualified
 
@@ -52,7 +53,7 @@ data Game = Game
 update :: Game -> Msg -> Effect () () Screen Msg
 update game = \case
   Show m -> put (Screen m)
-  Play -> sync (Show <$> (Sound.resume game.audio >> Input.requestLock game.input >> readIORef game.model))
+  Play f -> sync (Show . fst <$> (Sound.resume game.audio >> Input.requestLock game.input >> change game (\m -> (f m, ()))))
   Change f -> sync (Show . fst <$> change game (\m -> (f m, ())))
 
 -- | Runs and draws the game in every frame, right in the browser's callback. As a
@@ -87,6 +88,7 @@ change game f = do
   writeIORef game.model $! m
   when (m.options /= before.options) $ applyOptions game.input m.options >> Storage.saveOptions m.options
   when (m.best /= before.best) $ forM_ m.best (Storage.saveBest m.mapName)
+  when (m.bestScore /= before.bestScore) $ Storage.saveBest infiniteName m.bestScore
   when (m.page /= before.page) $ case m.page of
     Rebinding _ -> Input.captureKeys game.input
     _other -> pure ()
@@ -146,7 +148,9 @@ main = do
         options <- Storage.loadOptions (Storage.defaultOptions phone)
         applyOptions input options
         bestTime <- Storage.loadBest (mapNameOf url)
-        let start = initialModel level (mapNameOf url) phone options bestTime
+        bestScore <- fromMaybe 0 <$> Storage.loadBest infiniteName
+        seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
+        let start = initialModel level (mapNameOf url) phone options seed bestTime bestScore
         model <- newIORef start
         scene <- newIORef Nothing
         let game = Game{model, input, audio, scene}
@@ -157,6 +161,10 @@ main = do
     failure msg = do
       body <- jsg "document" ! ("body" :: MisoString)
       setField body "textContent" msg
+
+-- | What infinite mode's best score is saved under. Maps' names end in @.map@.
+infiniteName :: MisoString
+infiniteName = "infinite"
 
 mapNameOf :: MisoString -> MisoString
 mapNameOf = ms . reverse . takeWhile (/= '/') . reverse . fromMisoString
