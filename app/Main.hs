@@ -53,7 +53,7 @@ data Game = Game
 update :: Game -> Msg -> Effect () () Screen Msg
 update game = \case
   Show m -> put (Screen m)
-  Play f -> sync (Show . fst <$> (Sound.resume game.audio >> Input.requestLock game.input >> change game (\m -> (f m, ()))))
+  Play f -> sync (Show . fst <$> (Sound.resume game.audio >> Input.play game.input >> change game (\m -> (f m, ()))))
   Change f -> sync (Show . fst <$> change game (\m -> (f m, ())))
 
 -- | Runs and draws the game in every frame, right in the browser's callback. As a

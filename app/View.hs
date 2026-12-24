@@ -169,7 +169,7 @@ menu m =
                 , (keysFor (Act Beam) m, "Beam the crystal to keep it targeted without sight for 1.5s")
                 , (keysFor BackToCheckpoint m, "Reset to the last checkpoint")
                 , (keysFor RestartRun m, "Restart the whole run")
-                , ("Esc", "Pause")
+                , ("Esc", "Pause and resume")
                 ]
             ]
         ]

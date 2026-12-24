@@ -1,9 +1,10 @@
 // End-to-end test: the built site in a real browser. It binds a key in the
-// settings, clicks Play, then plays the scripted course runs of
-// test/CourseRuns.hs with synthetic input on the test map they were recorded on
-// (test/maps/test-course.map, served alongside the site's own maps), one
-// section after another. It fails on any page error, if a section doesn't reach
-// its next checkpoint, or if the wand doesn't point at a crystal.
+// settings, clicks Play, pauses and goes on with Escape, then plays the
+// scripted course runs of test/CourseRuns.hs with synthetic input on the test
+// map they were recorded on (test/maps/test-course.map, served alongside the
+// site's own maps), one section after another. It fails on any page error, if a
+// section doesn't reach its next checkpoint, or if the wand doesn't point at a
+// crystal.
 //
 // Usage: node test/e2e/play.mjs SITE_DIR
 // SITE_DIR is what web/build-site.sh made (`nix build`'s site, or CI's
@@ -131,6 +132,18 @@ async function bindGa(page) {
   await page.click("button:text-is('Back')");
   await page.waitForSelector("button:text-is('Play')");
   return keys.join() === "L Shift,R Shift,G";
+}
+
+// True if Escape brings the menu up and frees the pointer, and undoes both.
+async function escapePauses(page) {
+  for (const paused of [true, false]) {
+    await page.keyboard.press("Escape");
+    const done = await page
+      .waitForFunction((paused) => !document.querySelector(".menu") !== paused && !document.pointerLockElement === paused, paused, { timeout: 10_000 })
+      .then(() => true, () => false);
+    if (!done) return false;
+  }
+  return true;
 }
 
 const checkpointShown = (page) =>
@@ -270,6 +283,8 @@ async function main() {
       return failed;
     }
     console.log("ok: Play starts the game");
+    if (await escapePauses(page)) console.log("ok: Escape pauses and goes on");
+    else fail("Escape doesn't pause and go on");
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     await page.clock.runFor(500);
     if (await everyFrameShows(page)) console.log("ok: every frame shows the game moving on");

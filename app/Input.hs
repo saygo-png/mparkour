@@ -11,7 +11,7 @@ module Input (
   currentLook,
   configure,
   captureKeys,
-  requestLock,
+  play,
 ) where
 
 import Control.Concurrent (threadDelay)
@@ -30,7 +30,8 @@ data RawKind
   = RawEvent EventKind
   | -- | Start the run again from the first checkpoint.
     Restarted
-  | LockChanged Bool
+  | -- | Playing starts or stops.
+    PlayingChanged Bool
   | -- | The keys pressed after 'captureKeys'; none when cancelled with Escape.
     Captured Chord
   deriving stock (Eq, Show)
@@ -56,6 +57,8 @@ data State = State
   -- ^ Radians per pixel of mouse movement.
   , bindings :: Bindings
   , mode :: Mode
+  , started :: Bool
+  -- ^ Has played before, so Escape goes on.
   , down :: [Key]
   -- ^ The keys and mouse buttons held, in the order they were pressed.
   , touch :: Bool
@@ -95,12 +98,14 @@ commands t pressed cs s = foldl' (flip (command t pressed)) s cs
 
 -- | Playing starts or stops.
 setPlaying :: Double -> Bool -> State -> State
-setPlaying t on s = push t (LockChanged on) s{mode = if on then Playing else InMenu, down = [], steering = []}
+setPlaying t on s = push t (PlayingChanged on) s{mode = if on then Playing else InMenu, started = True, down = [], steering = []}
 
 -- | A key or mouse button went down (or repeats) or up.
 keyChanged :: Double -> Bool -> Bool -> Key -> State -> State
 keyChanged t pressed isRepeat key s = case s.mode of
-  InMenu -> s
+  InMenu
+    | key == "Escape", pressed, not isRepeat, s.started -> setPlaying t True s
+    | otherwise -> s
   Capturing
     | key == "Escape" -> captured []
     | not pressed -> if key `elem` s.down then captured s.down else s
@@ -108,6 +113,7 @@ keyChanged t pressed isRepeat key s = case s.mode of
     | otherwise -> s{down = after}
   Playing
     | isRepeat -> s
+    | key == "Escape" -> if pressed then setPlaying t False s else s
     | pressed -> commands t True (held after \\ held s.down) s{down = after}
     | otherwise -> commands t False (held s.down \\ held after) s{down = after}
   where
@@ -154,7 +160,7 @@ byTouch s = s.mode == Playing && s.touch
 
 install :: IO Input
 install = do
-  ref <- newIORef State{queue = [], look = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, down = [], touch = False, finger = (0, 0), steering = []}
+  ref <- newIORef State{queue = [], look = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, started = False, down = [], touch = False, finger = (0, 0), steering = []}
   win <- jsg "window"
   doc <- jsg "document"
   let listen target name handler = do
@@ -167,6 +173,7 @@ install = do
         when (claims s code) $ call_ e "preventDefault" ()
         t <- eventTime e
         change (keyChanged t pressed isRepeat code)
+        when pressed $ matchLock ref
       key pressed e = do
         code <- fromMisoString <$> get e "code"
         isRepeat <- get e "repeat"
@@ -220,8 +227,9 @@ install = do
   listen win "pointercancel" (touchButton False)
   listen doc "pointerlockchange" $ \e -> do
     t <- eventTime e
+    s <- readIORef ref
     isLocked <- pointerLocked
-    change (setPlaying t isLocked)
+    if isLocked then matchLock ref else when (s.mode == Playing) $ change (setPlaying t False)
   pure (Input ref)
 
 -- | The way from the joystick's centre to the finger, in eight directions like the keys.
@@ -266,30 +274,46 @@ captureKeys (Input ref) = modifyIORef' ref (\s -> s{mode = Capturing, down = []}
 
 -- | Starts playing: with the pointer locked, or on a touch screen, which has no
 -- pointer to lock, in fullscreen.
-requestLock :: Input -> IO ()
-requestLock (Input ref) = do
+play :: Input -> IO ()
+play (Input ref) = do
+  t <- performanceNow
+  modifyIORef' ref (setPlaying t True)
   s <- readIORef ref
   if s.touch
     then do
-      t <- performanceNow
-      modifyIORef' ref (setPlaying t True)
       root <- jsg "document" ! "documentElement"
       canFullscreen <- not <$> isUndefined (root ! "requestFullscreen")
       when canFullscreen $
         (forget =<< call root "requestFullscreen" . (: []) =<< object ["navigationUI" := ("hide" :: MisoString)]) `orElse` pure ()
-    else lockPointer
+    else matchLock ref
+
+-- | Locks the pointer while playing with a mouse, and frees it in the menu.
+--
+-- Browsers don't let Escape lock the pointer again after it freed it, so this runs
+-- on every key and click: the next one locks it. Chromium refuses for 1.25 s after
+-- Escape, so a refused lock is asked for again.
+matchLock :: IORef State -> IO ()
+matchLock ref = do
+  s <- readIORef ref
+  isLocked <- pointerLocked
+  let wanted = s.mode == Playing && not s.touch
+  when (wanted && not isLocked) $ background (lockPointer `orElse` (threadDelay 1300000 >> retry))
+  when (not wanted && isLocked) $ call_ (jsg "document") "exitPointerLock" ()
+  where
+    retry = do
+      s <- readIORef ref
+      isLocked <- pointerLocked
+      when (s.mode == Playing && not isLocked) lockPointer
 
 -- | Asks for raw movement where available. Linux browsers turn
 -- @unadjustedMovement@ down, and a retry comes too late, so Linux asks without it.
--- Chromium refuses for 1.25 s after Escape, so a refused lock is asked for again.
 lockPointer :: IO ()
 lockPointer = do
   body <- jsg "document" ! "body"
   linux <- onLinux
   let request options = void . evaluate =<< await =<< call body "requestPointerLock" options
       raw = request . pure =<< object ["unadjustedMovement" := True]
-      attempt = if linux then request [] else raw `orElse` request []
-  background (attempt `orElse` (threadDelay 1300000 >> attempt))
+  if linux then request [] else raw `orElse` request []
 
 onLinux :: IO Bool
 onLinux = do

@@ -185,8 +185,8 @@ stepFrame t raws (camYaw, camPitch) m0 =
     -- An event's time on the run clock; never in a tick that already ran.
     runTime m r = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
     handle m r = case r.rawKind of
-      LockChanged True -> m{playing = True, started = True, page = MainMenu}
-      LockChanged False ->
+      PlayingChanged True -> m{playing = True, started = True, page = MainMenu}
+      PlayingChanged False ->
         m{playing = False, pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch (Release a) | a <- Set.toList m.cur.held]}
       Restarted -> restart m
       Captured chord -> m{page = Settings, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}

@@ -379,6 +379,8 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   direction. Take timestamps from the input events.
 - Window: on a PC the game plays in the browser's window. The browser's own fullscreen (F11) works and stays
   on through pausing and the settings. [USER]
+- Pause: Escape pauses and unpauses [USER]. Unpausing goes on at once; where the browser only locks the pointer
+  after another key or click, the next one locks it.
 - Touch: phones play too, simply: an on-screen joystick and buttons, dragging to look, no pointer lock, in
   fullscreen where the browser has it. A PC never creates the touch buttons. [USER]
 - No allocations in the tick or render loop (typed arrays, preallocated vectors), to avoid garbage
