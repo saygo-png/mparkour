@@ -421,8 +421,8 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - Look: a grid on the ground, all in the colours of one colorscheme. Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
-- HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. A finish
-  banner shows the time and that free mode is on.
+- HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. It is empty
+  when no GA is left. [USER] A finish banner shows the time and that free mode is on.
 - Viewmodel: a branchy wooden wand coming from the bottom-right corner. The GA beam is
   thick and comes from the wand tip. The tip glows yellow while GA is available (not in GA, off cooldown,
   uses left).

@@ -79,9 +79,9 @@ viewHud s = hud s ++ [touchButtons | m.phone, m.playing] ++ [if m.page == MainMe
 showLive :: Model -> IO ()
 showLive m = Web.showNumbers (ms (clock (runSeconds p))) (round m.fps) (isJust p.ga) (p.cooldown > 0) (round (100 * clamp01 gaFill))
   where
-    -- The GA meter: charge while flying, else the cooldown.
+    -- The GA meter: charge while flying, else the cooldown. Empty with no GA left.
     p = m.cur
-    gaFill = maybe (1 - p.cooldown / gaCooldown) (chargeOf . (.gaTime)) p.ga
+    gaFill = maybe (if hasUse p then 1 - p.cooldown / gaCooldown else 0) (chargeOf . (.gaTime)) p.ga
 
 -- | Only for touch screens. "Input" reads the commands from the ids.
 touchButtons :: View () () Screen Msg
