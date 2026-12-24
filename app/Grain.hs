@@ -17,31 +17,18 @@ module Grain (
   shaded,
   shadedAlong,
   twinkle,
-  setGrain,
   extendChunk,
   glslColour,
 ) where
 
-import Control.Monad (unless)
 import Data.Bits (shiftR, (.&.))
 import Data.List (intercalate, sortOn, tails)
 import Data.Maybe (fromMaybe, listToMaybe)
-import Miso.DSL (JSVal, isUndefined, jsg, setField, (!))
+import Miso.DSL (jsg, setField, (!))
 import Miso.String (MisoString)
 import Mparkour.Math
 import Three qualified
 import Web
-
--- | Turns the noise of a material on or off. Without it, 'shadedAlong' materials
--- blend the same palette colours smoothly, and three.js draws the others as usual.
--- Does nothing to materials that never had it.
-setGrain :: Bool -> JSVal -> IO ()
-setGrain on material = do
-  defines <- material ! "defines"
-  none <- isUndefined defines
-  unless none $ do
-    setField defines "GRAIN" on -- Three.js leaves out a define that is false.
-    setField material "needsUpdate" True
 
 -- | Adds the noise to three.js's fog shader chunks, which every material includes.
 -- Only 'grained' materials use it. Call it once, before anything is drawn.

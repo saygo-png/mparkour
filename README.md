@@ -187,6 +187,7 @@ derivation behind `nix build`).
   every package gets the flags of `cabal.project.release`. It also adds them to
   the native set, for the dev shell.
 - `web/build-site.sh` puts the site together from the built `.wasm`: it
+  optimizes that with binaryen's `wasm-opt`, minifies three.js with esbuild,
   generates `ghc_wasm_jsffi.js` with GHC's post-linker (the JS half of the
   Haskell↔JS calls) and puts both next to `index.html` and the JS libraries.
   `nix/site.nix` runs it on the Nix-built game.

@@ -12,7 +12,7 @@ module Main (main) where
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, catch)
-import Control.Monad (forM_, when)
+import Control.Monad (forM_, unless, when)
 import Data.Char (isAlphaNum, toLower)
 import Data.IORef
 import Data.Map qualified as Map
@@ -34,7 +34,7 @@ import Mparkour.Scheme (colourOf, toHex)
 import Mparkour.Sim
 import Render qualified
 import Sound qualified
-import Storage (Options (..), schemeOf)
+import Storage (Options (..), same, schemeOf)
 import Storage qualified
 import System.Random (mkStdGen)
 import View
@@ -52,7 +52,7 @@ data Game = Game
 -- | The game's own model changes in every frame, so it is kept here, not in miso.
 update :: Game -> Msg -> Effect () () Screen Msg
 update game = \case
-  Show m -> put (Screen m)
+  Show m -> put (screenOf m)
   Play f -> sync (Show . fst <$> (Sound.resume game.audio >> Input.requestLock game.input >> change game (\m -> (f m, ()))))
   Change f -> sync (Show . fst <$> change game (\m -> (f m, ())))
 
@@ -60,11 +60,15 @@ update game = \case
 -- message to 'update' it would come late: miso handles those one after another, and
 -- waits for the next frame whenever it draws the page.
 gameLoop :: Game -> Sub Screen Msg
-gameLoop game sink = rAFSub id $ \t -> do
-  before <- readIORef game.model
-  nextFrame game t `catch` \(e :: SomeException) -> Miso.consoleError (ms (show e))
-  now <- readIORef game.model
-  when (Screen now /= Screen before) $ sink (Show now)
+gameLoop game sink misoModel = do
+  shown <- newIORef . screenOf =<< readIORef game.model
+  let everyFrame t = do
+        nextFrame game t `catch` \(e :: SomeException) -> Miso.consoleError (ms (show e))
+        before <- readIORef shown
+        now <- screenOf <$> readIORef game.model
+        when (now /= before) $ sink (Show now.game)
+        writeIORef shown now
+  rAFSub id everyFrame misoModel
 
 nextFrame :: Game -> Double -> IO ()
 nextFrame game t = do
@@ -86,7 +90,7 @@ change game f = do
   before <- readIORef game.model
   let (m, result) = f before
   writeIORef game.model $! m
-  when (m.options /= before.options) $ applyOptions game.input m.options >> Storage.saveOptions m.options
+  unless (m.options `same` before.options) $ applyOptions game.input m.options >> Storage.saveOptions m.options
   when (m.best /= before.best) $ forM_ m.best (Storage.saveBest m.mapName)
   when (m.bestScore /= before.bestScore) $ Storage.saveBest infiniteName m.bestScore
   when (m.page /= before.page) $ case m.page of
@@ -101,14 +105,14 @@ applyOptions input o = do
   forM_ (schemeOf o) $ \(role, colour) -> Web.call_ style "setProperty" (ms ("--" <> map toLower (show role)), ms (toHex colour))
 
 viewScreen :: Game -> Screen -> View () () Screen Msg
-viewScreen game (Screen m) = div_ [class_ "game"] (Canvas.canvas_ [id_ "view", Miso.key_ (ms (show scheme))] initScene pure : viewHud m)
+viewScreen game screen = div_ [class_ "game"] (Canvas.canvas_ [id_ "view", Miso.key_ (ms (show scheme))] initScene pure : viewHud screen)
   where
     initScene :: DOMRef -> IO ()
     initScene dom = do
       mapM_ Render.close =<< readIORef game.scene
       writeIORef game.scene . Just =<< Render.setup (colourOf scheme) dom
     -- As the canvas's key, so that another scheme gets a new canvas with a new scene.
-    scheme = schemeOf m.options
+    scheme = schemeOf screen.game.options
 
 frame :: Model -> Render.Frame
 frame m =
@@ -156,7 +160,7 @@ main = do
         let game = Game{model, input, audio, scene}
         startApp
           (Map.insert "input" BUBBLE defaultEvents)
-          (component (Screen start) (update game) (viewScreen game)){Miso.subs = gameLoop game : [watchMap url src | dev]}
+          (component (screenOf start) (update game) (viewScreen game)){Miso.subs = gameLoop game : [watchMap url src | dev]}
   where
     failure msg = do
       body <- jsg "document" ! ("body" :: MisoString)

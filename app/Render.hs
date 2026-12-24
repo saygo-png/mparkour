@@ -13,14 +13,14 @@ module Render (
   draw,
 ) where
 
-import Control.Monad (forM, forM_, unless, when)
+import Control.Monad (forM, forM_, mfilter, unless, when)
 import Data.Char (toLower)
 import Data.IORef
 import Data.List (isPrefixOf)
 import Data.Maybe (isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Grain (extendChunk, glslColour, grained, grainedSprite, installGrain, scattering, setGrain, shaded, shadedAlong, twinkle)
+import Grain (extendChunk, glslColour, grained, grainedSprite, installGrain, scattering, shaded, shadedAlong, twinkle)
 import Miso.CSS.Color (rgba)
 import Miso.Canvas qualified as Canvas
 import Miso.DSL (FromJSVal (..), JSVal, ToJSVal (..), isUndefined, jsg, setField, (!))
@@ -33,13 +33,14 @@ import Mparkour.Scheme
 import System.Random (mkStdGen, randomRs)
 import Three (BufferGeometry (..), CanvasTexture, DirectionalLight (..), Fog (..), Group (..), HemisphereLight (..), Mesh, MeshBasicMaterial (..), MeshLambertMaterial (..), Object3D, PerspectiveCamera, Points (..), PointsMaterial (..), Scene (..), Sprite (..), SpriteMaterial (..), WebGLRenderer (..), new, newMesh, newPerspectiveCamera, setOffset, setPosition, setQuaternion, setRepeat, setScale, (.=))
 import Three qualified
-import Web hiding (new, setAttribute)
+import Web hiding (new)
 import Web qualified
 
 data Scene3D = Scene3D
   { colour :: Role -> Colour
   , renderer :: WebGLRenderer
   , scene :: Scene
+  , paints :: Paints
   , camera :: PerspectiveCamera
   , wand :: Wand
   , beam :: Mesh
@@ -69,9 +70,6 @@ data LevelView = LevelView
   , dissolves :: [Dissolve]
   -- ^ The orbs, then each checkpoint's circle and wall in each of the
   -- 'checkpointRoles', so that one can dissolve into another.
-  , aquaMasks :: [CanvasTexture]
-  -- ^ Of each checkpoint's aqua circle: 'draw' stretches it to spread the aqua over
-  -- the circle.
   , crystalViews :: [CrystalView]
   }
 
@@ -116,7 +114,13 @@ data Frame = Frame
 
 -- | Call it once, before anything is drawn.
 installShaders :: IO ()
-installShaders = installGrain >> extendChunk "map_fragment" (<> gridFragment)
+installShaders = do
+  installGrain
+  extendChunk "map_fragment" (<> gridFragment)
+  extendChunk "fog_pars_vertex" (<> "#ifdef STARS\nattribute float twinkle;\nvarying float vTwinkle;\n#endif\n")
+  extendChunk "fog_vertex" (<> "#ifdef STARS\nvTwinkle = twinkle;\n#endif\n")
+  extendChunk "fog_pars_fragment" (<> "#ifdef STARS\nvarying float vTwinkle;\n#endif\n")
+  extendChunk "fog_fragment" (starFragment <>)
 
 setup :: (Role -> Colour) -> JSVal -> IO Scene3D
 setup colour canvas = do
@@ -155,29 +159,93 @@ setup colour canvas = do
   stars <- makeStars (colour Fg)
   add scene stars.sky
 
+  paints <- makePaints colour
   time <- seconds
   drawn <- newIORef Drawn{size = (0, 0), levelView = Nothing, noisy = Nothing, motion = motionless time}
-  pure Scene3D{colour, renderer, scene, camera, wand, beam, bhopWave, checkpointWaves, leaf, stars, drawn}
+  pure Scene3D{colour, renderer, scene, paints, camera, wand, beam, bhopWave, checkpointWaves, leaf, stars, drawn}
 
 -- | Frees the GPU's memory when the canvas is gone.
 close :: Scene3D -> IO ()
 close s = call_ s.renderer "forceContextLoss" ()
 
-buildLevel :: (Role -> Colour) -> Int -> Level -> IO LevelView
-buildLevel colour shown level = do
+-- | What the meshes of all levels share, so that a new course or section doesn't have to
+-- make it again.
+data Paints = Paints
+  { solid :: Material -> MeshLambertMaterial
+  , killZone :: MeshBasicMaterial
+  , crystalShape :: BufferGeometry
+  , grayCrystal :: MeshBasicMaterial
+  , yellowCrystal :: MeshBasicMaterial
+  , glowing :: SpriteMaterial
+  -- ^ The target glow.
+  , orbPaint :: OrbKind -> MeshBasicMaterial
+  , circles :: Int -> [MeshBasicMaterial]
+  -- ^ Of a checkpoint, by its number, for each of the 'checkpointRoles'.
+  , aquaMask :: Int -> CanvasTexture
+  -- ^ Of the aqua one of these: 'draw' stretches it to spread the aqua over the circle.
+  -- Checkpoints take turns with two, so that the last one keeps its own while it fades.
+  , walls :: [MeshBasicMaterial]
+  -- ^ For each of the 'checkpointRoles'.
+  }
+
+makePaints :: (Role -> Colour) -> IO Paints
+makePaints colour = do
+  ground <- solidMaterial colour Ground
+  slippery <- solidMaterial colour Slippery
+  killZone <- basic (colour Red) 0.35
+  crystalShape <- polygons (polyFaces crystalPoly)
+  grayCrystal <- basic (colour Gray) 1
+  yellowCrystal <- scatterPaint (colour Yellow) []
+  (_, glowing) <- glowSprite (colour Yellow)
+  refresh <- scatterPaint (colour Blue) []
+  required <- scatterPaint (colour Purple) []
+  let circlesOf = do
+        mask <- radialMask 256 [(0.7, 1), (0.95, 0)]
+        setOffset mask 0.5 0.5
+        (mask,) <$> forM checkpointRoles (\role -> scatterPaint (colour role) (["alphaMap" := mask | role == Aqua] ++ ["depthWrite" := False]))
+  (evenMask, evenCircles) <- circlesOf
+  (oddMask, oddCircles) <- circlesOf
+  -- Thinner toward the top.
+  wallFade <- linearMask [(0, 0.1), (1, 1)]
+  walls <- forM checkpointRoles $ \role -> scatterPaint (colour role) ["alphaMap" := wallFade, "depthWrite" := False]
+  forM_ [ground, slippery] Three.keep
+  forM_ [killZone, grayCrystal] Three.keep
+  Three.keep glowing
+  Three.keep crystalShape
+  forM_ [wallFade, evenMask, oddMask] Three.keep
+  pure
+    Paints
+      { solid = \case Ground -> ground; Slippery -> slippery
+      , killZone
+      , crystalShape
+      , grayCrystal
+      , yellowCrystal
+      , glowing
+      , orbPaint = \case Refresh -> refresh; RequiredFor _ -> required
+      , circles = \number -> if even number then evenCircles else oddCircles
+      , aquaMask = \number -> if even number then evenMask else oddMask
+      , walls
+      }
+
+-- | The meshes of a level, or of what was added to one after so many checkpoints.
+buildLevel :: Paints -> Int -> Int -> Level -> IO LevelView
+buildLevel paints before shown level = do
   group <- new Group "Group" ()
   -- One merged mesh per material.
   forM_ [minBound .. maxBound] $ \m -> do
     let faces = concat [polyFaces s.poly | s <- level.solids, s.material == m]
-    unless (null faces) $ add group =<< polygonMesh faces =<< solidMaterial colour m
-  forM_ level.killZones $ \k -> add group =<< polygonMesh (polyFaces k.poly) =<< basic (colour Red) 0.35
+    unless (null faces) $ do
+      shape <- polygons faces
+      add group =<< newMesh shape (paints.solid m)
+  forM_ level.killZones $ \k -> do
+    shape <- polygons (polyFaces k.poly)
+    add group =<< newMesh shape paints.killZone
   crystalViews <- forM level.crystals $ \c -> do
     body <- new Group "Group" ()
     setPosition body c.crystalPos
-    let crystal = polygonMesh (polyFaces crystalPoly)
-    inactive <- crystal =<< basic (colour Gray) 1
-    active <- dissolving 1.2 1 (colour Yellow) crystal
-    halo <- fst <$> glowSprite (colour Yellow)
+    inactive <- newMesh paints.crystalShape paints.grayCrystal
+    active <- dissolving 1.2 1 paints.yellowCrystal paints.crystalShape
+    halo <- new Sprite "Sprite" [paints.glowing]
     setVisible halo False
     add body inactive
     add body active.mesh
@@ -187,30 +255,20 @@ buildLevel colour shown level = do
 
   orbs <- forM level.orbs $ \o -> do
     -- The player is inside it, and has to see where to go next.
-    orb <- dissolving 1.2 0.3 (case o.orbKind of Refresh -> colour Blue; RequiredFor _ -> colour Purple) (sphere o.orbCentre o.orbRadius)
+    orb <- dissolving 1.2 0.3 (paints.orbPaint o.orbKind) =<< sphere o.orbRadius
+    setPosition orb.mesh o.orbCentre
     add group orb.mesh
     pure orb
-  -- Thinner toward the top.
-  wallFade <- linearMask [(0, 0.1), (1, 1)]
-  (aquaMasks, checkpointDissolves) <- fmap unzip . forM level.checkpoints $ \c -> do
+  checkpointDissolves <- forM (zip [before ..] level.checkpoints) $ \(number, c) -> do
     let rim a = V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
-    aquaMask <- radialMask 256 [(0.7, 1), (0.95, 0)]
-    setOffset aquaMask 0.5 0.5
-    views <- forM checkpointRoles $ \role -> do
-      circle <- dissolving 0 1 (colour role) $ \paint -> do
-        when (role == Aqua) $ setField paint "alphaMap" aquaMask
-        polygonMesh [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]] paint
-      wall <- dissolving 0 1 (colour role) $ \paint -> do
-        setField paint "alphaMap" wallFade
-        geo <- cylinder True c.cpRadius c.cpRadius 0.49 64
-        newMesh geo paint
-      forM_ [circle, wall] $ \d -> do
-        (Three.depthWrite .= False) d.paint
-        setPosition d.mesh c.cpCentre
-        add group d.mesh
-      pure [circle, wall]
-    pure (aquaMask, concat views)
-  pure LevelView{shown, built = level, meshes = group, dissolves = orbs ++ concat checkpointDissolves, aquaMasks, crystalViews}
+    circle <- polygons [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]]
+    wall <- cylinder True c.cpRadius c.cpRadius 0.49 64
+    views <- forM (concat (zipWith (\circlePaint wallPaint -> [(circle, circlePaint), (wall, wallPaint)]) (paints.circles number) paints.walls)) $ \(shape, paint) -> dissolving 0 1 paint shape
+    forM_ views $ \d -> do
+      setPosition d.mesh c.cpCentre
+      add group d.mesh
+    pure views
+  pure LevelView{shown, built = level, meshes = group, dissolves = orbs ++ concat checkpointDissolves, crystalViews}
 
 -- | The meshes of the frame's level: the ones it has, with more for what was added to the
 -- level, or new ones for a new level.
@@ -223,12 +281,12 @@ levelFor s f = \case
     if null extra.solids && null extra.checkpoints
       then pure v
       else do
-        more <- buildLevel s.colour v.shown extra
+        more <- buildLevel s.paints (length v.built.checkpoints) v.shown extra
         add v.meshes more.meshes
-        applyNoise f.noise =<< toJSVal more.meshes
-        pure v{built = f.level, dissolves = v.dissolves ++ more.dissolves, aquaMasks = v.aquaMasks ++ more.aquaMasks, crystalViews = v.crystalViews ++ more.crystalViews}
+        Three.setGrain f.noise more.meshes
+        pure v{built = f.level, dissolves = v.dissolves ++ more.dissolves, crystalViews = v.crystalViews ++ more.crystalViews}
   old -> do
-    v <- buildLevel s.colour f.levelNumber f.level
+    v <- buildLevel s.paints 0 f.levelNumber f.level
     add s.scene v.meshes
     -- Only now, so that three.js keeps the shaders that both use.
     forM_ old $ \o -> call_ s.scene "remove" [o.meshes] >> Three.dispose o.meshes
@@ -306,9 +364,9 @@ setAttribute geo name itemSize xs = do
   attr <- new id "Float32BufferAttribute" . (,itemSize) =<< Three.floats xs
   call_ geo "setAttribute" (name, attr)
 
--- | A mesh of convex polygons, with flat face normals.
-polygonMesh :: (Three.Material m) => [[Vec]] -> m -> IO Mesh
-polygonMesh faces mat = do
+-- | A shape of convex polygons, with flat face normals.
+polygons :: [[Vec]] -> IO BufferGeometry
+polygons faces = do
   let tris = [(n, [a, b, c]) | face@(a : rest) <- faces, let n = faceNormal face, (b, c) <- zip rest (drop 1 rest)]
       coords (V3 x y z) = [x, y, z]
       positions = concat [concatMap coords vs | (_, vs) <- tris]
@@ -322,17 +380,13 @@ polygonMesh faces mat = do
   geo <- new BufferGeometry "BufferGeometry" ()
   forM_ [("position", 3, positions), ("normal", 3, normals), ("uv", 2, uvs)] $ \(name, itemSize, xs) -> setAttribute geo name itemSize xs
   call_ geo "computeBoundingSphere" ()
-  newMesh geo mat
+  pure geo
   where
     faceNormal (a : b : c : _) = normalize (cross (b - a) (c - a))
     faceNormal _ = up
 
-sphere :: (Three.Material m) => Vec -> Double -> m -> IO Mesh
-sphere centre r mat = do
-  geo <- new BufferGeometry "SphereGeometry" (r, 32 :: Int, 20 :: Int)
-  m <- newMesh geo mat
-  setPosition m centre
-  pure m
+sphere :: Double -> IO BufferGeometry
+sphere r = new BufferGeometry "SphereGeometry" (r, 32 :: Int, 20 :: Int)
 
 -- | A cylinder on the origin: bottom and top radius, height, sides.
 cylinder :: Bool -> Double -> Double -> Double -> Int -> IO BufferGeometry
@@ -382,27 +436,38 @@ makeBeam colour = do
 -- * Stars
 
 data Stars = Stars
-  { sky :: Group
+  { sky :: Points
   -- ^ Stays around the eye, so the stars seem endlessly far.
-  , twinkles :: [PointsMaterial]
-  -- ^ Each paints some of the stars, all over the sky, which shimmer together.
+  , starPaint :: PointsMaterial
   }
 
 -- | Stars the size of the noise's grains, in the same places every time.
 makeStars :: Colour -> IO Stars
 makeStars colour = do
-  sky <- new Group "Group" ()
-  twinkles <- forM [1 .. 8] $ \seed -> do
-    let random range = randomRs range . mkStdGen . (seed * 2 +)
-        coords height angle = let across = sqrt (1 - height * height) in [across * cos angle, height, across * sin angle]
-    geo <- new BufferGeometry "BufferGeometry" ()
-    setAttribute geo "position" 3 (concat (take 40 (zipWith coords (random (0.01, 1) 0) (random (0, 2 * pi) 1))))
-    paint <- new PointsMaterial "PointsMaterial" =<< object ["color" := colour, "transparent" := True, "sizeAttenuation" := False, "depthWrite" := False, "fog" := False]
-    add sky =<< new Points "Points" (geo, paint)
-    pure paint
+  geo <- new BufferGeometry "BufferGeometry" ()
+  let random seed range = randomRs range (mkStdGen seed)
+      coords height angle = let across = sqrt (1 - height * height) in [across * cos angle, height, across * sin angle]
+      -- Those of a group shimmer together, all over the sky.
+      groups = [0 .. 7] :: [Int]
+  setAttribute geo "position" 3 (concat [concat (take 40 (zipWith coords (random (2 * i + 2) (0.01, 1)) (random (2 * i + 3) (0, 2 * pi)))) | i <- groups])
+  setAttribute geo "twinkle" 1 (concatMap (replicate 40 . fromIntegral) groups)
+  starPaint <- new PointsMaterial "PointsMaterial" =<< object ["color" := colour, "transparent" := True, "sizeAttenuation" := False, "depthWrite" := False, "fog" := False]
+  setField starPaint "defines" =<< object ["STARS" := True]
+  sky <- new Points "Points" (geo, starPaint)
   -- In the fog, so what is almost lost in it doesn't hide them.
   setScale sky (V3 95 95 95)
-  pure Stars{sky, twinkles}
+  pure Stars{sky, starPaint}
+
+-- | Each group of stars shimmers at its own speed. The material's opacity is the time, in
+-- seconds, so that all of them are drawn at once.
+starFragment :: MisoString
+starFragment =
+  """
+  #ifdef STARS
+    gl_FragColor.a = 0.55 + 0.45 * sin( opacity * ( 0.7 + 0.1 * vTwinkle ) + 2.0 * vTwinkle );
+  #endif
+
+  """
 
 -- * Dissolving
 
@@ -417,13 +482,18 @@ data Dissolve = Dissolve
   -- ^ The share of its grains that fly off when it goes.
   }
 
--- | Makes a mesh of a colour that isn't there yet.
-dissolving :: Double -> Double -> Int -> (MeshBasicMaterial -> IO Mesh) -> IO Dissolve
-dissolving spread flying colour build = do
+-- | A paint to make 'dissolving' meshes with.
+scatterPaint :: Colour -> [Field] -> IO MeshBasicMaterial
+scatterPaint colour fields =
   -- The inside shows when the grains fly past the eye. Three.js draws it before the
   -- outside; in one pass they would cover each other in patches with the noise off.
-  paint <- scattering =<< basicMaterial ["color" := colour, "transparent" := True, "side" := doubleSide]
-  mesh <- build paint
+  scattering =<< basicMaterial (["color" := colour, "transparent" := True, "side" := doubleSide] ++ fields)
+
+-- | Makes a mesh that isn't there yet, with its own copy of a paint.
+dissolving :: Double -> Double -> MeshBasicMaterial -> BufferGeometry -> IO Dissolve
+dissolving spread flying like shape = do
+  paint <- Three.copyOf like
+  mesh <- newMesh shape paint
   setVisible mesh False
   pure Dissolve{mesh, paint, spread, flying}
 
@@ -785,12 +855,13 @@ makeLeaf green = do
   blade <- new Group "Group" ()
   setField blade "renderOrder" (2 :: Int) -- Over the waves.
   growth <- linearMask [(0.4, 0), (0.6, 1)]
-  -- 'polygonMesh' has 10 m to a texture unit. The leaf is as long as 0.4 of the texture.
+  -- 'polygons' has 10 m to a texture unit. The leaf is as long as 0.4 of the texture.
   setRepeat growth 0 (-(4 / leafLength))
   halves <- forM [(1, green), (-1, blend 0.2 green 0)] $ \(side, colour) -> do
     paint <- grained =<< basicMaterial ["color" := colour, "alphaMap" := growth, "transparent" := True, "depthWrite" := False, "side" := doubleSide, "forceSinglePass" := True]
     let edge = [(0, 0), (0.17, 0.18), (0.25, 0.4), (0.18, 0.7), (0, 1)]
-    add blade =<< polygonMesh [[leafLength *^ V3 (side * x) (-y) (0.3 * x) | (x, y) <- edge]] paint
+    half <- polygons [[leafLength *^ V3 (side * x) (-y) (0.3 * x) | (x, y) <- edge]]
+    add blade =<< newMesh half paint
     pure paint
   pure Leaf{blade, halves, growth}
 
@@ -850,6 +921,9 @@ data Motion = Motion
   -- ^ The number of the level that the lists are for.
   , dissolvesHere :: [Presence]
   , crystalsHere :: [Presence]
+  , settled :: Maybe (Int, Set Int, [Vec])
+  -- ^ Those lists don't change while the checkpoint, the orbs picked up and the active
+  -- crystals are these. Nothing while something still comes or goes.
   , reached :: (Int, Double)
   -- ^ The checkpoint the player is at, and when they reached it.
   , lastEye :: Vec
@@ -872,6 +946,7 @@ motionless time =
     , inLevel = Nothing
     , dissolvesHere = []
     , crystalsHere = []
+    , settled = Nothing
     , reached = (0, 0)
     , lastEye = 0
     , glow = 0
@@ -884,8 +959,9 @@ motionless time =
 -- | In a new level, and in what was added to it, everything still has to come.
 enter :: Frame -> Motion -> Motion
 enter f m
-  | m.inLevel == Just f.levelNumber = m{dissolvesHere = filled (opacities f 0) m.dissolvesHere, crystalsHere = filled f.level.crystals m.crystalsHere}
-  | otherwise = enter f m{inLevel = Just f.levelNumber, dissolvesHere = [], crystalsHere = [], reached = (maxBound, 0)}
+  | m.inLevel /= Just f.levelNumber = enter f m{inLevel = Just f.levelNumber, dissolvesHere = [], crystalsHere = [], settled = Nothing, reached = (maxBound, 0)}
+  | length m.dissolvesHere == length (opacities f 0) && length m.crystalsHere == length f.level.crystals = m
+  | otherwise = m{dissolvesHere = filled (opacities f 0) m.dissolvesHere, crystalsHere = filled f.level.crystals m.crystalsHere, settled = Nothing}
   where
     filled things here = here ++ map (const gone) (drop (length here) things)
 
@@ -895,9 +971,9 @@ advance tip now f was =
   Motion
     { time = now
     , inLevel = was.inLevel
-    , dissolvesHere = forced (zipWith3 (\speed -> fade (speed * dt)) dissolveSpeeds (opacities f sinceReached) was.dissolvesHere)
-    , -- 30% faster than the other dissolves.
-      crystalsHere = forced (zipWith (\c -> fade (1.3 * dt) (if c.crystalPos `elem` f.crystals then 1 else 0)) f.level.crystals was.crystalsHere)
+    , dissolvesHere
+    , crystalsHere
+    , settled = if was.settled == asked || swapped && dissolvesHere == was.dissolvesHere && crystalsHere == was.crystalsHere then asked else Nothing
     , reached
     , lastEye = f.eye
     , -- A quarter of the way in every frame.
@@ -909,6 +985,16 @@ advance tip now f was =
     }
   where
     dt = now - was.time
+    asked = Just (f.checkpoint, f.collected, f.crystals)
+    (dissolvesHere, crystalsHere)
+      | was.settled == asked = (was.dissolvesHere, was.crystalsHere)
+      | otherwise =
+          ( forced (zipWith3 (\speed -> fade (speed * dt)) dissolveSpeeds (opacities f sinceReached) was.dissolvesHere)
+          , -- 30% faster than the other dissolves.
+            forced (zipWith (\c -> fade (1.3 * dt) (if c.crystalPos `elem` f.crystals then 1 else 0)) f.level.crystals was.crystalsHere)
+          )
+    -- Long after the waves of 'checkpointOpacities'.
+    swapped = sinceReached > 2
     -- In the order of 'opacities'.
     dissolveSpeeds = map (const 1) f.level.orbs ++ repeat checkpointSpeed
     -- Lists are lazy: what a frame leaves uncomputed would keep the frame before it, and
@@ -941,7 +1027,7 @@ draw s f = do
   when (old.size /= size) $ resize s size
   lv <- levelFor s f old.levelView
   let noisyWas = if Just f.levelNumber == ((.shown) <$> old.levelView) then old.noisy else Nothing
-  when (noisyWas /= Just f.noise) $ applyNoise f.noise =<< toJSVal s.scene
+  when (noisyWas /= Just f.noise) $ Three.setGrain f.noise s.scene
 
   tip <- readIORef s.wand.tipAt
   time <- seconds
@@ -952,12 +1038,11 @@ draw s f = do
   setPosition s.camera f.eye
   setQuaternion s.camera f.view
   setPosition s.stars.sky f.eye
-  forM_ (zip [0 ..] s.stars.twinkles) $ \(i, paint) ->
-    (Three.opacity .= 0.55 + 0.45 * sin (time * (0.7 + 0.1 * i) + 2 * i)) paint
-  sequence_ (zipWith3 dissolve lv.dissolves was.dissolvesHere now.dissolvesHere)
-  drawCheckpoint s.checkpointWaves lv f now
+  (Three.opacity .= time) s.stars.starPaint
+  unless (isJust was.settled && was.settled == now.settled) $ sequence_ (zipWith3 dissolve lv.dissolves was.dissolvesHere now.dissolvesHere)
+  drawCheckpoint s f was now
   drawCrystals lv f was now
-  forM_ f.bhop $ \(ground, since) ->
+  forM_ (mfilter ((< 2) . snd) f.bhop) $ \(ground, since) ->
     -- It keeps up with the player, who would outrun it.
     uncurry (runWave s.bhopWave (withY ground f.eye)) (bhopWaveAt since)
   drawWand s.wand f now
@@ -970,27 +1055,20 @@ resize s (w, h) = do
   Three.setSize s.renderer w h
   setField s.camera "aspect" (fromIntegral w / fromIntegral h :: Double)
   call_ s.camera "updateProjectionMatrix" ()
-  forM_ s.stars.twinkles $ \paint -> setField paint "size" (fromIntegral h / 500 :: Double)
-
--- | Turns the noise of an object and everything in it on or off.
-applyNoise :: Bool -> JSVal -> IO ()
-applyNoise on within = do
-  objects <- descendants within
-  forM_ objects $ \o -> do
-    material <- o ! "material"
-    none <- isUndefined material
-    unless none (setGrain on material)
+  setField s.stars.starPaint "size" (fromIntegral h / 500 :: Double)
 
 -- | The waves that a reached checkpoint sends out.
-drawCheckpoint :: [Wave] -> LevelView -> Frame -> Motion -> IO ()
-drawCheckpoint waves lv f now =
-  forM_ (take 1 (drop f.checkpoint (zip f.level.checkpoints lv.aquaMasks))) $ \(c, aquaMask) -> do
-    let age = checkpointWaveAge (now.time - snd now.reached)
-        -- 'polygonMesh' has 10 m to a texture unit.
-        k = 5 / (c.cpRadius * waveReach * max 0.001 age)
-    setRepeat aquaMask k k
-    forM_ (zip [0, 0.3] waves) $ \(behind, wave) ->
-      runWave wave c.cpCentre (c.cpRadius * waveReach * (age - behind)) (age - behind)
+drawCheckpoint :: Scene3D -> Frame -> Motion -> Motion -> IO ()
+drawCheckpoint s f was now =
+  -- Also in the first frame after the waves, which hides them.
+  when (now.reached /= was.reached || checkpointWaveAge (was.time - snd now.reached) < 2) $
+    forM_ (take 1 (drop f.checkpoint f.level.checkpoints)) $ \c -> do
+      let age = checkpointWaveAge (now.time - snd now.reached)
+          -- 'polygons' has 10 m to a texture unit.
+          k = 5 / (c.cpRadius * waveReach * max 0.001 age)
+      setRepeat (s.paints.aquaMask f.checkpoint) k k
+      forM_ (zip [0, 0.3] s.checkpointWaves) $ \(behind, wave) ->
+        runWave wave c.cpCentre (c.cpRadius * waveReach * (age - behind)) (age - behind)
 
 drawCrystals :: LevelView -> Frame -> Motion -> Motion -> IO ()
 drawCrystals lv f was now =

@@ -1,4 +1,5 @@
 {-# LANGUAGE DuplicateRecordFields #-}
+{-# LANGUAGE MagicHash #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | What the game remembers between visits: settings, keys, colorschemes, and the best of each map and of infinite mode.
@@ -6,6 +7,7 @@ module Storage (
   Options (..),
   defaultOptions,
   schemeOf,
+  same,
   loadOptions,
   saveOptions,
   loadBest,
@@ -13,6 +15,7 @@ module Storage (
 ) where
 
 import Data.Maybe (fromMaybe)
+import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
 import Miso.DSL (fromJSValUnchecked, jsg)
 import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Bindings (Bindings, defaultBindings)
@@ -35,6 +38,11 @@ data Options = Options
   , ownSchemes :: [(String, Scheme)]
   }
   deriving stock (Eq)
+
+-- | '==', but at once for options that weren't touched: those are the same object in memory.
+-- Comparing all the bindings and colours in every frame takes longer than a tick of the sim.
+same :: Options -> Options -> Bool
+same a b = isTrue# (reallyUnsafePtrEquality# a b) || a == b
 
 -- | What everything is until the player sets it, and after a reset, on a phone or not.
 defaultOptions :: Bool -> Options

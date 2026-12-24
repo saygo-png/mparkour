@@ -24,6 +24,9 @@ module Three (
   setSize,
   render,
   dispose,
+  keep,
+  copyOf,
+  setGrain,
 
   -- * Classes
   Object3D (..),
@@ -183,9 +186,23 @@ setSize renderer width height = void (renderer # "setSize" $ (width, height, Tru
 render :: WebGLRenderer -> Scene -> PerspectiveCamera -> IO ()
 render (WebGLRenderer renderer) (Scene scene) (PerspectiveCamera camera) = jsRender renderer scene camera
 
--- | Frees the GPU's memory of everything in a group (three.js doesn't).
+-- | Frees the GPU's memory of everything in a group (three.js doesn't), but not of what
+-- there is to 'keep'.
 dispose :: Group -> IO ()
 dispose (Group g) = jsDispose g
+
+-- | Marks a geometry, material or texture as used by more than one group.
+keep :: (Coercible o JSVal) => o -> IO ()
+keep = jsKeep . coerce
+
+-- | A material with the same looks, with properties of its own. They share their defines.
+copyOf :: (Material m) => m -> IO m
+copyOf m = coerce <$> jsCopy (coerce m)
+
+-- | Turns the noise ("Grain") of an object and everything in it on or off. Does nothing to
+-- materials that never had it.
+setGrain :: (Object3D o) => Bool -> o -> IO ()
+setGrain on o = jsSetGrain (coerce o) on
 
 -- * What 'Render.draw' sets every frame
 
@@ -204,7 +221,10 @@ foreign import javascript unsafe "$1.scale.set($2, $3, $4)" jsScale :: JSVal -> 
 foreign import javascript unsafe "$1.quaternion.set($2, $3, $4, $5)" jsQuaternion :: JSVal -> Double -> Double -> Double -> Double -> IO ()
 foreign import javascript unsafe "$1.repeat.set($2, $3)" jsRepeat :: JSVal -> Double -> Double -> IO ()
 foreign import javascript unsafe "$1.offset.set($2, $3)" jsOffset :: JSVal -> Double -> Double -> IO ()
-foreign import javascript unsafe "$1.traverse(o => [o.geometry, o.material?.alphaMap, o.material].forEach(x => x?.dispose()))" jsDispose :: JSVal -> IO ()
+foreign import javascript unsafe "$1.traverse(o => [o.geometry, o.material?.alphaMap, o.material].forEach(x => x?.kept || x?.dispose()))" jsDispose :: JSVal -> IO ()
+foreign import javascript unsafe "$1.kept = true" jsKeep :: JSVal -> IO ()
+foreign import javascript unsafe "Object.assign($1.clone(), { defines: $1.defines })" jsCopy :: JSVal -> IO JSVal
+foreign import javascript unsafe "$1.traverse(o => { const m = o.material; if (m?.defines && 'GRAIN' in m.defines) { m.defines.GRAIN = !!$2; m.needsUpdate = true; } })" jsSetGrain :: JSVal -> Bool -> IO ()
 foreign import javascript unsafe "new Float32Array(new Float64Array(__exports.memory.buffer, $1, $2))" jsFloats :: Ptr Double -> Int -> IO JSVal
 #else
 -- Native builds are only for the editor and the linters.
@@ -233,6 +253,15 @@ jsQuaternion _ _ _ _ _ = pure ()
 
 jsDispose :: JSVal -> IO ()
 jsDispose _ = pure ()
+
+jsKeep :: JSVal -> IO ()
+jsKeep _ = pure ()
+
+jsCopy :: JSVal -> IO JSVal
+jsCopy = pure
+
+jsSetGrain :: JSVal -> Bool -> IO ()
+jsSetGrain _ _ = pure ()
 
 jsFloats :: Ptr Double -> Int -> IO JSVal
 jsFloats _ _ = DSL.toJSVal ([] :: [Double])
