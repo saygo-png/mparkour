@@ -33,14 +33,14 @@ runs =
   ,
     ( 2
     ,
-      [ at 0.0 (-0.0) 0.1945659126200257 [Look, Release Jump, Press GA, Press Forward]
-      , at 1033.3333333333335 4.881865423194985e-2 1.3936993301236584e-2 [Press Jump]
-      , at 1433.3333333333335 4.881865423194985e-2 1.3936993301236584e-2 [Release Crouch, Press Jump]
-      , at 2325.0 4.881865423194985e-2 1.3936993301236584e-2 [Release Jump, Release GA]
-      , at 2333.3333333333335 (-6.272693895449986e-2) (-2.151172192480721e-3) [Look, Release Jump, Press GA, Press Forward]
-      , at 3258.3333333333335 (-3.457671882674587e-2) (-0.19226190269711133) [Press Crouch]
-      , at 3658.3333333333335 (-3.457671882674587e-2) (-0.19226190269711133) [Release Crouch, Press Jump]
-      , at 6075.0 (-3.457671882674587e-2) (-0.19226190269711133) [Release Jump, Release GA]
+      [ at 0.0 0.0093 0.3433 [Look, Release Jump, Press GA, Press Forward]
+      , at 1152.0 0.0266 0.1325 [Press Jump]
+      , at 1384.0 0.0488 0.0139 [Release Crouch, Press Jump]
+      , at 2144.0 0.0488 0.0139 [Release Jump, Release GA]
+      , at 2312.0 (-0.1736) (-0.0562) [Look, Release Jump, Press GA, Press Forward]
+      , at 3224.0 0.0994 0.0756 [Press Crouch]
+      , at 3584.0 (-0.0346) (-0.1923) [Release Crouch, Press Jump]
+      , at 5928.0 (-0.0346) (-0.1923) [Release Jump, Release GA]
       ]
     )
   ,
@@ -55,10 +55,10 @@ runs =
   ,
     ( 4
     ,
-      [ at 0.0 (-0.0) 0.14154703711758268 [Look, Release Jump, Press GA, Press Forward]
-      , at 658.3333333333334 8.888071679099411e-3 0.19807653531005778 [Press Jump]
-      , at 1058.3333333333335 8.888071679099411e-3 0.19807653531005778 [Release Crouch, Press Jump]
-      , at 3125.0 8.888071679099411e-3 0.19807653531005778 [Release Jump, Release GA]
+      [ at 0.0 0.0845 0.2496 [Look, Release Jump, Press GA, Press Forward]
+      , at 904.0 0.0824 0.0162 [Press Jump]
+      , at 1192.0 0.0089 0.1981 [Release Crouch, Press Jump]
+      , at 3320.0 0.0089 0.1981 [Release Jump, Release GA]
       ]
     )
   ]

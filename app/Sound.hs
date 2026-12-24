@@ -21,7 +21,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
 import Miso.DSL (JSVal, jsg, setField, (!))
 import Miso.String (MisoString)
-import Mparkour.Config (chargeRate)
+import Mparkour.Config (chargeTime)
 import System.Random (randomRIO)
 import Web hiding (new)
 import Web qualified
@@ -222,7 +222,7 @@ gaLoopLength = 1.6
 
 -- | Plays ga.wav so that the swell ends just when the bar is full.
 gaFillRate :: Double
-gaFillRate = gaFillLength * chargeRate
+gaFillRate = gaFillLength / chargeTime
 
 -- | The longest the GA sound plays for one GA, in seconds. The longest flights
 -- take about 2.
