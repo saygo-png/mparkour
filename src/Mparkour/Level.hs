@@ -13,9 +13,12 @@ module Mparkour.Level (
   OrbKind (..),
   Orb (..),
   Level (..),
+  Difficulty (..),
+  difficultyName,
   crystalPoly,
 ) where
 
+import Data.Char (isUpper)
 import Mparkour.Config
 import Mparkour.Geometry
 import Mparkour.Math
@@ -112,6 +115,8 @@ data Orb = Orb
 
 data Level = Level
   { levelName :: String
+  , description :: String
+  , difficulty :: Maybe Difficulty
   , solids :: [Solid]
   , crystals :: [Crystal]
   , checkpoints :: [Checkpoint]
@@ -119,3 +124,20 @@ data Level = Level
   , killZones :: [Solid]
   , gaCurve :: GaCurve
   }
+
+-- | The Mercy parkour community's scale (https://mercyparkour.codes/extras).
+data Difficulty
+  = Beginner
+  | Easy
+  | LowIntermediate
+  | Intermediate
+  | HighIntermediate
+  | Hard
+  | VeryHard
+  | Expert
+  | SuperExpert
+  deriving stock (Show, Eq, Ord, Enum, Bounded)
+
+-- | In words, like "Low Intermediate".
+difficultyName :: Difficulty -> String
+difficultyName = drop 1 . concatMap (\c -> [' ' | isUpper c] <> [c]) . show

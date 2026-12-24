@@ -6,6 +6,7 @@
 -- an X-Mparkour-Dev header that tells the game to watch for changes.
 module Main (main) where
 
+import Data.Text (isSuffixOf)
 import Network.Wai (Application, mapResponseHeaders, pathInfo)
 import Network.Wai.Application.Static (defaultFileServerSettings, ssMaxAge, staticApp)
 import Network.Wai.Handler.Warp (defaultSettings, runSettings, setHost, setPort)
@@ -30,8 +31,9 @@ main = do
 files :: FilePath -> Application
 files directory = staticApp (defaultFileServerSettings directory){ssMaxAge = NoStore}
 
--- | Maps from the source tree, marked as served for development.
+-- | Maps from the source tree, marked as served for development. Their list
+-- and previews are the site's.
 dev :: FilePath -> Application -> Application
 dev maps site req respond = case pathInfo req of
-  "maps" : path -> files maps req{pathInfo = path} (respond . mapResponseHeaders (("X-Mparkour-Dev", "1") :))
+  "maps" : path | all (".map" `isSuffixOf`) path -> files maps req{pathInfo = path} (respond . mapResponseHeaders (("X-Mparkour-Dev", "1") :))
   _ -> site req respond

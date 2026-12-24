@@ -13,6 +13,7 @@ module Web (
   keepForever,
   performanceNow,
   windowSize,
+  filesIn,
   currentTime,
   movement,
   timeStamp,
@@ -61,6 +62,15 @@ performanceNow = jsNow
 -- | The page's width and height, in CSS pixels.
 windowSize :: IO (Int, Int)
 windowSize = (,) <$> jsWidth <*> jsHeight
+
+-- | The files in a folder of the site (listed by web/build-site.sh).
+filesIn :: MisoString -> IO [MisoString]
+filesIn folder =
+  ( do
+      response <- await =<< call (jsg "window") "fetch" [folder <> "/list.json"]
+      fromJSValUnchecked =<< await =<< call response "json" ()
+  )
+    `orElse` pure []
 
 -- | The clock of an audio context, in seconds.
 currentTime :: JSVal -> IO Double

@@ -2,7 +2,7 @@
 {-# LANGUAGE MagicHash #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | What the game remembers between visits: settings, keys, colorschemes, and the best of each map and of infinite mode.
+-- | What the game remembers between visits: settings, keys, colorschemes, each map's runs, and the best infinite run.
 module Storage (
   Options (..),
   defaultOptions,
@@ -12,9 +12,11 @@ module Storage (
   saveOptions,
   loadBest,
   saveBest,
+  loadRuns,
+  saveRuns,
 ) where
 
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, maybeToList)
 import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
 import Miso.DSL (fromJSValUnchecked, jsg)
 import Miso.String (MisoString, fromMisoString, ms)
@@ -98,11 +100,20 @@ data Settings = Settings
   }
   deriving stock (Show, Read)
 
-loadBest :: (Read a) => MisoString -> IO (Maybe a)
-loadBest = loadShown . bestKey
+-- | The most checkpoints reached in an infinite run.
+loadBest :: IO (Maybe Int)
+loadBest = loadShown (bestKey "infinite")
 
-saveBest :: (Show a) => MisoString -> a -> IO ()
-saveBest = saveShown . bestKey
+saveBest :: Int -> IO ()
+saveBest = saveShown (bestKey "infinite")
+
+-- | The times of a map's completed runs in seconds, newest first. Older versions of the
+-- game saved only the best one.
+loadRuns :: MisoString -> IO [Double]
+loadRuns file = maybe (maybeToList <$> loadShown (bestKey file)) pure =<< loadShown (runsKey file)
+
+saveRuns :: MisoString -> [Double] -> IO ()
+saveRuns = saveShown . runsKey
 
 -- | An on/off setting, by name, and what it is until it's saved.
 loadFlag :: MisoString -> Bool -> IO Bool
@@ -113,6 +124,9 @@ saveFlag name on = setItem ("mparkour." <> name) (if on then "1" else "0")
 
 bestKey :: MisoString -> MisoString
 bestKey name = "mparkour.best." <> name
+
+runsKey :: MisoString -> MisoString
+runsKey file = "mparkour.runs." <> file
 
 -- | What 'saveShown' saved, if it is there and readable.
 loadShown :: (Read a) => MisoString -> IO (Maybe a)

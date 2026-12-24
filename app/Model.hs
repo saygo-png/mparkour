@@ -4,9 +4,12 @@ module Model (
   Model (..),
   Page (..),
   Course (..),
+  GameMap (..),
   initialModel,
   restart,
-  switchMode,
+  playMap,
+  startInfinite,
+  mapsInOrder,
   changeMap,
   stepFrame,
   levelOf,
@@ -14,7 +17,10 @@ module Model (
 ) where
 
 import Data.Bifunctor (first)
-import Data.List (partition)
+import Data.List (partition, sortOn)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.Map (Map)
+import Data.Map qualified as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as Set
 import FrameStats (FrameStats, noFrames)
@@ -53,15 +59,15 @@ data Model = Model
   , phone :: Bool
   -- ^ The main pointer is a finger: show the touch buttons.
   , page :: Page
-  , best :: Maybe Double
+  , maps :: Map MisoString GameMap
+  -- ^ By file name.
   , mapName :: MisoString
+  -- ^ The file name of the map being played. Infinite mode leaves it.
   , walked :: Double
   -- ^ Metres walked since the last footstep.
   , bhop :: Maybe (Double, Int)
   -- ^ The height of the ground at the last bhop, and its tick.
   , course :: Course
-  , mapLevel :: Level
-  -- ^ The map's course, also while infinite mode plays another.
   , infinite :: Maybe Infinite
   -- ^ In infinite mode, where the course comes from.
   , seed :: StdGen
@@ -77,6 +83,8 @@ data Model = Model
 -- | What the menu shows.
 data Page
   = MainMenu
+  | -- | The maps, with the file name of the one whose details are open.
+    Maps (Maybe MisoString)
   | Settings
   | -- | The settings, waiting for a new key for a command.
     Rebinding Command
@@ -90,8 +98,23 @@ data Course = Course {number :: Int, level :: Level}
 instance Eq Course where
   a == b = a.number == b.number
 
-initialModel :: Level -> MisoString -> Bool -> Options -> StdGen -> Maybe Double -> Int -> Model
-initialModel level mapName phone options seed best bestScore =
+-- | A map to choose.
+data GameMap = GameMap
+  { file :: MisoString
+  , mapLevel :: Level
+  , picture :: MisoString
+  -- ^ Its preview's URL.
+  , runs :: [Double]
+  -- ^ The times of the completed runs in seconds, newest first.
+  }
+
+-- | The easiest first.
+mapsInOrder :: Model -> [GameMap]
+mapsInOrder m = sortOn (\g -> (g.mapLevel.difficulty, g.mapLevel.levelName)) (Map.elems m.maps)
+
+-- | Starts with the first map.
+initialModel :: NonEmpty GameMap -> Bool -> Options -> StdGen -> Int -> Model
+initialModel (firstMap :| others) phone options seed bestScore =
   Model
     { playing = False
     , started = False
@@ -110,12 +133,11 @@ initialModel level mapName phone options seed best bestScore =
     , options
     , phone
     , page = MainMenu
-    , best
-    , mapName
+    , maps = Map.fromList [(g.file, g) | g <- firstMap : others]
+    , mapName = firstMap.file
     , walked = 0
     , bhop = Nothing
     , course = Course 0 level
-    , mapLevel = level
     , infinite = Nothing
     , seed
     , lastScore = Nothing
@@ -123,6 +145,7 @@ initialModel level mapName phone options seed best bestScore =
     , mapError = Nothing
     }
   where
+    level = firstMap.mapLevel
     p0 = newPlayer level
 
 restart :: Model -> Model
@@ -132,11 +155,12 @@ restart m
   where
     p = newPlayer m.course.level
 
--- | From the map's course to infinite mode, or back.
-switchMode :: Model -> Model
-switchMode m
-  | isJust m.infinite = restart (setLevel m.mapLevel m{infinite = Nothing})
-  | otherwise = (newRun m){lastScore = Nothing}
+-- | Starts a map from its first checkpoint.
+playMap :: GameMap -> Model -> Model
+playMap g m = restart (setLevel g.mapLevel m{mapName = g.file, infinite = Nothing, mapError = Nothing})
+
+startInfinite :: Model -> Model
+startInfinite m = (newRun m){lastScore = Nothing}
 
 -- | Another infinite course, which starts the way the player looks. The clock and what the
 -- player holds go on.
@@ -151,17 +175,17 @@ newRun m = (setLevel infinite.level m){infinite = Just infinite, seed = later, l
 setLevel :: Level -> Model -> Model
 setLevel level m = m{course = Course (m.course.number + 1) level}
 
--- | Swaps in a new version of the map, keeping the place in the run unless its
--- checkpoint is gone. If it doesn't load, the course stays.
-changeMap :: MisoString -> Model -> Model
-changeMap src m = case parseMap (fromMisoString src) of
+-- | Swaps in a new version of a map, by its file name. If it is being played, the place in
+-- the run stays unless its checkpoint is gone. If it doesn't load, the course stays.
+changeMap :: MisoString -> MisoString -> Model -> Model
+changeMap file src m = case parseMap (fromMisoString src) of
   Left err -> m{mapError = Just (ms err)}
   Right level
-    | isJust m.infinite -> loaded
+    | isJust m.infinite || file /= m.mapName -> loaded
     | m.cur.checkpoint < length level.checkpoints -> setLevel level loaded
     | otherwise -> restart (setLevel level loaded)
     where
-      loaded = m{mapLevel = level, mapError = Nothing}
+      loaded = m{maps = Map.adjust (\g -> g{mapLevel = level}) file m.maps, mapError = Nothing}
 
 -- | The most ticks run in one frame; after a longer stall the run time skips ahead.
 maxTicksPerFrame :: Int
@@ -223,7 +247,7 @@ runTick m =
         , pending = later
         , walked
         , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
-        , best = if finished then Just (maybe time (min time) m.best) else m.best
+        , maps = if finished then Map.adjust (\g -> g{runs = runSeconds next : g.runs}) m.mapName m.maps else m.maps
         }
   , soundsOf m.cur next <> steps
   )
@@ -232,7 +256,6 @@ runTick m =
     next = tickPlayer (levelOf m) now m.cur
     (walked, steps) = walk m.walked next
     finished = isNothing m.cur.finishedAt && isJust next.finishedAt
-    time = runSeconds next
 
 -- | In infinite mode a reset ends the run, and the course grows where the player can't see
 -- it. Takes the game before the tick, the tick's events, and the game after it.

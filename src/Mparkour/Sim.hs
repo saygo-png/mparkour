@@ -33,6 +33,7 @@ module Mparkour.Sim (
   hasUse,
   bhopped,
   runSeconds,
+  lineOfSight,
 ) where
 
 import Control.Applicative ((<|>))

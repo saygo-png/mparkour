@@ -10,6 +10,19 @@
 @SolidClass = worldspawn : "The course"
 [
 	name(string) : "Course name" : "Untitled"
+	description(string) : "A sentence about the course for the map selection" : ""
+	difficulty(choices) : "Difficulty (https://mercyparkour.codes/extras)" : "" =
+	[
+		"Beginner" : "Beginner"
+		"Easy" : "Easy"
+		"Low Intermediate" : "Low Intermediate"
+		"Intermediate" : "Intermediate"
+		"High Intermediate" : "High Intermediate"
+		"Hard" : "Hard"
+		"Very Hard" : "Very Hard"
+		"Expert" : "Expert"
+		"Super Expert" : "Super Expert"
+	]
 ]
 
 @SolidClass = func_group : "A group of solids" []
