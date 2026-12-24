@@ -34,6 +34,22 @@ type = "Exclude"
 id = "STAN-0210"
 file = "app/Render.hs"
 
+# The page goes through every Part with [minBound ..].
+[[check]]
+type = "Exclude"
+id = "STAN-0010"
+file = "app/View.hs"
+
+[[check]]
+type = "Exclude"
+id = "STAN-0011"
+file = "app/View.hs"
+
+[[check]]
+type = "Exclude"
+id = "STAN-0012"
+file = "app/View.hs"
+
 # In the tests a partial function failing is a failed test.
 [[check]]
 type = "Exclude"

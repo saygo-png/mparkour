@@ -10,7 +10,7 @@
       html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); font: 15px/1.4 ui-monospace, "JetBrains Mono", monospace; color: var(--fg); -webkit-user-select: none; user-select: none; }
       #view { touch-action: none; position: fixed; inset: 0; display: block; }
       [hidden] { display: none !important; }
-      .hud > div, .menu { position: fixed; text-shadow: 0 1px 2px var(--bg); }
+      .hud > div, #gameter, .menu { position: fixed; text-shadow: 0 1px 2px var(--bg); }
       .crosshair { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1px var(--bg); }
       .crosshair.ready { width: 14px; height: 14px; margin: -7px 0 0 -7px; background: none; border: 2px solid var(--yellow); box-sizing: border-box; }
       #gameter { left: calc(50% + 28px); top: 50%; width: 7px; height: 64px; margin-top: -32px; background: color-mix(in srgb, var(--bg) 69%, transparent); border: 1px solid var(--bg3); overflow: hidden; }
@@ -22,7 +22,12 @@
       .tuning summary { cursor: pointer; color: var(--fg); }
       .tuning .settings { margin: 8px 0; }
       .tuning pre { background: var(--bg1); border: 1px solid var(--bg2); padding: 6px 10px; user-select: text; color: var(--fg); }
-      .status { top: 12px; right: 16px; text-align: right; color: var(--fg4); }
+      /* The live numbers go between the others. */
+      .status { top: 12px; right: 16px; display: flex; flex-direction: column; text-align: right; color: var(--fg4); }
+      .live { display: contents; }
+      #time { order: 1; }
+      .last { order: 2; }
+      #fps, .frames { order: 3; }
       .score { font-size: 40px; line-height: 1; font-weight: 700; color: var(--yellow); }
       .frames { margin-top: 6px; font-size: 12px; }
       .frames svg { display: block; width: 300px; height: 30px; margin-top: 2px; background: color-mix(in srgb, var(--bg) 69%, transparent); }

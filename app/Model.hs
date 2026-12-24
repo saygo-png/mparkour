@@ -11,8 +11,8 @@ module Model (
   startInfinite,
   mapsInOrder,
   changeMap,
-  takeInput,
-  stepFrame,
+  respond,
+  nextFrame,
   levelOf,
   gliding,
 ) where
@@ -80,6 +80,8 @@ data Model = Model
   -- ^ The most checkpoints reached in an infinite run.
   , mapError :: Maybe MisoString
   -- ^ Why the latest map didn't load; the previous course stays.
+  , planned :: [Model -> Model]
+  -- ^ What the next frames do instead of moving and drawing the game.
   }
 
 -- | What the menu shows.
@@ -151,6 +153,7 @@ initialModel (firstMap :| others) phone options seed bestScore =
     , lastScore = Nothing
     , bestScore
     , mapError = Nothing
+    , planned = []
     }
   where
     level = firstMap.mapLevel
@@ -198,6 +201,19 @@ changeMap file src m = case parseMap (fromMisoString src) of
 -- | The most ticks run in one frame; after a longer stall the run time skips ahead.
 maxTicksPerFrame :: Int
 maxTicksPerFrame = 24
+
+-- | Changes the game on the player's word, at a time and with the input until then. The next
+-- frame is only for the page: a new course or colorscheme takes long to make and draw.
+respond :: Double -> [Raw] -> (Model -> Model) -> Model -> Model
+respond t raws f m0 = m{planned = if null m.planned then [id] else m.planned}
+  where
+    m = takeInput t raws (f m0)
+
+-- | Moves the game on to a frame's time, or does what is planned for the frame.
+nextFrame :: Double -> [Raw] -> (Double, Double) -> Model -> (Model, [Sound])
+nextFrame t raws camera m = case m.planned of
+  f : later -> (takeInput t raws (f m{planned = later}), [])
+  [] -> stepFrame t raws camera m
 
 -- | The game at a frame's time, from the input since the last one and the look now
 -- (yaw and pitch), and the sounds it makes on the way.

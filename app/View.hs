@@ -7,7 +7,6 @@ module View (
   screenOf,
   Msg (..),
   viewPart,
-  showLive,
 ) where
 
 import Data.List (delete, find, (!?))
@@ -15,8 +14,10 @@ import Data.List.NonEmpty (nonEmpty)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import FrameStats qualified
-import Miso (View, text)
+import Input (Raw)
+import Miso (DOMRef, View, text)
 import Miso qualified
+import Miso.CSS qualified as CSS
 import Miso.Html.Element hiding (label_)
 import Miso.Html.Element qualified as Html
 import Miso.Html.Event
@@ -30,9 +31,9 @@ import Mparkour.Level
 import Mparkour.Math
 import Mparkour.Scheme
 import Mparkour.Sim
+import Render (Scene3D)
 import Storage (Options (..), defaultOptions, same, schemeOf)
 import Text.Read (readMaybe)
-import Web qualified
 
 -- | The parts of the page. Miso builds a part again when what it shows changes, and only
 -- that part: building all of the page takes longer than a frame. They are shown in this
@@ -52,10 +53,11 @@ data Part
   | -- | The canvas.
     Backdrop
   | Hud
-  deriving stock (Eq, Ord, Show)
+  | -- | What changes in almost every frame.
+    Live
+  deriving stock (Eq, Ord, Show, Enum, Bounded)
 
--- | The game as a part of the page shows it: equal while the part looks the same, apart from
--- what 'showLive' keeps up to date.
+-- | The game as a part of the page shows it: equal while the part looks the same.
 data Screen = Screen
   { part :: Part
   , game :: Model
@@ -85,18 +87,33 @@ instance Eq Screen where
         && by (\m -> (m.playing, m.course, m.mapError, m.lastScore, m.bestScore))
         && by (\m -> (m.cur.checkpoint, m.cur.deaths, m.cur.gaLeft, (\n -> (n.orbsHave, n.orbsNeed)) <$> m.cur.orbNotice, m.cur.finishedAt))
         && by (.options.bindings)
-        && by (\m -> if m.options.showFrames && m.playing then Just m.frames else Nothing)
-        && by (.options.showFrames)
+    -- Still while the game is paused, so that the page is free to answer the menu.
+    Live -> by (\m -> if m.playing then Just (m.simTick, round m.fps :: Int, m.frames) else Nothing) && by (\m -> (m.simTick, m.course)) && by (.options.showFrames)
     where
       by :: (Eq a) => (Model -> a) -> Bool
       by f = f a.game `same` f b.game
 
 data Msg
-  = -- | The game changed: show it in this part of the page.
-    Show Screen
+  = -- | A part of the page is there.
+    Mounted
+  | -- | The game changed: this part of the page may have to.
+    Refresh
+  | -- | A new frame: its time, the input since the last one, and the look now (yaw and pitch).
+    Frame Double [Raw] (Double, Double)
+  | -- | Draws the frame of this time.
+    Draw Double
+  | -- | That is done, and took so many ms.
+    Drawn Double Double
+  | -- | Brings the page and the browser up to date with the game.
+    Tell
+  | -- | A new canvas, for this colorscheme.
+    NewCanvas Scheme DOMRef
+  | NewScene Scene3D
   | -- | Starts or resumes playing, after a change.
     Play (Model -> Model)
   | Change (Model -> Model)
+  | -- | A change at a time, after the input until then.
+    Changed Double [Raw] (Model -> Model)
 
 open :: Page -> Msg
 open page = Change (\m -> m{page})
@@ -118,7 +135,7 @@ shownPage m = case m.page of
   _settings -> Just SettingsPage
 
 -- | A part of the page, but for the canvas. Takes how to put another part in it.
-viewPart :: (Part -> View () () Screen Msg) -> Screen -> View () () Screen Msg
+viewPart :: (Part -> View c () Screen Msg) -> Screen -> View c () Screen Msg
 viewPart put s = case s.part of
   WholePage -> div_ [class_ "game"] (put Backdrop : put Hud : [div_ [hidden_ (shownPage m /= Just page)] [content] | (page, content) <- pages])
   MapDetails -> mapDetails m
@@ -131,22 +148,33 @@ viewPart put s = case s.part of
   BestRun -> p_ [] [text ("Best infinite run: " <> ms (checkpointCount m.bestScore) <> ".") | m.bestScore > 0]
   MapGrid -> div_ [class_ "maps"] (map (mapTile m) (mapsInOrder m))
   Backdrop -> div_ [] []
-  Hud -> div_ [class_ "hud"] (hud s ++ [touchButtons | m.phone, m.playing])
+  Hud -> div_ [class_ "hud"] (hud put s ++ [touchButtons | m.phone, m.playing])
+  Live -> live m
   where
     m = s.game
     -- They stay on the page, hidden: opening one only has to show it.
     pages = [(Menu, put Menu), (MapGrid, mapSelection put), (SettingsPage, put SettingsPage)]
 
--- | Shows what changes in almost every frame, without miso: 'hud' leaves these empty.
-showLive :: Model -> IO ()
-showLive m = Web.showNumbers (ms (clock (runSeconds p))) (round m.fps) (isJust p.ga) (p.cooldown > 0) (round (100 * clamp01 gaFill))
+-- | The time, the frames per second, and the GA meter.
+live :: Model -> View c () Screen Msg
+live m =
+  div_
+    [class_ "live"]
+    ( [ div_ [id_ "time"] [text (ms (clock (runSeconds p)))]
+      , div_ [id_ "fps"] [text (ms (round m.fps :: Int) <> " fps")]
+      , div_
+          [id_ "gameter", class_ (if isJust p.ga then "charge" else if p.cooldown > 0 then "cooldown" else "ready")]
+          [div_ [id_ "gafill", CSS.style_ [CSS.height (ms (round (100 * clamp01 gaFill) :: Int) <> "%")]] []]
+      ]
+        ++ [FrameStats.view m.frames | m.options.showFrames]
+    )
   where
     -- The GA meter: charge while flying, else the cooldown. Empty with no GA left.
     p = m.cur
     gaFill = maybe (if hasUse p then 1 - p.cooldown / gaCooldown else 0) (chargeOf . (.gaTime)) p.ga
 
 -- | Only for touch screens. "Input" reads the commands from the ids.
-touchButtons :: View () () Screen Msg
+touchButtons :: View c () Screen Msg
 touchButtons =
   div_
     [class_ "touch"]
@@ -160,24 +188,19 @@ touchButtons =
   where
     command = ms . show
 
-hud :: Screen -> [View () () Screen Msg]
-hud Screen{game = m, ready} =
+hud :: (Part -> View c () Screen Msg) -> Screen -> [View c () Screen Msg]
+hud put Screen{game = m, ready} =
   [ div_ [class_ ("crosshair" <> if ready then " ready" else "")] []
   , div_
       [class_ "status"]
-      -- Both modes have the time second: miso keeps the element, with the text of 'showLive'.
-      ( ( if isJust m.infinite
-            then [div_ [class_ "score"] [text (ms p.checkpoint)], div_ [id_ "time"] [], div_ [] [text ("Best " <> ms m.bestScore)]]
+      ( put Live
+          : if isJust m.infinite
+            then [div_ [class_ "score"] [text (ms p.checkpoint)], div_ [class_ "last"] [text ("Best " <> ms m.bestScore)]]
             else
               [ div_ [] [text ("Checkpoint " <> ms (p.checkpoint + 1) <> " / " <> ms (length m.course.level.checkpoints))]
-              , div_ [id_ "time"] []
-              , div_ [] [text ("Deaths " <> ms p.deaths)]
+              , div_ [class_ "last"] [text ("Deaths " <> ms p.deaths)]
               ]
-        )
-          ++ [div_ [id_ "fps"] []]
-          ++ [FrameStats.view m.frames | m.options.showFrames]
       )
-  , div_ [id_ "gameter"] [div_ [id_ "gafill"] []]
   ]
     ++ [div_ [class_ "gaunlimited"] [text "∞"] | p.gaLeft == Unlimited]
     ++ [div_ [class_ "hint"] [text (ms hintText)] | m.playing, not (null hintText)]
@@ -214,7 +237,7 @@ clock s = show minutes <> ":" <> twoDigits seconds <> "." <> twoDigits hundredth
     (minutes, seconds) = wholeSeconds `quotRem` 60
     twoDigits n = [c | n < 10, c <- "0"] <> show n
 
-menu :: (Part -> View () () Screen Msg) -> Model -> View () () Screen Msg
+menu :: (Part -> View c () Screen Msg) -> Model -> View c () Screen Msg
 menu put m =
   div_
     [class_ "menu"]
@@ -248,7 +271,7 @@ menu put m =
     ]
 
 -- | The maps to choose from, and beside them the details of one: another page of the menu.
-mapSelection :: (Part -> View () () Screen Msg) -> View () () Screen Msg
+mapSelection :: (Part -> View c () Screen Msg) -> View c () Screen Msg
 mapSelection put =
   div_
     [class_ "menu"]
@@ -259,7 +282,7 @@ mapSelection put =
         ]
     ]
 
-mapTile :: Model -> GameMap -> View () () Screen Msg
+mapTile :: Model -> GameMap -> View c () Screen Msg
 mapTile m g =
   div_
     [class_ "map"]
@@ -275,7 +298,7 @@ details m = case m.page of
   Maps selected -> selected
   _other -> Nothing
 
-mapDetails :: Model -> View () () Screen Msg
+mapDetails :: Model -> View c () Screen Msg
 mapDetails m =
   div_ [class_ "details"] $
     concat
@@ -288,14 +311,14 @@ mapDetails m =
       | Just g <- [(`Map.lookup` m.maps) =<< details m]
       ]
 
-difficultyRow :: GameMap -> View () () Screen Msg
+difficultyRow :: GameMap -> View c () Screen Msg
 difficultyRow g =
   div_ [class_ "difficulty"] $
     span_ [] [text (maybe "" (ms . difficultyName) g.mapLevel.difficulty)]
       : [span_ [class_ "completed"] [text "✓ Completed"] | not (null g.runs)]
 
 -- | The settings: another page of the menu.
-settings :: (Part -> View () () Screen Msg) -> Model -> View () () Screen Msg
+settings :: (Part -> View c () Screen Msg) -> Model -> View c () Screen Msg
 settings put m =
   div_
     [class_ "menu"]
@@ -325,10 +348,10 @@ settings put m =
           ]
     )
 
-row :: MisoString -> [View () () Screen Msg] -> View () () Screen Msg
+row :: MisoString -> [View c () Screen Msg] -> View c () Screen Msg
 row name controls = div_ [class_ "row"] [span_ [] [text name], div_ [class_ "controls"] controls]
 
-optionRows :: Model -> View () () Screen Msg
+optionRows :: Model -> View c () Screen Msg
 optionRows m =
   div_
     []
@@ -346,7 +369,7 @@ optionRows m =
   where
     checkbox on set = input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> setOption (set new))]
 
-schemeRows :: Model -> View () () Screen Msg
+schemeRows :: Model -> View c () Screen Msg
 schemeRows m =
   div_ [] $
     row
@@ -368,7 +391,7 @@ schemeRows m =
       where
         colour = fromMaybe 0 (readMaybe ("0x" <> drop 1 (fromMisoString hex)))
 
-keyRows :: Model -> View () () Screen Msg
+keyRows :: Model -> View c () Screen Msg
 keyRows m =
   div_ [class_ "keys"] $
     div_ [class_ "head"] [h2_ [] [text "Keys"], span_ [class_ "note"] [text "Click a key to remove it"]]
@@ -407,7 +430,7 @@ curveKnobs =
   ]
 
 -- | The GA curve tuning panel, with the values as Haskell to paste into "Mparkour.Config".
-tuning :: Model -> View () () Screen Msg
+tuning :: Model -> View c () Screen Msg
 tuning m =
   details_
     [class_ "tuning"]
@@ -426,6 +449,6 @@ tuning m =
     ]
 
 -- | A slider from a low to a high value in steps, with its value now and what it sets.
-slider :: Double -> Double -> Double -> Double -> (Double -> Options -> Options) -> View () () Screen Msg
+slider :: Double -> Double -> Double -> Double -> (Double -> Options -> Options) -> View c () Screen Msg
 slider lo hi increment value set =
   input_ [type_ "range", min_ (ms lo), max_ (ms hi), step_ (ms increment), value_ (ms value), onInput (setOption . set . fromMisoString)]
