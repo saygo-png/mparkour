@@ -30,6 +30,10 @@ cabal.project.local~
 tags
 /src/tags
 /publish
+/inputs-*.txt
+/replay.csv
+/calibration/experiments-*.opy
+/calibration/trials-*.txt
 
 # Liquid Haskell's notes
 .liquid/

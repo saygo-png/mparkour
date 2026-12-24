@@ -259,6 +259,8 @@ use the same input format as run replays (section 12).
 
 Use Workshop logging (position, velocity, camera direction per tick) on an empty map. Fit constants and pick
 between hypotheses; do not copy trajectories. Record the game version with the data.
+`calibration/` has the tools: the player's inputs and Overwatch's log are recorded together, and the inputs are
+replayed in a copy of the scene, to find where our flight leaves Overwatch's. [USER]
 
 Still open:
 - Whether a blocked GA charges like a flying one.
