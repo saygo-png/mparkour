@@ -111,8 +111,7 @@ data Frame = Frame
   -- ^ GA is available: the wand's tip glows.
   , noise :: Bool
   -- ^ Draw with the noise ("Grain"), or smoothly.
-  , rain :: Maybe Double
-  -- ^ How hard it rains, from 0 to 1, if it does.
+  , rain :: Bool
   }
 
 -- | Call it once, before anything is drawn.
@@ -485,8 +484,6 @@ data Rain = Rain
   , surfaces :: InstancedBufferAttribute
   -- ^ The way the surface faces there, and a random number from 0 to 1.
   , clock :: Uniform
-  , amount :: Uniform
-  -- ^ How hard it rains.
   }
 
 -- | How many drops there are at a time, and how many start to fall in a second. Each
@@ -511,22 +508,19 @@ makeRain colour = do
         pure attribute
   hits <- perDrop "hit"
   surfaces <- perDrop "surface"
-  let uniform = fmap Uniform . toJSVal =<< object ["value" := (0 :: Double)]
-  clock <- uniform
-  amount <- uniform
-  uniforms <- object ["time" := clock, "amount" := amount]
+  clock <- fmap Uniform . toJSVal =<< object ["value" := (0 :: Double)]
+  uniforms <- object ["time" := clock]
   defines <- object ["COLOUR" := glslColour colour, "SPEED" := show dropSpeed]
   paint <- new ShaderMaterial "ShaderMaterial" =<< object ["uniforms" := uniforms, "defines" := defines, "vertexShader" := rainVertex, "fragmentShader" := rainFragment, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
   drops <- newMesh geo paint
   (Three.frustumCulled .= False) drops
   setField drops "renderOrder" (1 :: Int) -- Over the checkpoints' circles.
-  pure Rain{drops, hits, surfaces, clock, amount}
+  pure Rain{drops, hits, surfaces, clock}
 
 rainVertex :: MisoString
 rainVertex =
   """
   uniform float time;
-  uniform float amount;
   attribute vec4 hit;
   attribute vec4 surface;
   varying vec2 vAt;
@@ -574,7 +568,9 @@ rainVertex =
       at += size * ( position.x * right + position.y * normalize( cross( toEye, right ) ) );
     }
 
-    // From a light rain, with a sixth of the drops, to all of them.
+    // It swells and calms down about every 50 s, never twice the same: from a light
+    // rain, with a sixth of the drops, to all of them.
+    float amount = 0.5 - 0.3 * cos( 0.13 * time ) - 0.2 * cos( 0.049 * time );
     vDensity *= smoothstep( 0.0, 0.1, 0.15 + 0.95 * amount - fract( 61.0 * surface.w ) );
     // Gone before the fog starts, and not right in the player's face.
     vDensity *= smoothstep( 0.5, 3.0, away ) * ( 1.0 - smoothstep( 12.0, 25.0, away ) );
@@ -608,9 +604,8 @@ rainFragment =
 -- if it had rained all along, when the last frame was somewhere else or without rain.
 drawRain :: Rain -> Frame -> Motion -> Motion -> IO ()
 drawRain r f was now = do
-  setVisible r.drops (isJust f.rain)
-  forM_ f.rain $ \amount -> do
-    (Three.value .= amount) r.amount
+  setVisible r.drops f.rain
+  when f.rain $ do
     (Three.value .= now.time) r.clock
     forM_ [max (lastDrop + 1) (newest - dropCount + 1) .. newest] $ \i -> do
       let (at, time, facing, random) = raindrop f.eye.y centre below i
@@ -1156,7 +1151,7 @@ advance tip now f was =
     , settled = if was.settled == asked || swapped && dissolvesHere == was.dissolvesHere && crystalsHere == was.crystalsHere then asked else Nothing
     , reached
     , lastEye = f.eye
-    , raining = isJust f.rain
+    , raining = f.rain
     , -- A quarter of the way in every frame.
       glow = was.glow + 0.25 * ((if f.gaReady then 1 else 0) - was.glow)
     , aim

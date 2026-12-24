@@ -14,7 +14,6 @@ module Web (
   performanceNow,
   windowSize,
   currentTime,
-  bass,
   movement,
   timeStamp,
 
@@ -66,10 +65,6 @@ windowSize = (,) <$> jsWidth <*> jsHeight
 -- | The clock of an audio context, in seconds.
 currentTime :: JSVal -> IO Double
 currentTime = jsCurrentTime
-
--- | How loud the lowest notes are that an @AnalyserNode@ hears, from 0 to 1.
-bass :: JSVal -> IO Double
-bass = jsBass
 
 -- | How far a mouse event moved: @movementX@ and @movementY@.
 movement :: JSVal -> IO (Double, Double)
@@ -142,7 +137,6 @@ foreign import javascript unsafe "performance.now()" jsNow :: IO Double
 foreign import javascript unsafe "window.innerWidth" jsWidth :: IO Int
 foreign import javascript unsafe "window.innerHeight" jsHeight :: IO Int
 foreign import javascript unsafe "$1.currentTime" jsCurrentTime :: JSVal -> IO Double
-foreign import javascript unsafe "(levels => ($1.getByteFrequencyData(levels), levels[0] / 255))(new Uint8Array(1))" jsBass :: JSVal -> IO Double
 foreign import javascript unsafe "$1.movementX" jsMovementX :: JSVal -> IO Double
 foreign import javascript unsafe "$1.movementY" jsMovementY :: JSVal -> IO Double
 foreign import javascript unsafe "$1.timeStamp" jsTimeStamp :: JSVal -> IO Double
@@ -156,9 +150,8 @@ jsWidth, jsHeight :: IO Int
 jsWidth = pure 0
 jsHeight = pure 0
 
-jsCurrentTime, jsBass, jsMovementX, jsMovementY, jsTimeStamp :: JSVal -> IO Double
+jsCurrentTime, jsMovementX, jsMovementY, jsTimeStamp :: JSVal -> IO Double
 jsCurrentTime _ = pure 0
-jsBass _ = pure 0
 jsMovementX _ = pure 0
 jsMovementY _ = pure 0
 jsTimeStamp _ = pure 0

@@ -27,9 +27,8 @@ import Web qualified
 -- | What the player can set in the menu.
 data Options = Options
   { sensitivity :: Double
-  , music :: Double
-  , effects :: Double
-  -- ^ Volumes, from 0 to 100.
+  , volume :: Double
+  -- ^ From 0 to 100.
   , showFrames :: Bool
   , noise :: Bool
   , rain :: Bool
@@ -53,8 +52,7 @@ defaultOptions :: Bool -> Options
 defaultOptions phone =
   Options
     { sensitivity = 2.2
-    , music = 50
-    , effects = 50
+    , volume = 50
     , showFrames = False
     , noise = False
     , rain = True
@@ -73,19 +71,19 @@ schemeOf o = fromMaybe (concat (lookup defaultScheme builtIn)) (lookup o.scheme 
 loadOptions :: Options -> IO Options
 loadOptions defaults = do
   settings <- fromMaybe (Settings defaults.sensitivity defaults.curve) <$> loadShown "mparkour.settings"
-  (music, effects) <- fromMaybe (defaults.music, defaults.effects) <$> loadShown "mparkour.volumes"
+  volume <- fromMaybe defaults.volume <$> loadShown "mparkour.volume"
   showFrames <- loadFlag "frames" defaults.showFrames
   noise <- loadFlag "noise" defaults.noise
   rain <- loadFlag "rain" defaults.rain
   toggleGa <- loadFlag "toggle-ga" defaults.toggleGa
   bindings <- fromMaybe defaults.bindings <$> loadShown "mparkour.keys"
   (scheme, ownSchemes) <- fromMaybe (defaults.scheme, defaults.ownSchemes) <$> loadShown "mparkour.schemes"
-  pure Options{sensitivity = settings.sensitivity, curve = settings.curve, music, effects, showFrames, noise, rain, toggleGa, bindings, scheme, ownSchemes}
+  pure Options{sensitivity = settings.sensitivity, curve = settings.curve, volume, showFrames, noise, rain, toggleGa, bindings, scheme, ownSchemes}
 
 saveOptions :: Options -> IO ()
 saveOptions o = do
   saveShown "mparkour.settings" (Settings o.sensitivity o.curve)
-  saveShown "mparkour.volumes" (o.music, o.effects)
+  saveShown "mparkour.volume" o.volume
   saveFlag "frames" o.showFrames
   saveFlag "noise" o.noise
   saveFlag "rain" o.rain

@@ -56,7 +56,7 @@ update game = \case
   Play f -> sync (Show . fst <$> (startSound >> Input.requestLock game.input >> change game (\m -> (f m, ()))))
   Change f -> sync (Show . fst <$> change game (\m -> (f m, ())))
   where
-    startSound = Sound.resume game.audio >> readIORef game.model >>= applyVolumes game . (.options)
+    startSound = Sound.resume game.audio >> readIORef game.model >>= Sound.setVolume game.audio . (.options.volume)
 
 -- | Runs and draws the game in every frame, right in the browser's callback. As a
 -- message to 'update' it would come late: miso handles those one after another, and
@@ -80,9 +80,8 @@ nextFrame game t = do
   mapM_ (Sound.play game.audio) sounds
   Sound.setGa game.audio (if m.playing then chargeOf . (.gaTime) <$> m.cur.ga else Nothing)
   Sound.setGlide game.audio (m.playing && gliding m.cur)
-  rainfall <- Sound.intensity game.audio
   start <- Web.performanceNow
-  readIORef game.scene >>= mapM_ (`Render.draw` frame rainfall m)
+  readIORef game.scene >>= mapM_ (`Render.draw` frame m)
   end <- Web.performanceNow
   modifyIORef' game.model (\now -> now{drawMs = end - start})
   showLive m
@@ -93,7 +92,7 @@ change game f = do
   before <- readIORef game.model
   let (m, result) = f before
   writeIORef game.model $! m
-  unless (m.options `same` before.options) $ applyOptions game.input m.options >> applyVolumes game m.options >> Storage.saveOptions m.options
+  unless (m.options `same` before.options) $ applyOptions game.input m.options >> Sound.setVolume game.audio m.options.volume >> Storage.saveOptions m.options
   when (m.best /= before.best) $ forM_ m.best (Storage.saveBest m.mapName)
   when (m.bestScore /= before.bestScore) $ Storage.saveBest infiniteName m.bestScore
   when (m.page /= before.page) $ case m.page of
@@ -107,9 +106,6 @@ applyOptions input o = do
   style <- jsg "document" ! ("documentElement" :: MisoString) ! ("style" :: MisoString)
   forM_ (schemeOf o) $ \(role, colour) -> Web.call_ style "setProperty" (ms ("--" <> map toLower (show role)), ms (toHex colour))
 
-applyVolumes :: Game -> Options -> IO ()
-applyVolumes game o = Sound.setVolumes game.audio o.music o.effects
-
 viewScreen :: Game -> Screen -> View () () Screen Msg
 viewScreen game screen = div_ [class_ "game"] (Canvas.canvas_ [id_ "view", Miso.key_ (ms (show scheme))] initScene pure : viewHud screen)
   where
@@ -120,9 +116,8 @@ viewScreen game screen = div_ [class_ "game"] (Canvas.canvas_ [id_ "view", Miso.
     -- As the canvas's key, so that another scheme gets a new canvas with a new scene.
     scheme = schemeOf screen.game.options
 
--- | What to draw, with how hard it rains (0 to 1) if it does.
-frame :: Double -> Model -> Render.Frame
-frame rainfall m =
+frame :: Model -> Render.Frame
+frame m =
   Render.Frame
     { level = m.course.level
     , levelNumber = m.course.number
@@ -139,7 +134,7 @@ frame rainfall m =
     , bhopStored = m.cur.bhopStored
     , gaReady = isNothing m.cur.ga && m.cur.cooldown <= 0 && hasUse m.cur
     , noise = m.options.noise
-    , rain = if m.options.rain then Just rainfall else Nothing
+    , rain = m.options.rain
     }
   where
     lerpV a b t = a + t *^ (b - a)

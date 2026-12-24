@@ -1,7 +1,7 @@
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Sound effects and music with WebAudio, mostly from samples.
+-- | Sound effects with WebAudio, mostly from samples.
 module Sound (
   Sound (..),
   Audio,
@@ -10,8 +10,7 @@ module Sound (
   play,
   setGa,
   setGlide,
-  setVolumes,
-  intensity,
+  setVolume,
 ) where
 
 import Control.Exception (evaluate)
@@ -53,11 +52,6 @@ newtype Audio = Audio (IORef (Maybe Synth))
 data Synth = Synth
   { ctx :: JSVal
   , master :: JSVal
-  -- ^ The volume of all effects.
-  , music :: JSVal
-  -- ^ The volume of the music.
-  , listener :: JSVal
-  -- ^ Hears the music at full volume, for 'intensity'.
   , samples :: IORef (Map Sample JSVal)
   -- ^ The recorded sounds that have loaded.
   , flight :: IORef (Maybe Flight)
@@ -65,7 +59,7 @@ data Synth = Synth
   }
 
 -- | A recorded sound.
-data Sample = Caw | Steps | Choir | Checkpoint | Ga | LaunchPart | LaunchFull | BhopNote | GlideLoop | Music
+data Sample = Caw | Steps | Choir | Checkpoint | Ga | LaunchPart | LaunchFull | BhopNote | GlideLoop
   deriving stock (Eq, Ord)
 
 -- | Their files in web/sounds.
@@ -80,7 +74,6 @@ sampleFiles =
   , (LaunchFull, "launch_full.wav")
   , (BhopNote, "bhop.wav")
   , (GlideLoop, "glide.mp3")
-  , (Music, "music.mp3")
   ]
 
 -- | The GA sound that is playing.
@@ -121,13 +114,7 @@ makeSynth :: IO Synth
 makeSynth = do
   ctx <- Web.new "AudioContext" ()
   master <- gainNode ctx 0
-  music <- gainNode ctx 0
-  forM_ [master, music] $ \volume -> connect volume =<< ctx ! "destination"
-  listener <- call ctx "createAnalyser" ()
-  -- It smooths the bass over about half a second. The quiet parts are near the low
-  -- end and the swells near the high one.
-  forM_ [("fftSize", 256), ("smoothingTimeConstant", 0.98), ("minDecibels", -62), ("maxDecibels", -34)] $ \(name, x) -> setField listener name (x :: Double)
-  connect listener music
+  connect master =<< ctx ! "destination"
   samples <- newIORef Map.empty
   forM_ sampleFiles $ \(sample, file) -> background $ do
     response <- await =<< call (jsg "window") "fetch" ["sounds/" <> file]
@@ -137,19 +124,11 @@ makeSynth = do
       -- `await` is lazy: without `evaluate`, playing a sound too early would wait for it, and stop the game.
       loaded <- evaluate =<< await =<< call ctx "decodeAudioData" [bytes]
       modifyIORef' samples (Map.insert sample loaded)
-      when (sample == Music) $ do
-        source <- loopSource ctx loaded musicLoopLength
-        connect source listener
-        call_ source "start" (0 :: Double, loopMargin)
-  Synth ctx master music listener samples <$> newIORef Nothing <*> newIORef (Silent 0)
+  Synth ctx master samples <$> newIORef Nothing <*> newIORef (Silent 0)
 
--- | Sets how loud the music and the effects are, from 0 to 100.
-setVolumes :: Audio -> Double -> Double -> IO ()
-setVolumes (Audio ref) music effects = readIORef ref >>= mapM_ (\s -> setParam s.music "gain" (music / 100) >> setParam s.master "gain" (effects / 100))
-
--- | How strong the music's deep swells are now, from 0 to 1, whatever its volume.
-intensity :: Audio -> IO Double
-intensity (Audio ref) = maybe (pure 0) (bass . (.listener)) =<< readIORef ref
+-- | Sets how loud everything is, from 0 to 100.
+setVolume :: Audio -> Double -> IO ()
+setVolume (Audio ref) volume = readIORef ref >>= mapM_ (\s -> setParam s.master "gain" (volume / 100))
 
 stepCount :: Int
 stepCount = 8
@@ -240,7 +219,7 @@ gaFadeOut = 0.7
 
 -- | The parts of ga.wav, in seconds: the swell for the filling bar, then the
 -- chord that marks it as full, which settles into a hold that loops. The file
--- goes on for 0.1 s of the loop after that, like 'loopMargin'.
+-- goes on for 0.1 s of the loop after that, like 'glideLoopStart'.
 gaFillLength, gaLoopStart, gaLoopLength :: Double
 gaFillLength = 1.2
 gaLoopStart = 2
@@ -267,10 +246,11 @@ setGlide (Audio ref) on = readIORef ref >>= mapM_ go
       readIORef s.glide >>= \case
         Silent at -> when on $ withSample s GlideLoop $ \buf -> do
           g <- gainNode s.ctx 0
-          source <- loopSource s.ctx buf glideLoopLength
-          connect source g
-          connect g s.master
-          call_ source "start" (t, loopMargin + at)
+          source <- sampleSource s buf g
+          setField source "loop" True
+          setField source "loopStart" glideLoopStart
+          setField source "loopEnd" (glideLoopStart + glideLoopLength)
+          call_ source "start" (t, glideLoopStart + at)
           volume <- g ! "gain"
           fadeIn volume t
           writeIORef s.glide Gliding{volume, source, began = t - at, silentAt = Nothing}
@@ -289,26 +269,12 @@ setGlide (Audio ref) on = readIORef ref >>= mapM_ go
     fadeIn volume t = fade volume t 1.5 0.35
     fadeOut = 0.6
 
--- | The parts of glide.mp3 and music.mp3 that repeat, in seconds.
-glideLoopLength, musicLoopLength :: Double
+-- | The part of glide.mp3 that repeats, in seconds. The file goes on for 0.1 s of
+-- the loop on both sides, so that decoding and resampling, which blur a file's
+-- ends, can't make the seam click.
+glideLoopStart, glideLoopLength :: Double
+glideLoopStart = 0.1
 glideLoopLength = 271950 / 44100
-musicLoopLength = 6618972 / 44100
-
--- | How long a file goes on with the loop before it starts and after it ends, in
--- seconds, so that decoding and resampling, which blur a file's ends, can't make the
--- seam click.
-loopMargin :: Double
-loopMargin = 0.1
-
--- | A source that repeats the part of a sound between its 'loopMargin's.
-loopSource :: JSVal -> JSVal -> Double -> IO JSVal
-loopSource ctx buf len = do
-  source <- call ctx "createBufferSource" ()
-  setField source "buffer" buf
-  setField source "loop" True
-  setField source "loopStart" loopMargin
-  setField source "loopEnd" (loopMargin + len)
-  pure source
 
 -- * Synthesis
 
