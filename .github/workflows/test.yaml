@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  # To find earlier runs that passed.
+  actions: read
 
 concurrency:
   group: test-${{ github.ref }}
@@ -17,31 +19,46 @@ jobs:
   # The native flake checks: the acceptance tests (test/Acceptance.hs), hlint,
   # stan, the proofs and the formatting. Their dependencies come from cache.nixos.org, but for miso,
   # which is cached here (~1 min). The end-to-end test runs in
-  # deploy.yaml, on the site it builds.
+  # deploy.yaml, on the site it builds. Files that already passed in a pull
+  # request's run aren't checked again (.github/find-results.sh).
   checks:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # The flake.nix and wasm-haskell.nix miso is built with: any change there
+      # can change it. An older cache still has what didn't change.
+      - name: Cache key of miso
+        id: key
+        run: echo "miso=nix-local-builds-$RUNNER_OS-${{ hashFiles('flake.lock', 'flake.nix', 'nix/wasm-haskell.nix') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Look for a run that passed with the same files
+        id: earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/find-results.sh checks-passed --caches ${{ steps.key.outputs.miso }}
+
       - uses: nixbuild/nix-quick-install-action@v35
+        if: steps.earlier.outputs.run == ''
         with:
           nix_conf: max-jobs = auto
 
-      # The flake.nix and wasm-haskell.nix they're built with: any change there
-      # can change miso. An older cache still has what didn't change.
       - name: Restore miso
+        if: steps.earlier.outputs.run == ''
         id: local-builds
         uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/local-builds
-          key: nix-local-builds-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/wasm-haskell.nix') }}
+          key: ${{ steps.key.outputs.miso }}
           restore-keys: nix-local-builds-${{ runner.os }}-
 
       - name: Import miso
+        if: steps.earlier.outputs.run == ''
         run: .github/nix-local-builds.sh restore "$RUNNER_TEMP/local-builds"
 
       - name: Acceptance tests, hlint, stan and the proofs
+        if: steps.earlier.outputs.run == ''
         run: |
           nix build --no-link --print-build-logs \
             .#checks.x86_64-linux.acceptance \
@@ -52,12 +69,26 @@ jobs:
 
       # Only main saves: pull requests' caches would crowd out main's.
       - name: Export miso
-        if: steps.local-builds.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        if: steps.earlier.outputs.run == '' && steps.local-builds.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         run: .github/nix-local-builds.sh save "$RUNNER_TEMP/local-builds" acceptance hlint stan
 
       - name: Save miso
-        if: steps.local-builds.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        if: steps.earlier.outputs.run == '' && steps.local-builds.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/local-builds
-          key: ${{ steps.local-builds.outputs.cache-primary-key }}
+          key: ${{ steps.key.outputs.miso }}
+
+      # An artifact needs a file; only its name is ever looked at.
+      - name: Record that these files passed
+        if: github.event_name == 'pull_request' && steps.earlier.outputs.run == ''
+        run: echo "$GITHUB_SHA" > "$RUNNER_TEMP/passed"
+
+      - name: Upload the record
+        if: github.event_name == 'pull_request' && steps.earlier.outputs.run == ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.earlier.outputs.artifact }}
+          path: ${{ runner.temp }}/passed
+          retention-days: 30
+          overwrite: true

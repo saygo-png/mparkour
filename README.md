@@ -218,6 +218,11 @@ Two caches keep it quick: the Nix store, which only holds the wasm toolchain
 (about 1 GB), and the cabal store with the built dependencies (under 100 MB).
 Without them, a build takes a few minutes.
 
+A pull request's run keeps the site it built, and a record that the checks passed,
+under a hash of the files they came from. A later run with the same files, like the
+one on `main` after a merge, uses those instead of building and testing again
+(`.github/find-results.sh`). Starting a workflow by hand always does the work.
+
 To build what CI deploys locally:
 
 ```sh
