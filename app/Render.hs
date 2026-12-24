@@ -450,6 +450,10 @@ gone = Presence 0 0 True
 fadeTime :: Double
 fadeTime = 0.45
 
+-- | How many times faster checkpoints dissolve and send out waves than other things.
+checkpointSpeed :: Double
+checkpointSpeed = 1.5
+
 -- | Moves a presence on toward an opacity, by some seconds.
 fade :: Double -> Double -> Presence -> Presence
 fade dt opacity was
@@ -484,7 +488,7 @@ checkpointOpacities f sinceReached i = concatMap inRole checkpointRoles
     current = i == f.checkpoint
     -- While the first wave crosses it, the green stays and the aqua spreads over
     -- it. Both have the same grains, so each grain changes colour.
-    swapping = current && 0.7 * waveReach * waveAge sinceReached < 1
+    swapping = current && 0.7 * waveReach * checkpointWaveAge sinceReached < 1
     (shown, circle, wall)
       | i == f.checkpoint + 1 || swapping = (Green, 0.85, 0.9)
       | current = (Aqua, 0.5, 0.55)
@@ -500,6 +504,10 @@ waveReach = 2.2
 -- | How much of a wave's time has passed after some seconds: from 0 to 1 while it runs.
 waveAge :: Double -> Double
 waveAge = (/ 0.7)
+
+-- | 'waveAge' for a checkpoint's waves.
+checkpointWaveAge :: Double -> Double
+checkpointWaveAge = waveAge . (checkpointSpeed *)
 
 -- | The radius (m) and age of a bhop's wave after some seconds. It bursts out and slows down.
 bhopWaveAt :: Double -> (Double, Double)
@@ -887,7 +895,7 @@ advance tip now f was =
   Motion
     { time = now
     , inLevel = was.inLevel
-    , dissolvesHere = forced (zipWith (fade dt) (opacities f sinceReached) was.dissolvesHere)
+    , dissolvesHere = forced (zipWith3 (\speed -> fade (speed * dt)) dissolveSpeeds (opacities f sinceReached) was.dissolvesHere)
     , -- 30% faster than the other dissolves.
       crystalsHere = forced (zipWith (\c -> fade (1.3 * dt) (if c.crystalPos `elem` f.crystals then 1 else 0)) f.level.crystals was.crystalsHere)
     , reached
@@ -901,6 +909,8 @@ advance tip now f was =
     }
   where
     dt = now - was.time
+    -- In the order of 'opacities'.
+    dissolveSpeeds = map (const 1) f.level.orbs ++ repeat checkpointSpeed
     -- Lists are lazy: what a frame leaves uncomputed would keep the frame before it, and
     -- so all of them, in memory.
     forced xs = foldr seq xs xs
@@ -975,7 +985,7 @@ applyNoise on within = do
 drawCheckpoint :: [Wave] -> LevelView -> Frame -> Motion -> IO ()
 drawCheckpoint waves lv f now =
   forM_ (take 1 (drop f.checkpoint (zip f.level.checkpoints lv.aquaMasks))) $ \(c, aquaMask) -> do
-    let age = waveAge (now.time - snd now.reached)
+    let age = checkpointWaveAge (now.time - snd now.reached)
         -- 'polygonMesh' has 10 m to a texture unit.
         k = 5 / (c.cpRadius * waveReach * max 0.001 age)
     setRepeat aquaMask k k
