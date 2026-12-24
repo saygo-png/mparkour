@@ -39,7 +39,7 @@ data Sound
     Bhop
   | -- | Picking up an orb: a crow's caw (web/sounds/crow_caw.wav, CC0 by zeroisnotnull).
     OrbPickup
-  | -- | The choir backwards, let go as a singing bowl (web/sounds/checkpoint.mp3,
+  | -- | A singing bowl, struck, with a note of the choir (web/sounds/checkpoint.wav,
     -- CC BY-NC 4.0 by GregorQuendel; the bowl is synthesized).
     CheckpointReached
   | -- | Reaching the last checkpoint: a choir (web/sounds/lun.mp3, CC BY-NC 3.0 by HuntersCrossbow).
@@ -70,7 +70,7 @@ sampleFiles =
   [ (Caw, "crow_caw.wav")
   , (Steps, "footsteps.wav")
   , (Choir, "lun.mp3")
-  , (Checkpoint, "checkpoint.mp3")
+  , (Checkpoint, "checkpoint.wav")
   , (Ga, "ga.wav")
   , (LaunchPart, "launch.wav")
   , (LaunchFull, "launch_full.wav")

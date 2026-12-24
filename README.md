@@ -24,7 +24,7 @@ buttons, and dragging on the right half of the screen looks around. Holding `Shi
 GA as soon as the crystal comes under the crosshair. There is one crystal; it
 moves on when you reach a checkpoint or pick up a refresh orb, and the places it
 can be show in gray until free mode. Most sections allow one GA;
-refresh orbs give it back. On levels with unlimited GA, an ∞ shows next to
+refresh orbs give it back. Reaching a checkpoint resets GA's cooldown. On levels with unlimited GA, an ∞ shows next to
 the GA meter. Reaching the last checkpoint stops the timer and starts free
 mode: the ground is safe everywhere, deaths stop counting, every crystal
 can be used and GA is unlimited, until you restart the run.
@@ -227,10 +227,10 @@ web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.rel
   by GregorQuendel ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/),
   so not for commercial use), the GA, launch, bhop and checkpoint sounds:
   `web/sounds/ga.wav`, `web/sounds/launch.wav`, `web/sounds/launch_full.wav`,
-  `web/sounds/bhop.wav` and `web/sounds/checkpoint.mp3`. Changed: the opening is
+  `web/sounds/bhop.wav` and `web/sounds/checkpoint.wav`. Changed: the opening is
   evened out into a smooth swell, and short pieces are overlapped into chords, some
-  of them an octave or two up or down. The checkpoint sound plays a piece backwards,
-  into a synthesized singing bowl. The bhop sound is a single note.
+  of them an octave or two up or down. The checkpoint sound is a single note an
+  octave up, with a synthesized singing bowl. The bhop sound is a single note.
 - [144BPM_Frigid_Loops_Blacksmith52_choir](https://freesound.org/people/Blacksmith52/sounds/852135/)
   by Blacksmith52 (CC0), the glide sound: `web/sounds/glide.mp3`. Changed: the end
   blends into the start, so that it loops cleanly, and converted to MP3.
