@@ -113,12 +113,16 @@
     # natively, the end-to-end test in a browser, hlint, stan, the proofs and checks the
     # formatting.
     checks = eachSystem (system: pkgs: let
-      # Without the docs nixpkgs builds by default: nothing here reads them,
-      # and they cost CI half a minute.
+      # Without the docs and the profiling library nixpkgs builds by default:
+      # nothing here uses them, and the docs alone cost CI half a minute. (miso keeps
+      # its profiling library: it comes from CI's cache.)
       native =
         (wasmHaskellPackages pkgs).buildHaskellPackages.extend
         (lib.composeExtensions localPackages (_: super:
-            lib.genAttrs ["miso" "mparkour"] (name: pkgs.haskell.lib.compose.dontHaddock super.${name})));
+          with pkgs.haskell.lib.compose; {
+            miso = dontHaddock super.miso;
+            mparkour = disableLibraryProfiling (dontHaddock super.mparkour);
+          }));
     in {
       acceptance = pkgs.haskell.lib.compose.doCheck native.mparkour;
 

@@ -1,7 +1,8 @@
 name: Deploy the game to GitHub Pages
 
 # On a pull request it only builds the site and runs the end-to-end test on it,
-# without deploying or saving caches.
+# without deploying or saving caches. A site that a pull request's run built from
+# the same files is used again (.github/find-results.sh).
 on:
   push:
     branches: ["main"]
@@ -12,7 +13,8 @@ permissions:
   contents: read
   pages: write
   id-token: write
-  # For cache-nix-action to delete the caches it replaces.
+  # To find earlier runs' sites, and for cache-nix-action to delete the caches
+  # it replaces.
   actions: write
 
 concurrency:
@@ -26,137 +28,91 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # One known place for cabal's package index and store, so the store can be cached.
-      - name: Set cabal directory
-        run: echo "CABAL_DIR=$RUNNER_TEMP/cabal" >> "$GITHUB_ENV"
-
-      - name: Setup Pages
-        if: github.event_name != 'pull_request'
-        uses: actions/configure-pages@v6
-
-      - uses: nixbuild/nix-quick-install-action@v35
-        with:
-          nix_conf: max-jobs = auto
-
-      # The wasm toolchain isn't on cache.nixos.org (Nix unpacks ghc-wasm-meta's
-      # tarballs), so the Nix store is cached. It only holds the `wasm` dev shell:
-      # the build uses cabal, which, unlike nixpkgs' Haskell builder, needs no
-      # native GHC.
-      - name: Restore and save Nix store
-        uses: nix-community/cache-nix-action@v7
-        with:
-          # Pull requests only restore: their caches would crowd out main's.
-          save: ${{ github.event_name != 'pull_request' }}
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', 'nix/wasm-haskell.nix') }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-
-          # Before saving, collect everything but the dev shell (a GC root, see
-          # below), e.g. an older toolchain restored from an older cache.
-          gc-max-store-size-linux: 0
-          # Delete the caches this one replaces.
-          purge: true
-          purge-prefixes: nix-${{ runner.os }}-
-          purge-created: 0
-          purge-primary-key: never
-
-      - name: Restore cabal store
-        id: cabal-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ env.CABAL_DIR }}/store
-          # The GHC version comes from flake.lock, the dependency versions from
-          # the index-state in cabal.project.release.
-          key: cabal-${{ runner.os }}-${{ hashFiles('flake.lock', 'cabal.project', 'cabal.project.release', '*.cabal') }}
-          restore-keys: cabal-${{ runner.os }}-
-
-      # Hackage's package list, so `cabal update` (~20 s) only runs when the
-      # cached one is from an earlier month or older than the index-state
-      # pinned in cabal.project.release. Restoring an older list makes that
-      # update incremental.
-      - name: Hackage package list cache key
-        id: hackage-key
+      # The GHC version comes from flake.lock, the dependency versions from the
+      # index-state in cabal.project.release. Hackage's package list is kept for
+      # a month, or until that index-state changes.
+      - name: Cache keys
+        id: keys
         run: |
           pin=$(grep '^index-state:' cabal.project.release | sha256sum | cut -c1-16)
-          echo "key=hackage-${{ runner.os }}-$(date -u +%Y-%m)-$pin" >> "$GITHUB_OUTPUT"
+          {
+            echo "nix=nix-$RUNNER_OS-${{ hashFiles('flake.lock', 'flake.nix', 'nix/wasm-haskell.nix') }}"
+            echo "cabal=cabal-$RUNNER_OS-${{ hashFiles('flake.lock', 'cabal.project', 'cabal.project.release', '*.cabal') }}"
+            echo "hackage=hackage-$RUNNER_OS-$(date -u +%Y-%m)-$pin"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Restore Hackage package list
-        id: hackage-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ env.CABAL_DIR }}/packages
-          key: ${{ steps.hackage-key.outputs.key }}
-          restore-keys: hackage-${{ runner.os }}-
-
-      # Kept as a GC root, so the cache's garbage collection keeps the toolchain.
-      # So are the flake inputs evaluating the dev shell needs (the others it
-      # uses are in its closure): cached, they aren't fetched again (~7 s).
-      - name: Get the wasm toolchain
+      # Left out of the comparison: files that neither the site nor its
+      # end-to-end test uses.
+      - name: Look for a site built from the same files
+        id: earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          nix develop .#wasm --profile "$RUNNER_TEMP/wasm-shell" --command true
-          mkdir -p "$RUNNER_TEMP/flake-inputs"
-          for input in nixpkgs ghc-wasm-meta; do
-            nix-store --add-root "$RUNNER_TEMP/flake-inputs/$input" --realise \
-              "$(nix eval --impure --raw --expr "(builtins.getFlake \"git+file://$PWD\").inputs.$input.outPath")" > /dev/null
-          done
+          .github/find-results.sh site \
+            --without '*.md' --without editor \
+            --without .hlint.yaml --without .stan.toml \
+            --without test/Acceptance.hs --without test/proofs \
+            --without .github/workflows/test.yaml --without .github/nix-local-builds.sh \
+            --caches ${{ steps.keys.outputs.nix }} ${{ steps.keys.outputs.cabal }} ${{ steps.keys.outputs.hackage }}
 
-      # The end-to-end test's Node and Chromium (~10 s from cache.nixos.org),
-      # fetched in the background while the game builds. Not kept in the cache.
-      - name: Fetch the end-to-end test's browser
-        run: nix build --no-link .#devShells.x86_64-linux.e2e &> "$RUNNER_TEMP/e2e-shell.log" &
-
-      - name: Build dependencies
-        shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
-        run: |
-          if [ "${{ steps.hackage-cache.outputs.cache-hit }}" != true ]; then
-            wasm32-wasi-cabal update
-          fi
-          wasm32-wasi-cabal build --project-file=cabal.project.release --only-dependencies exe:mparkour
-
-      - name: Save Hackage package list
-        if: steps.hackage-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
-        uses: actions/cache/save@v5
+      - name: Build and test the site
+        if: steps.earlier.outputs.run == ''
+        uses: ./.github/actions/build-site
         with:
-          path: ${{ env.CABAL_DIR }}/packages
-          key: ${{ steps.hackage-key.outputs.key }}
-
-      # Saved right after the dependencies are built, so a failing game build does not throw them away.
-      - name: Save cabal store
-        if: steps.cabal-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ env.CABAL_DIR }}/store
-          key: ${{ steps.cabal-cache.outputs.cache-primary-key }}
-
-      - name: Build website
-        shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
-        run: |
-          wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour
-          web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour)" publish
-
-      # Plays the site in headless Chromium (test/e2e/play.mjs) before it is
-      # deployed: from clicking Play through a scripted run of the course.
-      - name: End-to-end test
-        shell: nix develop .#e2e --command bash --noprofile --norc -eo pipefail {0}
-        run: node test/e2e/play.mjs publish
+          nix-key: ${{ steps.keys.outputs.nix }}
+          cabal-key: ${{ steps.keys.outputs.cabal }}
+          hackage-key: ${{ steps.keys.outputs.hackage }}
 
       # A pull request gets the game as one HTML file, to download from the
       # run's summary and open in a browser, with no server.
       - name: Single-file build
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.earlier.outputs.run == ''
         run: nix run .#single-file -- publish "mparkour-pr${{ github.event.number }}.html"
 
       - name: Upload single-file build
         id: single-file
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.earlier.outputs.run == ''
         uses: actions/upload-artifact@v7
         with:
           path: mparkour-pr${{ github.event.number }}.html
           archive: false
+          overwrite: true
 
       - name: Link the single-file build
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.earlier.outputs.run == ''
         run: |
           echo "### [Play this pull request](${{ steps.single-file.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
           echo "Download the HTML file and open it in a browser." >> "$GITHUB_STEP_SUMMARY"
+
+      # Uploaded last, so an earlier run with a site also has the HTML file.
+      - name: Keep the site for later runs
+        if: github.event_name == 'pull_request' && steps.earlier.outputs.run == ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.earlier.outputs.artifact }}
+          path: publish
+          retention-days: 30
+          overwrite: true
+
+      - name: Link the earlier run's single-file build
+        if: github.event_name == 'pull_request' && steps.earlier.outputs.run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ steps.earlier.outputs.run }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts" \
+            --jq '[.artifacts[] | select(.name | endswith(".html"))][0].id')
+          echo "### [Play this pull request]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts/$id)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download the HTML file and open it in a browser." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download the earlier run's site
+        if: github.event_name != 'pull_request' && steps.earlier.outputs.run != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.earlier.outputs.artifact }}
+          path: publish
+          run-id: ${{ steps.earlier.outputs.run }}
+          github-token: ${{ github.token }}
 
       - name: Upload artifact
         if: github.event_name != 'pull_request'
