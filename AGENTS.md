@@ -331,6 +331,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - Checkpoint: a flat circle on the ground, radius per checkpoint (2.8 m on the main course). It counts only
   when you land on the ground inside it, not while passing above it. It is drawn as the circle plus a short
   cylinder wall whose colour fades upward to 10% opacity. [USER]
+- Reaching a checkpoint resets the GA cooldown at once. A GA still active then ends without a cooldown. [USER]
 - GA limit per section: each checkpoint sets how many GAs the section after it allows: a number (1 by
   default, which about 95% of levels use) or unlimited. Respawning refills it. [USER]
 - One crystal per player, the only GA target. The level lists the places it can be, each with the checkpoint
@@ -397,8 +398,8 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - Wand sway: the wand is heavy and held in a hand. It lags a little when the player speeds up, stops, lands or
   turns, and settles slowly without swinging.
 - Sounds, low-fi: ground hit, footsteps while walking on the ground, a GA sound (a choir), a pleasant
-  glide sound (a looping choir that pauses between glides), checkpoint reached (the choir backwards, let
-  go as a singing bowl), a choir when the course is finished, one note of the choir on a bhop, and a
+  glide sound (a looping choir that pauses between glides), checkpoint reached (a short, crisp strike
+  of a singing bowl with a note of the choir in it), a choir when the course is finished, one note of the choir on a bhop, and a
   crow caw on orb pickup. The GA sound follows the GA bar: it swells while the bar fills and blooms into
   a steady chord when it is full. When GA ends without a launch it trails off, sinking in pitch. A
   slingshot or superjump ends it upwards with a burst of the choir, a bigger and brighter one at full

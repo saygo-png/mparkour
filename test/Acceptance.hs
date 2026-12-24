@@ -81,6 +81,7 @@ scenes course =
   , testCase "no_superjump_after_releasing_ga" noSuperjumpAfterRelease
   , testCase "superjump_vs_upward_sling" superjumpBeatsSling
   , testCase "ga_limit" gaLimit
+  , testCase "checkpoint_resets_cooldown" checkpointResetsCooldown
   , testCase "respawn_key" respawnKey
   , testCase "free_mode_after_finish" freeMode
   , testCase "free_mode_crystals" freeModeCrystals
@@ -517,6 +518,20 @@ gaLimit = do
       refresh = Orb{orbCentre = V3 0 4 (-9), orbRadius = 1.5, orbKind = Refresh}
   assertEqual "one GA without a refresh" 1 (gas (mk []))
   assertEqual "a second GA after a refresh" 2 (gas (mk [refresh]))
+
+-- | Reaching a checkpoint resets the GA cooldown, also for a GA that is still
+-- active when it lands there.
+checkpointResetsCooldown :: Assertion
+checkpointResetsCooldown = do
+  let level = scene [floorAt Ground 0] [V3 0 1.5 (-12)] [0, V3 0 0 (-9), V3 0 0 (-60)]
+      states releases = run level (lookAt 100 0 3 (Press GA) : releases) 2
+      reached s = [(a, b) | (a, b) <- zip s (drop 1 s), b.checkpoint > a.checkpoint]
+      held = states []
+      released = states [lookAt 400 0 3 (Release GA)]
+  assertEqual "reached during the GA" [True] [isJust b.ga | (_, b) <- reached held]
+  assertBool "the GA ended" (isNothing (last held).ga)
+  assertEqual "no cooldown after it" 0 (maximum [b.cooldown | b <- held, isNothing b.ga])
+  assertEqual "reached on cooldown" [(True, 0)] [(a.cooldown > 0, b.cooldown) | (a, b) <- reached released]
 
 -- | Walking out of the checkpoint circle onto the ground is a death.
 groundRespawns :: Assertion

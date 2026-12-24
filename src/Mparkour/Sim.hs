@@ -110,6 +110,7 @@ data PlayerState = PlayerState
   -- ^ How fast 'height' changed this tick (m/s).
   , ga :: Maybe Ga
   , cooldown :: Double
+  -- ^ Time until the next GA (s). It stands still while GA is active.
   , launchHeld :: Bool
   -- ^ Still holding GA since the launch: no air drain until release or landing.
   , bhopStored :: Bool
@@ -346,7 +347,6 @@ launch v p =
   p
     { vel = v
     , ga = Nothing
-    , cooldown = gaCooldown
     , launchHeld = Set.member GA p.held
     , grounded = False
     , slipping = False
@@ -413,9 +413,7 @@ updateGa level p = case p.ga of
 
 -- | Ends an active GA. The player keeps their velocity.
 endGa :: PlayerState -> PlayerState
-endGa p
-  | isJust p.ga = p{ga = Nothing, cooldown = gaCooldown}
-  | otherwise = p
+endGa p = p{ga = Nothing}
 
 fly :: Level -> Ga -> PlayerState -> PlayerState
 fly level g p
@@ -467,6 +465,7 @@ startGa c crystal p =
             , gaVel = p.vel
             , gaCarry = p.heightVel
             }
+    , cooldown = gaCooldown
     , gaArmed = False
     , gaLeft = addUses (-1) p.gaLeft
     , launchHeld = False
@@ -586,7 +585,7 @@ triggers level onGround p
     takeOrb q (i, o)
       | Set.member i q.collected || not (capsuleOverlapsSphere cap o.orbCentre o.orbRadius) = q
       | otherwise = case o.orbKind of
-          Refresh -> q{collected = Set.insert i q.collected, cooldown = 0, gaLeft = addUses 1 q.gaLeft}
+          Refresh -> q{collected = Set.insert i q.collected, cooldown = if isJust q.ga then q.cooldown else 0, gaLeft = addUses 1 q.gaLeft}
           RequiredFor _ -> q{collected = Set.insert i q.collected}
     requiredFor q = orbsWhere (== RequiredFor (q.checkpoint + 1)) level
     missingOrbs q
@@ -603,6 +602,7 @@ triggers level onGround p
       , requiredFor q `Set.isSubsetOf` q.collected =
           q
             { checkpoint = next
+            , cooldown = 0
             , gaLeft = if finishing then Unlimited else cp.cpGa
             , collected = Set.intersection (orbsWhere laterRequirement level) q.collected
             , finishedAt = if finishing then Just q.ticks else q.finishedAt
