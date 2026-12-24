@@ -11,12 +11,14 @@ module Model (
   startInfinite,
   mapsInOrder,
   changeMap,
+  takeInput,
   stepFrame,
   levelOf,
   gliding,
 ) where
 
 import Data.Bifunctor (first)
+import Data.Function (on)
 import Data.List (partition, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map (Map)
@@ -90,6 +92,8 @@ data Page
     Rebinding Command
   | -- | The settings, asking whether to reset them.
     ConfirmReset
+  | -- | None: playing starts once the browser locks the pointer.
+    Starting
   deriving stock (Eq)
 
 -- | The course being played, numbered per load (levels can't be compared).
@@ -107,6 +111,10 @@ data GameMap = GameMap
   , runs :: [Double]
   -- ^ The times of the completed runs in seconds, newest first.
   }
+
+-- | Whether the menu shows them the same (levels can't be compared).
+instance Eq GameMap where
+  (==) = (==) `on` \g -> (g.file, g.mapLevel.levelName, g.mapLevel.description, g.mapLevel.difficulty, g.runs)
 
 -- | The easiest first.
 mapsInOrder :: Model -> [GameMap]
@@ -205,13 +213,18 @@ stepFrame t raws (camYaw, camPitch) m0 =
       }
   where
     frameMs = maybe 0 (t -) m0.lastFrame
-    m1 = foldl' handle m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock} raws
+    m1 = takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
+
+-- | What the input until a time does, before the ticks that it is for.
+takeInput :: Double -> [Raw] -> Model -> Model
+takeInput t raws m0 = foldl' handle m0 raws
+  where
     -- An event's time on the run clock; never in a tick that already ran.
     runTime m r = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
     handle m r = case r.rawKind of
       LockChanged True -> m{playing = True, started = True, page = MainMenu}
       LockChanged False ->
-        m{playing = False, pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch (Release a) | a <- Set.toList m.cur.held]}
+        m{playing = False, page = if m.page == Starting then MainMenu else m.page, pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch (Release a) | a <- Set.toList m.cur.held]}
       Restarted -> restart m
       Captured chord -> m{page = Settings, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
       RawEvent k

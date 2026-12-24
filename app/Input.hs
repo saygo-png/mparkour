@@ -14,7 +14,7 @@ module Input (
   requestLock,
 ) where
 
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (forkIO, threadDelay)
 import Control.Exception (evaluate)
 import Control.Monad (unless, void, when)
 import Data.IORef
@@ -277,19 +277,25 @@ requestLock (Input ref) = do
       canFullscreen <- not <$> isUndefined (root ! "requestFullscreen")
       when canFullscreen $
         (forget =<< call root "requestFullscreen" . (: []) =<< object ["navigationUI" := ("hide" :: MisoString)]) `orElse` pure ()
-    else lockPointer
+    else lockPointer (Input ref)
 
 -- | Asks for raw movement where available. Linux browsers turn
 -- @unadjustedMovement@ down, and a retry comes too late, so Linux asks without it.
 -- Chromium refuses for 1.25 s after Escape, so a refused lock is asked for again.
-lockPointer :: IO ()
-lockPointer = do
+-- Without a lock in the end, playing stops before it started.
+lockPointer :: Input -> IO ()
+lockPointer (Input ref) = do
   body <- jsg "document" ! "body"
   linux <- onLinux
   let request options = void . evaluate =<< await =<< call body "requestPointerLock" options
       raw = request . pure =<< object ["unadjustedMovement" := True]
       attempt = if linux then request [] else raw `orElse` request []
-  background (attempt `orElse` (threadDelay 1300000 >> attempt))
+  void . forkIO $ do
+    (attempt `orElse` (threadDelay 1300000 >> attempt)) `orElse` pure ()
+    threadDelay 200000
+    isLocked <- pointerLocked
+    t <- performanceNow
+    unless isLocked $ modifyIORef' ref (setPlaying t False)
 
 onLinux :: IO Bool
 onLinux = do

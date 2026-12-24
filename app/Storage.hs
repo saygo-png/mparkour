@@ -44,10 +44,10 @@ data Options = Options
   }
   deriving stock (Eq)
 
--- | '==', but at once for options that weren't touched: those are the same object in memory.
--- Comparing all the bindings and colours in every frame takes longer than a tick of the sim.
-same :: Options -> Options -> Bool
-same a b = isTrue# (reallyUnsafePtrEquality# a b) || a == b
+-- | '==', but at once for what wasn't touched: that is the same object in memory. Comparing
+-- all the bindings and colours in every frame takes longer than a tick of the sim.
+same :: (Eq a) => a -> a -> Bool
+same !a !b = isTrue# (reallyUnsafePtrEquality# a b) || a == b
 
 -- | What everything is until the player sets it, and after a reset, on a phone or not.
 defaultOptions :: Bool -> Options

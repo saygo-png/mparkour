@@ -12,28 +12,28 @@ module Main (main) where
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, catch)
-import Control.Monad (forM_, unless, when)
+import Control.Monad (forM_, unless, void, when)
 import Data.Char (toLower)
 import Data.IORef
 import Data.List.NonEmpty (nonEmpty)
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Input (Input)
 import Input qualified
-import Miso (DOMRef, Effect, Phase (BUBBLE), Sub, View, component, defaultEvents, put, rAFSub, startApp, sync)
+import Miso (Component, DOMRef, Effect, Phase (BUBBLE), Sink, Sub, component, defaultEvents, put, rAFSub, startApp, sync_, (+>))
 import Miso qualified
 import Miso.Canvas qualified as Canvas
-import Miso.DSL (fromJSValUnchecked, jsg, setField, (!))
+import Miso.DSL (asyncCallback, fromJSValUnchecked, jsg, setField, (!))
 import Miso.Html.Element (div_)
-import Miso.Html.Property (class_, id_)
+import Miso.Html.Property (id_)
 import Miso.String (MisoString, fromMisoString, ms)
 import Miso.String qualified
 import Model
 import Mparkour.Config (tickDt)
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
-import Mparkour.Scheme (colourOf, toHex)
+import Mparkour.Scheme (Scheme, colourOf, toHex)
 import Mparkour.Sim
 import Render qualified
 import Sound qualified
@@ -50,29 +50,64 @@ data Game = Game
   , audio :: Sound.Audio
   , scene :: IORef (Maybe Render.Scene3D)
   -- ^ Once the canvas is there.
+  , shown :: IORef (Map Part (Sink Msg, Screen))
+  -- ^ How to show each part of the page, and what it shows now.
+  , planned :: IORef [IO ()]
+  -- ^ What the next frames do instead of moving and drawing the game.
   }
 
 -- | The game's own model changes in every frame, so it is kept here, not in miso.
 update :: Game -> Msg -> Effect () () Screen Msg
 update game = \case
-  Show m -> put (screenOf m)
-  Play f -> sync (Show . fst <$> (startSound >> Input.requestLock game.input >> change game (\m -> (f m, ()))))
-  Change f -> sync (Show . fst <$> change game (\m -> (f m, ())))
+  Show screen -> put screen
+  Play f -> sync_ (startSound >> Input.requestLock game.input >> respond game (\m -> m{page = Starting}) >> modifyIORef' game.planned (<> [void (change game ((,()) . f))]))
+  Change f -> sync_ (respond game f)
   where
     startSound = Sound.resume game.audio >> readIORef game.model >>= Sound.setVolume game.audio . (.options.volume)
+
+-- | Changes the game and shows it on the page in the next frame. That frame is only for the
+-- page: a new course or colorscheme takes long to make and draw.
+respond :: Game -> (Model -> Model) -> IO ()
+respond game f = do
+  t <- Web.performanceNow
+  raws <- Input.drain game.input t
+  _ <- change game (\m -> (takeInput t raws (f m), ()))
+  modifyIORef' game.planned (\planned -> if null planned then [pure ()] else planned)
+  showParts game =<< changedParts game (< Backdrop)
+
+-- | Which of these parts of the page don't show the game as it is now.
+changedParts :: Game -> (Part -> Bool) -> IO [Part]
+changedParts game which = do
+  m <- readIORef game.model
+  Map.keys . Map.filterWithKey (\part (_, screen) -> which part && screen /= screenOf part m) <$> readIORef game.shown
+
+showParts :: Game -> [Part] -> IO ()
+showParts game parts = do
+  m <- readIORef game.model
+  shown <- readIORef game.shown
+  forM_ parts $ \part -> forM_ (Map.lookup part shown) $ \(sink, _) -> do
+    let screen = screenOf part m
+    modifyIORef' game.shown (Map.insert part (sink, screen))
+    sink (Show screen)
 
 -- | Runs and draws the game in every frame, right in the browser's callback. As a
 -- message to 'update' it would come late: miso handles those one after another, and
 -- waits for the next frame whenever it draws the page.
 gameLoop :: Game -> Sub Screen Msg
-gameLoop game sink misoModel = do
-  shown <- newIORef . screenOf =<< readIORef game.model
+gameLoop game _ misoModel = do
+  -- Miso's thread only wakes up at once in an async callback. Told by the browser's
+  -- frame callback itself, it would sleep until the next garbage collection, for dozens of frames.
+  showNow <- asyncCallback $ showParts game =<< changedParts game (const True)
+  -- After the listener in "Input".
+  onLock <- asyncCallback $ respond game id >> (showParts game =<< changedParts game (const True))
+  Web.keepForever onLock
+  Web.call_ (jsg "document") "addEventListener" ("pointerlockchange" :: MisoString, onLock)
   let everyFrame t = do
-        nextFrame game t `catch` \(e :: SomeException) -> Miso.consoleError (ms (show e))
-        before <- readIORef shown
-        now <- screenOf <$> readIORef game.model
-        when (now /= before) $ sink (Show now.game)
-        writeIORef shown now
+        planned <- readIORef game.planned
+        modifyIORef' game.planned (drop 1)
+        fromMaybe (nextFrame game t) (listToMaybe planned) `catch` \(e :: SomeException) -> Miso.consoleError (ms (show e))
+        changed <- if null planned then changedParts game (const True) else pure []
+        unless (null changed) $ Web.call_ (jsg "window") "queueMicrotask" [showNow]
   rAFSub id everyFrame misoModel
 
 nextFrame :: Game -> Double -> IO ()
@@ -96,7 +131,7 @@ change game f = do
   let (m, result) = f before
   writeIORef game.model $! m
   unless (m.options `same` before.options) $ applyOptions game.input m.options >> Sound.setVolume game.audio m.options.volume >> Storage.saveOptions m.options
-  when (isNothing before.cur.finishedAt && isJust m.cur.finishedAt) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.saveRuns g.file g.runs
+  unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.saveRuns g.file g.runs
   when (m.bestScore /= before.bestScore) $ Storage.saveBest m.bestScore
   when (m.page /= before.page) $ case m.page of
     Rebinding _ -> Input.captureKeys game.input
@@ -109,15 +144,20 @@ applyOptions input o = do
   style <- jsg "document" ! ("documentElement" :: MisoString) ! ("style" :: MisoString)
   forM_ (schemeOf o) $ \(role, colour) -> Web.call_ style "setProperty" (ms ("--" <> map toLower (show role)), ms (toHex colour))
 
-viewScreen :: Game -> Screen -> View () () Screen Msg
-viewScreen game screen = div_ [class_ "game"] (Canvas.canvas_ [id_ "view", Miso.key_ (ms (show scheme))] initScene pure : viewHud screen)
+-- | A part of the page, with its parts.
+pagePart :: Game -> Model -> Part -> Component () () Screen Msg
+pagePart game start part = (component screen (update game) view){Miso.subs = [\sink _ -> modifyIORef' game.shown (Map.insert part (sink, screen))]}
   where
-    initScene :: DOMRef -> IO ()
-    initScene dom = do
+    screen = screenOf part start
+    view now
+      | part == Backdrop = div_ [] [canvas (schemeOf now.game.options)]
+      | otherwise = viewPart (\inner -> ms (show inner) +> pagePart game start inner) now
+    -- With a key, so that another scheme gets a new canvas with a new scene.
+    canvas scheme = Canvas.canvas_ [id_ "view", Miso.key_ (ms (show scheme))] (initScene scheme) pure
+    initScene :: Scheme -> DOMRef -> IO ()
+    initScene scheme dom = do
       mapM_ Render.close =<< readIORef game.scene
       writeIORef game.scene . Just =<< Render.setup (colourOf scheme) dom
-    -- As the canvas's key, so that another scheme gets a new canvas with a new scene.
-    scheme = schemeOf screen.game.options
 
 frame :: Model -> Render.Frame
 frame m =
@@ -160,12 +200,13 @@ main = do
       let start = initialModel gameMaps phone options seed bestScore
       model <- newIORef start
       scene <- newIORef Nothing
-      let game = Game{model, input, audio, scene}
+      shown <- newIORef Map.empty
+      planned <- newIORef []
+      let game = Game{model, input, audio, scene, shown, planned}
+          page = pagePart game start WholePage
       startApp
         (Map.insert "input" BUBBLE defaultEvents)
-        (component (screenOf start) (update game) (viewScreen game))
-          { Miso.subs = gameLoop game : [watchMap game (Map.fromList [(l.gameMap.file, l.source) | l <- maps]) | any (.dev) maps]
-          }
+        page{Miso.subs = page.subs ++ gameLoop game : [watchMap game (Map.fromList [(l.gameMap.file, l.source) | l <- maps]) | any (.dev) maps]}
     _none -> failure "The site has no maps."
   where
     failure (msg :: MisoString) = do
