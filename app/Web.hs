@@ -14,6 +14,8 @@ module Web (
   performanceNow,
   windowSize,
   currentTime,
+  movement,
+  timeStamp,
 
   -- * The page
   setText,
@@ -64,6 +66,14 @@ windowSize = (,) <$> jsWidth <*> jsHeight
 -- | The clock of an audio context, in seconds.
 currentTime :: JSVal -> IO Double
 currentTime = jsCurrentTime
+
+-- | How far a mouse event moved: @movementX@ and @movementY@.
+movement :: JSVal -> IO (Double, Double)
+movement e = (,) <$> jsMovementX e <*> jsMovementY e
+
+-- | An event's @timeStamp@, in ms.
+timeStamp :: JSVal -> IO Double
+timeStamp = jsTimeStamp
 
 -- | @new globalThis[name](...args)@.
 new :: (ToArgs args) => MisoString -> args -> IO JSVal
@@ -129,12 +139,15 @@ setAttribute name attribute value = do
   v <- toJSVal value
   jsSetAttribute n a v
 
--- What runs every frame is one call from wasm to JS each, as in "Three".
+-- What runs in every frame or mouse event is one call from wasm to JS each, as in "Three".
 #ifdef wasm32_HOST_ARCH
 foreign import javascript unsafe "performance.now()" jsNow :: IO Double
 foreign import javascript unsafe "window.innerWidth" jsWidth :: IO Int
 foreign import javascript unsafe "window.innerHeight" jsHeight :: IO Int
 foreign import javascript unsafe "$1.currentTime" jsCurrentTime :: JSVal -> IO Double
+foreign import javascript unsafe "$1.movementX" jsMovementX :: JSVal -> IO Double
+foreign import javascript unsafe "$1.movementY" jsMovementY :: JSVal -> IO Double
+foreign import javascript unsafe "$1.timeStamp" jsTimeStamp :: JSVal -> IO Double
 foreign import javascript unsafe "const e = document.getElementById($1); if (e && e.textContent !== $2) e.textContent = $2;" jsSetText :: JSVal -> JSVal -> IO ()
 foreign import javascript unsafe "const e = document.getElementById($1); if (e && e.getAttribute($2) !== $3) e.setAttribute($2, $3);" jsSetAttribute :: JSVal -> JSVal -> JSVal -> IO ()
 #else
@@ -146,8 +159,11 @@ jsWidth, jsHeight :: IO Int
 jsWidth = pure 0
 jsHeight = pure 0
 
-jsCurrentTime :: JSVal -> IO Double
+jsCurrentTime, jsMovementX, jsMovementY, jsTimeStamp :: JSVal -> IO Double
 jsCurrentTime _ = pure 0
+jsMovementX _ = pure 0
+jsMovementY _ = pure 0
+jsTimeStamp _ = pure 0
 
 jsSetText :: JSVal -> JSVal -> IO ()
 jsSetText _ _ = pure ()
