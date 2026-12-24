@@ -13,7 +13,7 @@ module Render (
   draw,
 ) where
 
-import Control.Monad (forM, forM_, mfilter, unless, when)
+import Control.Monad (forM, forM_, unless, when)
 import Data.Char (toLower)
 import Data.IORef
 import Data.List (isPrefixOf)
@@ -1042,9 +1042,11 @@ draw s f = do
   unless (isJust was.settled && was.settled == now.settled) $ sequence_ (zipWith3 dissolve lv.dissolves was.dissolvesHere now.dissolvesHere)
   drawCheckpoint s f was now
   drawCrystals lv f was now
-  forM_ (mfilter ((< 2) . snd) f.bhop) $ \(ground, since) ->
+  case f.bhop of
     -- It keeps up with the player, who would outrun it.
-    uncurry (runWave s.bhopWave (withY ground f.eye)) (bhopWaveAt since)
+    Just (ground, since) | since < 2 -> uncurry (runWave s.bhopWave (withY ground f.eye)) (bhopWaveAt since)
+    -- A reset can end it early.
+    _other -> setVisible (fst s.bhopWave) False
   drawWand s.wand f now
   drawLeaf s.leaf f now.leafNow
   drawBeam s.beam (onWand f now.hand tip.point) f.beamed
