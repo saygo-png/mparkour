@@ -71,7 +71,7 @@ keeps your schemes.
 | `app/Model.hs` | The game around the sim as pure functions: the run clock, the menu's page, the options, loading a course. |
 | `app/View.hs` | The HUD, the menu and the touch buttons. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
-| `app/Sound.hs` | Low-fi sound effects with WebAudio, from samples and oscillators. |
+| `app/Sound.hs` | Sound effects with WebAudio, from samples and oscillators. |
 | `app/Storage.hs` | The options, best times and colorschemes in the browser's storage. |
 | `app/FrameStats.hs` | The numbers of the frame timing display. |
 | `app/Render.hs` | The three.js scene, built from the same polygons the physics uses. |
@@ -231,19 +231,16 @@ web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.rel
 
 - [Crow Caw](https://opengameart.org/content/crow-caw) by zeroisnotnull
   (CC0), the orb pickup sound: `web/sounds/crow_caw.wav`.
-- [soft-foot-steps-gravel-leaves-dirt-pavement.wav](https://freesound.org/people/newagesoup/sounds/342475/)
-  by newagesoup ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), the
-  footsteps: `web/sounds/footsteps.wav`. Changed: cut into five separate steps,
-  evened out in volume, and converted to 16-bit mono.
 - [Lun.wav](https://freesound.org/people/HuntersCrossbow/sounds/156058/) by
   HuntersCrossbow ([CC BY-NC 3.0](https://creativecommons.org/licenses/by-nc/3.0/),
   so not for commercial use), the sound of finishing the course:
   `web/sounds/lun.mp3`. Changed: converted to MP3.
 - [Symphonic Choir Arpeggio - I - Variation II](https://freesound.org/people/GregorQuendel/sounds/685055/)
   by GregorQuendel ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/),
-  so not for commercial use), the GA, launch and bhop sounds:
-  `web/sounds/ga.wav`, `web/sounds/launch.wav`, `web/sounds/launch_full.wav`
-  and `web/sounds/bhop.wav`. Changed: the opening is
+  so not for commercial use), the GA, launch and bhop sounds
+  and the hint of a choir in the footsteps:
+  `web/sounds/ga.wav`, `web/sounds/launch.wav`, `web/sounds/launch_full.wav`,
+  `web/sounds/bhop.wav` and `web/sounds/footsteps.wav`. Changed: the opening is
   evened out into a smooth swell, and short pieces are overlapped into chords, some
   of them an octave or two up or down. The bhop sound is a single note.
 - [jouhikko.wav](https://freesound.org/people/jurpobiltema/sounds/194582/) by

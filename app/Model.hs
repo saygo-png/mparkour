@@ -255,8 +255,7 @@ soundsOf :: PlayerState -> PlayerState -> [Sound]
 soundsOf before after
   | after.deaths > before.deaths = [Death]
   | otherwise =
-      [Land (negate before.vel.y) | not before.grounded, after.grounded, before.vel.y < -1]
-        ++ [Launch g.gaCharge | isNothing after.ga, after.launchHeld, Just g <- [before.ga]]
+      [Launch g.gaCharge | isNothing after.ga, after.launchHeld, Just g <- [before.ga]]
         ++ [Bhop | bhopped before after]
         ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
         ++ [if isJust after.finishedAt then CourseFinished else CheckpointReached | after.checkpoint > before.checkpoint]
@@ -272,7 +271,7 @@ walk walked p
   where
     speed = norm (horizontal p.vel)
     walked' = walked + speed * tickDt
-    (stride, volume) = if p.crouched then (1.5, 0.15) else (2, 0.3)
+    (stride, volume) = if p.crouched then (1.5, 0.03) else (2, 0.06)
 
 gliding :: PlayerState -> Bool
 gliding p = Set.member Jump p.held && not p.grounded && isNothing p.ga && p.vel.y <= 1e-6 - glideFallSpeed

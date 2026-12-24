@@ -1,7 +1,7 @@
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Low-fi WebAudio sound effects, plus recorded ones.
+-- | Sound effects with WebAudio, mostly from samples.
 module Sound (
   Sound (..),
   Audio,
@@ -19,17 +19,16 @@ import Data.IORef
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
-import Miso.DSL (JSVal, jsg, setField, toJSVal, (!))
+import Miso.DSL (JSVal, jsg, setField, (!))
 import Miso.String (MisoString)
 import Mparkour.Config (chargeRate)
-import System.Random (mkStdGen, randomRIO, randomRs)
+import System.Random (randomRIO)
 import Web hiding (new)
 import Web qualified
 
 data Sound
-  = -- | Hitting the ground, with the impact speed (m/s).
-    Land Double
-  | -- | A step on the ground, with its volume (web/sounds/footsteps.wav, CC BY 4.0 by newagesoup).
+  = -- | A step on the ground, as if on clouds, with its volume (web/sounds/footsteps.wav,
+    -- its choir CC BY-NC 4.0 by GregorQuendel).
     Footstep Double
   | -- | A slingshot or superjump, with its charge (web/sounds/launch.wav, and
     -- launch_full.wav for a full bar, CC BY-NC 4.0 by GregorQuendel).
@@ -52,7 +51,6 @@ newtype Audio = Audio (IORef (Maybe Synth))
 data Synth = Synth
   { ctx :: JSVal
   , master :: JSVal
-  , noise :: JSVal
   , samples :: IORef (Map Sample JSVal)
   -- ^ The recorded sounds that have loaded.
   , flight :: IORef (Maybe Flight)
@@ -116,7 +114,6 @@ makeSynth = do
   ctx <- Web.new "AudioContext" ()
   master <- gainNode ctx 0.5
   connect master =<< ctx ! "destination"
-  noise <- noiseBuffer ctx
   samples <- newIORef Map.empty
   forM_ sampleFiles $ \(sample, file) -> background $ do
     response <- await =<< call (jsg "window") "fetch" ["sounds/" <> file]
@@ -126,13 +123,13 @@ makeSynth = do
       -- `await` is lazy: without `evaluate`, playing a sound too early would wait for it, and stop the game.
       loaded <- evaluate =<< await =<< call ctx "decodeAudioData" [bytes]
       modifyIORef' samples (Map.insert sample loaded)
-  Synth ctx master noise samples <$> newIORef Nothing <*> newIORef (Silent 0)
+  Synth ctx master samples <$> newIORef Nothing <*> newIORef (Silent 0)
 
 stepCount :: Int
-stepCount = 5
+stepCount = 8
 
 stepLength :: Double
-stepLength = 0.4
+stepLength = 0.8
 
 -- * Sounds
 
@@ -140,10 +137,6 @@ play :: Audio -> Sound -> IO ()
 play (Audio ref) sound = readIORef ref >>= mapM_ go
   where
     go s = case sound of
-      Land speed -> do
-        let k = min 1 (speed / 14)
-        tone s "sine" 140 45 0.12 (0.25 + 0.45 * k)
-        noiseBurst s (0.08 + 0.08 * k) (500 + 1500 * k) (0.15 + 0.35 * k)
       Footstep volume -> withSample s Steps $ \buf -> do
         -- A random step at a random pitch, so that walking doesn't sound like a loop.
         i <- randomRIO (0, stepCount - 1)
@@ -324,7 +317,7 @@ fade volume t to seconds = do
   call_ volume "setValueAtTime" (current :: Double, t)
   call_ volume "linearRampToValueAtTime" (to, t + seconds)
 
--- | Quick attack to a peak, then exponential decay: the shape of every effect.
+-- | Quick attack to a peak, then exponential decay: the shape of a tone.
 envelope :: JSVal -> Double -> Double -> Double -> Double -> IO ()
 envelope g t attack decay peak = do
   v <- g ! "gain"
@@ -347,30 +340,3 @@ tone s wave f0 f1 dur peak = do
   connect g s.master
   call_ o "start" [t]
   call_ o "stop" [t + dur + 0.05]
-
--- | Filtered noise: length (s), low-pass cutoff (Hz), peak volume.
-noiseBurst :: Synth -> Double -> Double -> Double -> IO ()
-noiseBurst s dur cutoff peak = do
-  t <- now s
-  src <- call s.ctx "createBufferSource" ()
-  setField src "buffer" s.noise
-  filt <- call s.ctx "createBiquadFilter" ()
-  setField filt "type" ("lowpass" :: MisoString)
-  setParam filt "frequency" cutoff
-  g <- gainNode s.ctx 0
-  envelope g t 0.003 dur peak
-  connect src filt
-  connect filt g
-  connect g s.master
-  call_ src "start" (t, 0.8 * ((t * 7.3) `mod'` 1), dur)
-
--- | One second of crunchy sample-and-hold noise.
-noiseBuffer :: JSVal -> IO JSVal
-noiseBuffer ctx = do
-  rate <- get ctx "sampleRate"
-  let n = round (rate :: Double) :: Int
-      held = take n (concatMap (replicate 6) (randomRs (-1, 1 :: Double) (mkStdGen 1)))
-  buf <- call ctx "createBuffer" (1 :: Int, n, rate)
-  samples <- Web.new "Float32Array" . (: []) =<< toJSVal held
-  call_ buf "copyToChannel" (samples, 0 :: Int)
-  pure buf
