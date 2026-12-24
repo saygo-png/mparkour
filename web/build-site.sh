@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts the site together in OUT: index.html, the game's wasm with its JS half,
-# and the JS libraries the page loads. Used by nix/site.nix and by CI
-# (.github/workflows/deploy.yaml).
+# the maps, and the JS libraries the page loads. Used by nix/site.nix and by CI
+# (.github/workflows/deploy.yaml). web/previews.mjs then adds the maps' previews.
 #
 # Usage: web/build-site.sh GAME.wasm OUT
 # Needs wasm32-wasi-ghc, wasm-opt and esbuild on PATH, and THREE and
@@ -14,22 +14,17 @@ mkdir -p "$out/vendor/three/addons/loaders" "$out/vendor/three/addons/utils" "$o
 cp "$(dirname "$0")/index.html" "$out/index.html"
 # Sound files (credited in README.md).
 cp -r "$(dirname "$0")/sounds" "$out/sounds"
-# Models made in Blender, like the wand (web/models/README.md), and their
-# list: the game asks only for the models it lists, as asking for a missing one
-# is a 404.
+# Models made in Blender, like the wand (web/models/README.md).
 mkdir -p "$out/models"
-models=()
-for f in "$(dirname "$0")"/models/*.glb; do
-  [ -e "$f" ] || continue
-  cp "$f" "$out/models/"
-  models+=("\"$(basename "$f")\"")
-done
-(
-  IFS=,
-  echo "[${models[*]}]"
-) >"$out/models/list.json"
+cp "$(dirname "$0")"/models/*.glb "$out/models" || true
 # The courses (TrenchBroom maps, editor/README.md).
-cp -r "$(dirname "$0")/maps" "$out/maps"
+mkdir -p "$out/maps"
+cp "$(dirname "$0")"/maps/*.map "$out/maps"
+# Lists what is there for the game, as asking for a missing file is a 404.
+for folder in models maps; do
+  files=$(cd "$out/$folder" && printf ',"%s"' *)
+  echo "[${files:1}]" >"$out/$folder/list.json"
+done
 # Makes the game about 40% smaller (20% when compressed), and up to 10% faster.
 wasm-opt -O3 --enable-bulk-memory --enable-reference-types --enable-simd --enable-sign-ext \
   --enable-nontrapping-float-to-int --enable-mutable-globals --enable-multivalue --enable-extended-const \

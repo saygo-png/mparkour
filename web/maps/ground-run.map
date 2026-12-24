@@ -5,6 +5,8 @@
 {
 "classname" "worldspawn"
 "name" "Ground Run"
+"description" "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore."
+"difficulty" "Easy"
 "_tb_mod" "textures"
 // brush 0
 {

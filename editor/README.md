@@ -23,8 +23,8 @@ game, all in `mparkour/`: its game config, entity definitions and textures.
    *Standard* format, and save it in `web/maps/`.
 
 To play while you edit, run `nix run .#dev` in the repository and open
-http://localhost:8000 (`?map=NAME` for `web/maps/NAME.map`). Every save shows up
-in the game within a moment, where you stand. If the map has a mistake, the
+http://localhost:8000. Every save of the map you play shows up in the game within a moment,
+where you stand. To get a new map into the map selection, start `nix run .#dev` again. If the map has a mistake, the
 game says what and on which line, and keeps the last good version.
 
 ## Building a course
@@ -54,7 +54,7 @@ around the brush. A cylinder looks most like them (copy one from
 | `orb_required` (brush) | The same, but it must be collected before a checkpoint counts. | `checkpoint`: the number of the checkpoint it opens. |
 | `crystal` (point) | A place for the crystal, the GA target, with no collision. Its origin is its centre. | `checkpoint` (needed): the number of the checkpoint the section starts at. `orbs`: how many refresh orbs to pick up in that section first (0). |
 | `trigger_kill` (brush) | A kill zone: touching it sends you back. Texture it `mparkour/kill`. | |
-| `worldspawn` | The map itself. | `name`: the course's name. |
+| `worldspawn` | The map itself. | What the map selection shows. `name`: the course's name. `description`: a sentence about it. `difficulty`: a level of the [community's scale](https://mercyparkour.codes/extras), from Beginner to Super Expert. |
 
 There is only one crystal. It moves to the place for the current checkpoint and
 the refresh orbs picked up since, or stays where it was if there is none; the
@@ -62,6 +62,9 @@ other places show in gray and can't be used. In free mode, after the last
 checkpoint, all of them can be used; give a crystal the last checkpoint's
 number to have it only there. Two crystals can't have the same `checkpoint` and
 `orbs`.
+
+**Preview.** The site build draws the picture that the map selection shows, from
+the start toward the second checkpoint. `nix run .#dev` draws it when it starts.
 
 To turn a brush into a checkpoint or an orb, select it and pick the entity
 from the right-click menu (*Create Brush Entity*).
@@ -89,8 +92,8 @@ merged into one mesh.
   each other on screen cost some drawing. A normal course is far from that.
 
 **Checking it.** `cabal test` only checks that every map in `web/maps/`
-loads, so courses there can change freely; play them with `nix run .#dev`. The
-recorded runs in `test/CourseRuns.hs` play `test/maps/test-course.map`, a test
+loads, so the other courses can change freely; play them with `nix run .#dev`. The
+recorded runs in `test/CourseRuns.hs` play `web/maps/test-course.map`, a test
 map that stays as it is.
 
 If TrenchBroom doesn't show the entities, load `editor/mparkour/mparkour.fgd`

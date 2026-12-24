@@ -55,6 +55,8 @@ newInfinite ahead gen = pave 0 Infinite{level, latest = [], paved = Set.empty, a
     level =
       Level
         { levelName = "Infinite"
+        , description = ""
+        , difficulty = Nothing
         , solids = []
         , crystals = []
         , checkpoints = [circle 0 0]

@@ -14,7 +14,7 @@
       # The native GHC the game's package set builds with; the default is
       # haskellPackages', which would mean downloading another GHC.
       inherit (wasmHaskellPackages.buildHaskellPackages) ghc;
-      libraries = p: [p.http-types p.wai p.wai-app-static p.warp];
+      libraries = p: [p.http-types p.text p.wai p.wai-app-static p.warp];
     }
     ./serve.hs;
 in

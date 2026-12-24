@@ -132,7 +132,7 @@
         site = site pkgs (optimizedWasmHaskellPackages pkgs);
         tests = lib.fileset.toSource {
           root = ./test;
-          fileset = lib.fileset.unions [./test/e2e ./test/CourseRuns.hs ./test/maps];
+          fileset = lib.fileset.unions [./test/e2e ./test/CourseRuns.hs];
         };
       };
 
@@ -197,14 +197,10 @@
         ];
       };
 
-      # Node and Playwright with its Chromium, for the end-to-end test:
-      # `node test/e2e/play.mjs SITE_DIR`. CI runs it on the site it deploys.
-      e2e = pkgs.mkShellNoCC {
-        packages = [pkgs.nodejs_latest];
-        NODE_PATH = "${pkgs.playwright-test}/lib/node_modules";
-        PLAYWRIGHT_BROWSERS_PATH = pkgs.playwright-driver.browsers-chromium;
-        PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
-      };
+      # Node and Playwright with its Chromium, for the maps' previews and the
+      # end-to-end test: `node web/previews.mjs SITE_DIR`, `node test/e2e/play.mjs
+      # SITE_DIR`. CI runs both on the site it deploys.
+      e2e = pkgs.mkShellNoCC ({packages = [pkgs.nodejs_latest];} // import ./nix/playwright.nix pkgs);
 
       # Only the wasm toolchain and what packs the site, for building it with
       # wasm32-wasi-cabal and web/build-site.sh. CI uses it

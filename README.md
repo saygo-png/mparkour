@@ -10,7 +10,7 @@ compiled to WebAssembly, drawn with three.js. `AGENTS.md` is the design spec.
 nix run              # build and serve on http://localhost:8000
 nix run . -- 8080    # another port
 nix run .#optimized  # optimized like the deployed build (slower to build)
-nix run .#dev        # in the repository: reloads the map when it changes
+nix run .#dev        # in the repository: reloads the map being played when it changes
 nix flake check      # the acceptance tests, the end-to-end test, hlint, stan and the proofs
 ```
 
@@ -28,6 +28,11 @@ refresh orbs give it back. Reaching a checkpoint resets GA's cooldown. On levels
 the GA meter. Reaching the last checkpoint stops the timer and starts free
 mode: the ground is safe everywhere, deaths stop counting, every crystal
 can be used and GA is unlimited, until you restart the run.
+
+**Maps.** Play opens the map selection: each map's preview, title, difficulty
+(the [community's scale](https://mercyparkour.codes/extras)) and whether you have
+completed it. Clicking a map plays it. Its Details button opens a sidebar with its description, your best time and
+the times of all your completed runs. The browser remembers them.
 
 **Infinite mode.** The menu's other mode is a random course without an end that
 gets harder. The score is the number of checkpoints you reach, and one reset ends
@@ -61,8 +66,7 @@ keeps your schemes.
 | `src/Mparkour/Infinite.hs` | Infinite mode's courses: random sections that get harder, kept only if they can be done. |
 | `src/Mparkour/Reach.hs` | The passability checker: finds a launch that gets through a section. |
 | `src/Mparkour/Clearance.hs` | Its collision maths: whether a whole flight misses a block. |
-| `web/maps/` | The courses, as TrenchBroom maps (`ground-run.map` is the one the game plays). |
-| `test/maps/` | Maps the tests play: `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
+| `web/maps/` | The courses, as TrenchBroom maps, which the map selection shows. The tests play `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
 | `src/Mparkour/Bindings.hs` | Which keys do what: any number of bindings per action, each one or more keys held together. |
 | `src/Mparkour/Scheme.hs` | The colorschemes, and what each of their colours is for. |
@@ -72,7 +76,7 @@ keeps your schemes.
 | `app/View.hs` | The HUD, the menu and the touch buttons. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Sound effects with WebAudio, from samples and oscillators. |
-| `app/Storage.hs` | The options, best times and colorschemes in the browser's storage. |
+| `app/Storage.hs` | The options, completed runs and colorschemes in the browser's storage. |
 | `app/FrameStats.hs` | The numbers of the frame timing display. |
 | `app/Render.hs` | The three.js scene, built from the same polygons the physics uses. |
 | `app/Grain.hs` | The noise shading: the colorscheme's colours mixed by simplex noise that sticks to the surfaces. |
@@ -81,6 +85,7 @@ keeps your schemes.
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
 | `test/proofs/ClearanceProofs.hs` | The Liquid Haskell proof that `Clearance.hs` is right. |
 | `test/e2e/play.mjs` | The end-to-end test: the built site in headless Chromium, from Play through the course runs of `test/CourseRuns.hs`. |
+| `web/previews.mjs` | Has the game draw the picture of each map that the map selection shows, in headless Chromium, when the site is built. |
 | `web/index.html` | Loads three.js and the wasm module, then calls `start` (the game's `main`). |
 | `web/models/` | Models made in Blender (glTF binary), like the wand, `wand.glb`. Optional; see its README for how to export one. |
 
@@ -136,7 +141,7 @@ JavaScript is the loader in `web/index.html`.
 **Tuning.** Constants marked `[measured]` in `Mparkour/Config.hs` come from
 Overwatch Workshop logs of Mercy's movement; the rest are starting values. Change
 them there and run the tests; the `course sections clear` tests fail if a change
-makes the test map `test/maps/test-course.map` impossible.
+makes the test map `web/maps/test-course.map` impossible.
 
 ## Making courses
 
@@ -149,8 +154,8 @@ crystals, orbs).
 
 Run `nix run .#dev` in the repository and open the game: each time you save the
 map in TrenchBroom, the game swaps the new course in where you stand. A map
-that doesn't load shows why on screen, and the last good one stays. Another
-map in `web/maps/` plays with `?map=NAME` (`http://localhost:8000/?map=NAME`).
+that doesn't load shows why on screen, and the last good one stays. A new
+map in `web/maps/` is in the map selection after `nix run .#dev` starts again.
 
 ## Developing
 
@@ -164,7 +169,7 @@ The shell also has `wasm32-wasi-cabal`, for building the wasm by hand
 (`wasm32-wasi-cabal build`).
 
 **The end-to-end test** (`test/e2e/play.mjs`) opens the built site in
-headless Chromium, binds a key in the settings, clicks Play, and plays the scripted course runs with
+headless Chromium, binds a key in the settings, picks the test map, and plays the scripted course runs with
 synthetic input, failing on any page error or a section that doesn't reach
 its checkpoint. The page's clock is paused and moved one frame at a time, so
 slow software WebGL doesn't change the run. `nix flake check` runs it on the
@@ -190,7 +195,7 @@ derivation behind `nix build`).
   optimizes that with binaryen's `wasm-opt`, minifies three.js with esbuild,
   generates `ghc_wasm_jsffi.js` with GHC's post-linker (the JS half of the
   Haskell↔JS calls) and puts both next to `index.html` and the JS libraries.
-  `nix/site.nix` runs it on the Nix-built game.
+  `nix/site.nix` runs it on the Nix-built game, and then `web/previews.mjs`.
 - `nix/package.nix` is what `nix run` starts: `nix/serve.hs`, Warp serving the
   site with caching turned off. Everything in the Nix store is dated 1970, so a browser
   that caches the files never notices a new build.
@@ -229,6 +234,7 @@ To build what CI deploys locally:
 nix develop .#wasm
 wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour
 web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour)" publish
+nix develop .#e2e --command node web/previews.mjs publish
 ```
 
 ## Credits

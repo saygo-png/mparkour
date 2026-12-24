@@ -11,6 +11,7 @@ module Render (
   setup,
   close,
   draw,
+  picture,
 ) where
 
 import Control.Monad (forM, forM_, unless, when)
@@ -839,20 +840,11 @@ makeWand colour = do
   tipAt <- newIORef Tip{point = V3 0 wandLength 0, along = up}
   let wand = Wand{group, wiggle, tip, tipMaterial, tipOverMaterial, tipAt}
   background $ do
-    models <- modelList
+    models <- filesIn "models"
     when ("wand.glb" `elem` models) $
       useModel wand wood main
         `orElse` call_ (jsg "console") "warn" [wandModel <> " didn't load, so the wand is the built-in stick." :: MisoString]
   pure wand
-
--- | The models the site has (listed by web/build-site.sh).
-modelList :: IO [MisoString]
-modelList =
-  ( do
-      response <- await =<< call (jsg "window") "fetch" ["models/list.json" :: MisoString]
-      fromJSValUnchecked =<< await =<< call response "json" ()
-  )
-    `orElse` pure []
 
 -- | A Blender wand (glTF binary), used instead of the fallback stick. It points up
 -- (+Z in Blender); the glow and beam start at the first object named @Tip*@
@@ -1228,6 +1220,15 @@ draw s f = do
   drawLeaf s.leaf f now.leafNow
   drawBeam s.beam (onWand f now.hand tip.point) f.beamed
   Three.render s.renderer s.scene s.camera
+
+-- | Draws the first frame, without the wand and zoomed in, as the data URL of a WebP image.
+picture :: Scene3D -> Frame -> IO MisoString
+picture s f = do
+  setVisible s.wand.group False
+  setField s.camera "zoom" (2 :: Double)
+  draw s f
+  canvas <- toJSVal s.renderer ! "domElement"
+  fromJSValUnchecked =<< call canvas "toDataURL" ("image/webp" :: MisoString, 0.9 :: Double)
 
 resize :: Scene3D -> (Int, Int) -> IO ()
 resize s (w, h) = do
