@@ -38,6 +38,7 @@ main = do
       , testGroup "colorschemes" [testCase name (length s @?= length roles) | (name, s) <- builtIn]
       , sequentialTestGroup "scenes" AllFinish (scenes course)
       , testCase "a crooked wand's tip aims at the target" crookedAim
+      , testCase "rain lands on top" rainLandsOnTop
       , testGroup "infinite mode" infiniteTests
       , testGroup "no_invisible_walls" [testCaseInfo ("x = " <> show x) (noInvisibleWalls course x) | x <- [-10, -7.5 .. 10]]
       ]
@@ -493,6 +494,13 @@ noSlideOnEdge = do
   printf "    after 1 s: x %.6f; after 10 s: x %.6f\n" settled.pos.x final.pos.x
   assertBool "standing on the edge" (final.grounded && final.pos.y > 1.5)
   assertBool "not sliding" (hdist final.pos settled.pos < 1e-9)
+
+rainLandsOnTop :: Assertion
+rainLandsOnTop = do
+  let heights poly = [fst <$> topAt x 1 poly | x <- [-3, 0, 3]]
+  heights (box (V3 0 1 0) (V3 2 1 2)) @?= [Nothing, Just 2, Nothing]
+  let onRamp = topAt 0 1 (ramp (V3 0 1 0) (V3 2 1 2))
+  assertBool (show onRamp) (any (\(height, facing) -> abs (height - 1.5) < 1e-6 && facing.y > 0 && facing.z < 0) onRamp)
 
 -- | Standing still on a slope: no slide either.
 noSlideOnSlope :: Assertion

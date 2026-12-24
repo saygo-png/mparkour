@@ -128,6 +128,9 @@ async function bindGa(page) {
   await page.click("text=Settings", { timeout: 30_000 });
   await page.waitForSelector(".panel");
   const keys = await row.locator(".key").allTextContents();
+  // The rain has been drawn behind the menu until here. It takes software WebGL too long
+  // to draw it in every frame of the runs.
+  await page.locator(".panel .row", { hasText: /^Rain/ }).locator("input").uncheck();
   await page.click("button:text-is('Back')");
   await page.waitForSelector("button:text-is('Play')");
   return keys.join() === "L Shift,R Shift,G";

@@ -17,6 +17,7 @@ module Mparkour.Geometry (
   capsuleContact,
   capsuleOverlapsSphere,
   segmentHitsPoly,
+  topAt,
 ) where
 
 import Control.Monad (guard)
@@ -228,3 +229,19 @@ segmentHitsPoly a b poly
       where
         da = dot f.fNormal a - f.fOffset
         db = dot f.fNormal b - f.fOffset
+
+-- | How high the polyhedron's top is above this x and z, and the way it faces there.
+topAt :: Double -> Double -> Poly -> Maybe (Double, Vec)
+topAt x z poly
+  | x < poly.polyMin.x || x > poly.polyMax.x || z < poly.polyMin.z || z > poly.polyMax.z = Nothing
+  | otherwise = go (1 / 0) up (-(1 / 0)) (toList poly.pFaces)
+  where
+    go top facing bottom [] = if bottom <= top then Just (top, facing) else Nothing
+    go top facing bottom (f : fs)
+      | f.fNormal.y > 1e-6 = if height < top then go height f.fNormal bottom fs else go top facing bottom fs
+      | f.fNormal.y < -1e-6 = go top facing (max bottom height) fs
+      | room < 0 = Nothing
+      | otherwise = go top facing bottom fs
+      where
+        room = f.fOffset - f.fNormal.x * x - f.fNormal.z * z
+        height = room / f.fNormal.y
