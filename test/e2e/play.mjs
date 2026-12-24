@@ -117,19 +117,19 @@ function dispatch({ e, look, codes, sensitivity }) {
 // Binds G to GA in the settings; true if it's there and survives a reload.
 async function bindGa(page) {
   const row = page.locator(".panel .row", { hasText: /^GA/ });
-  await page.click("text=Settings", { timeout: 30_000 });
+  await page.click("button:text-is('Settings')", { timeout: 30_000 });
   await row.locator(".add").click();
   await page.waitForSelector(".capture");
   await page.keyboard.press("KeyG");
   await page.waitForSelector(".capture", { state: "detached" });
   await page.reload();
-  await page.click("text=Settings", { timeout: 30_000 });
-  await page.waitForSelector(".panel");
+  await page.click("button:text-is('Settings')", { timeout: 30_000 });
+  await page.waitForSelector(".panel:visible");
   const keys = await row.locator(".key").allTextContents();
   // The rain has been drawn behind the menu until here. It takes software WebGL too long
   // to draw it in every frame of the runs.
   await page.locator(".panel .row", { hasText: /^Rain/ }).locator("input").uncheck();
-  await page.click("button:text-is('Back')");
+  await page.click("button:text-is('Back'):visible");
   await page.waitForSelector("button:text-is('Play')");
   return keys.join() === "L Shift,R Shift,G";
 }
@@ -223,7 +223,7 @@ async function playSection(page, section, events, look) {
 /* Waits until the menu is there or gone. The browser stamps pointer lock changes with
 the real time, which the page's clock may have to catch up with. */
 async function menuShown(page, shown) {
-  for (let i = 0; i < 100 && (await page.locator(".menu").isVisible()) !== shown; i++) await page.clock.runFor(500);
+  for (let i = 0; i < 100 && ((await page.locator(".menu:visible").count()) > 0) !== shown; i++) await page.clock.runFor(500);
 }
 
 /* Pauses, and goes to the map selection and back; true if it shows the run just
@@ -231,12 +231,12 @@ finished. */
 async function runRemembered(page) {
   await page.evaluate(() => document.exitPointerLock());
   await menuShown(page, true);
-  await page.click("button:text-is('Maps')");
+  await page.click("button:text-is('Maps'):visible");
   await page.clock.runFor(100);
   await page.locator(".map", { hasText: "Test course" }).locator(".info").click();
   await page.clock.runFor(100);
   const shown = await page.locator(".details").textContent();
-  await page.click("button:text-is('Back')");
+  await page.click("button:text-is('Back'):visible");
   await page.clock.runFor(100);
   return /^Test course.*Completed.*Best time: (\d+:[\d.]+)Past runs: \1$/.test(shown);
 }
@@ -246,6 +246,7 @@ ends the run and starts another. */
 async function infiniteRun(page) {
   await page.click("text=Infinite mode");
   await menuShown(page, false);
+  await page.clock.runFor(500);
   const hint = page.locator(".hint");
   if ((await page.locator(".score").textContent()) !== "0" || /You reached/.test(await hint.textContent())) return false;
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" })));
@@ -281,7 +282,7 @@ async function main() {
     else fail("the map selection doesn't show the test map as easy and not completed");
     await card.locator(".start").click();
     const started = await page
-      .waitForFunction(() => document.pointerLockElement && !document.querySelector(".menu"), null, { timeout: 10_000 })
+      .waitForFunction(() => document.pointerLockElement && ![...document.querySelectorAll(".menu")].some((m) => m.checkVisibility()), null, { timeout: 10_000 })
       .then(() => true, () => false);
     if (!started) {
       fail("picking a map doesn't start the game");

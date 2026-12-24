@@ -11,12 +11,14 @@ module Model (
   startInfinite,
   mapsInOrder,
   changeMap,
-  stepFrame,
+  respond,
+  nextFrame,
   levelOf,
   gliding,
 ) where
 
 import Data.Bifunctor (first)
+import Data.Function (on)
 import Data.List (partition, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map (Map)
@@ -78,6 +80,8 @@ data Model = Model
   -- ^ The most checkpoints reached in an infinite run.
   , mapError :: Maybe MisoString
   -- ^ Why the latest map didn't load; the previous course stays.
+  , planned :: [Model -> Model]
+  -- ^ What the next frames do instead of moving and drawing the game.
   }
 
 -- | What the menu shows.
@@ -90,6 +94,8 @@ data Page
     Rebinding Command
   | -- | The settings, asking whether to reset them.
     ConfirmReset
+  | -- | None: playing starts once the browser locks the pointer.
+    Starting
   deriving stock (Eq)
 
 -- | The course being played, numbered per load (levels can't be compared).
@@ -107,6 +113,10 @@ data GameMap = GameMap
   , runs :: [Double]
   -- ^ The times of the completed runs in seconds, newest first.
   }
+
+-- | Whether the menu shows them the same (levels can't be compared).
+instance Eq GameMap where
+  (==) = (==) `on` \g -> (g.file, g.mapLevel.levelName, g.mapLevel.description, g.mapLevel.difficulty, g.runs)
 
 -- | The easiest first.
 mapsInOrder :: Model -> [GameMap]
@@ -143,6 +153,7 @@ initialModel (firstMap :| others) phone options seed bestScore =
     , lastScore = Nothing
     , bestScore
     , mapError = Nothing
+    , planned = []
     }
   where
     level = firstMap.mapLevel
@@ -155,9 +166,9 @@ restart m
   where
     p = newPlayer m.course.level
 
--- | Starts a map from its first checkpoint.
-playMap :: GameMap -> Model -> Model
-playMap g m = restart (setLevel g.mapLevel m{mapName = g.file, infinite = Nothing, mapError = Nothing})
+-- | Starts a map, by its file name, from its first checkpoint.
+playMap :: MisoString -> Model -> Model
+playMap file m = maybe m (\g -> restart (setLevel g.mapLevel m{mapName = file, infinite = Nothing, mapError = Nothing})) (Map.lookup file m.maps)
 
 startInfinite :: Model -> Model
 startInfinite m = (newRun m){lastScore = Nothing}
@@ -191,6 +202,19 @@ changeMap file src m = case parseMap (fromMisoString src) of
 maxTicksPerFrame :: Int
 maxTicksPerFrame = 24
 
+-- | Changes the game on the player's word, at a time and with the input until then. The next
+-- frame is only for the page: a new course or colorscheme takes long to make and draw.
+respond :: Double -> [Raw] -> (Model -> Model) -> Model -> Model
+respond t raws f m0 = m{planned = if null m.planned then [id] else m.planned}
+  where
+    m = takeInput t raws (f m0)
+
+-- | Moves the game on to a frame's time, or does what is planned for the frame.
+nextFrame :: Double -> [Raw] -> (Double, Double) -> Model -> (Model, [Sound])
+nextFrame t raws camera m = case m.planned of
+  f : later -> (takeInput t raws (f m{planned = later}), [])
+  [] -> stepFrame t raws camera m
+
 -- | The game at a frame's time, from the input since the last one and the look now
 -- (yaw and pitch), and the sounds it makes on the way.
 stepFrame :: Double -> [Raw] -> (Double, Double) -> Model -> (Model, [Sound])
@@ -205,13 +229,18 @@ stepFrame t raws (camYaw, camPitch) m0 =
       }
   where
     frameMs = maybe 0 (t -) m0.lastFrame
-    m1 = foldl' handle m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock} raws
+    m1 = takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
+
+-- | What the input until a time does, before the ticks that it is for.
+takeInput :: Double -> [Raw] -> Model -> Model
+takeInput t raws m0 = foldl' handle m0 raws
+  where
     -- An event's time on the run clock; never in a tick that already ran.
     runTime m r = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
     handle m r = case r.rawKind of
       LockChanged True -> m{playing = True, started = True, page = MainMenu}
       LockChanged False ->
-        m{playing = False, pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch (Release a) | a <- Set.toList m.cur.held]}
+        m{playing = False, page = if m.page == Starting then MainMenu else m.page, pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch (Release a) | a <- Set.toList m.cur.held]}
       Restarted -> restart m
       Captured chord -> m{page = Settings, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
       RawEvent k

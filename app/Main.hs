@@ -6,33 +6,29 @@
 -- The courses are the TrenchBroom maps in @maps/@. Under @nix run .#dev@ the one being
 -- played is reloaded when it changes.
 --
--- Each frame moves the "Model" on to the frame's time and draws the state
--- interpolated between the last two ticks.
+-- Each frame is a message to 'update', which moves the "Model" on to the frame's time and draws
+-- the state interpolated between the last two ticks.
 module Main (main) where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (SomeException, catch)
-import Control.Monad (forM_, unless, when)
+import Control.Monad (forM_, unless, void, when)
 import Data.Char (toLower)
-import Data.IORef
 import Data.List (find)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Maybe (fromMaybe, isNothing)
 import Input (Input)
 import Input qualified
-import Miso (DOMRef, Effect, Phase (BUBBLE), Sub, View, component, defaultEvents, put, rAFSub, startApp, sync)
+import Miso (Component, Effect, Phase (BUBBLE), Sub, Topic, View, component, defaultEvents, getContext, modifyContext, publish, put, startAppWithContext, subscribe, sync, sync_, topic, (+>))
 import Miso qualified
-import Miso.Canvas qualified as Canvas
-import Miso.DSL (fromJSValUnchecked, jsg, setField, (!))
-import Miso.Html.Element (div_)
-import Miso.Html.Property (class_, id_)
+import Miso.DSL (Function (..), asyncCallback1, fromJSValUnchecked, jsg, requestAnimationFrame, setField, (!))
+import Miso.FFI (addEventListener)
 import Miso.String (MisoString, fromMisoString, ms)
 import Miso.String qualified
 import Model
 import Mparkour.Config (tickDt)
-import Mparkour.Level
+import Mparkour.Level (Checkpoint (..), Level (..))
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
 import Mparkour.Scheme (colourOf, toHex)
@@ -41,69 +37,118 @@ import Render qualified
 import Sound qualified
 import Storage (Options (..), same, schemeOf)
 import Storage qualified
+import System.IO (fixIO)
 import System.Random (mkStdGen)
 import View
 import Web qualified
 
--- | Everything the game loop works on.
-data Game = Game
-  { model :: IORef Model
-  , input :: Input
-  , audio :: Sound.Audio
-  , scene :: IORef (Maybe Render.Scene3D)
+-- | What the parts of the page share: miso's context. No part uses it in its view, so
+-- changing it draws nothing: a part shows the game as it was when it was told to 'Refresh'.
+data World = World
+  { now :: Model
+  , told :: Model
+  -- ^ The game when the page and the browser were last told about it.
+  , sounds :: [Sound.Sound]
+  -- ^ To play with the next frame.
+  , scene :: Maybe Render.Scene3D
   -- ^ Once the canvas is there.
   }
 
--- | The game's own model changes in every frame, so it is kept here, not in miso.
-update :: Game -> Msg -> Effect () () Screen Msg
-update game = \case
-  Show m -> put (screenOf m)
-  Play f -> sync (Show . fst <$> (startSound >> Input.requestLock game.input >> change game (\m -> (f m, ()))))
-  Change f -> sync (Show . fst <$> change game (\m -> (f m, ())))
+-- | For miso: whether views have to change with it. They never do.
+instance Eq World where
+  _ == _ = True
+
+-- | What the browser gives the game: the input and the sound.
+data Devices = Devices {input :: Input, audio :: Sound.Audio}
+
+-- | Miso may take several messages at once, all with the context from before them. So the
+-- game is only moved on inside of 'modifyContext', and shown by later messages.
+--
+-- Drawing the page keeps miso busy until the next frame, whose message then waits behind what is
+-- left of this one. So the page is only drawn after the newest frame.
+update :: Devices -> MisoString -> (Model -> a) -> Msg -> Effect World () a Msg
+update devices name pick = \case
+  Mounted -> subscribe (if name `elem` ["page", "hud"] then inGame else inMenu) (\() -> Refresh) (const Refresh)
+  Refresh -> getContext >>= put . pick . (.now)
+  Frame t raws camera -> do
+    modifyContext $ \w -> let (m, new) = nextFrame t raws camera w.now in w{now = m, sounds = w.sounds <> new}
+    sync (pure (Draw t))
+  Draw t -> do
+    w <- getContext
+    -- Not for a frame that only did what was planned, nor for one that already has a later one.
+    if w.now.lastFrame == Just t
+      then sync (Drawn t <$> draw devices w) >> modifyContext (\w' -> w'{sounds = []})
+      else sync (pure Tell)
+  Drawn t drawMs -> do
+    w <- getContext
+    modifyContext (\w' -> w'{now = w'.now{drawMs}})
+    when (w.now.lastFrame == Just t) (refresh w)
+  Tell -> getContext >>= refresh
+  NewCanvas scheme dom -> do
+    w <- getContext
+    sync (mapM_ Render.close w.scene >> NewScene <$> Render.setup (colourOf scheme) dom)
+  NewScene scene -> modifyContext (\w -> w{scene = Just scene})
+  Play f -> do
+    w <- getContext
+    sync_ (Sound.resume devices.audio >> Sound.setVolume devices.audio w.now.options.volume >> Input.requestLock devices.input)
+    sync (changed devices (\m -> m{page = Starting, planned = [id, f]}))
+  Change f -> sync (changed devices f)
+  Changed t raws f -> modifyContext (\w -> w{now = respond t raws f w.now}) >> sync (pure Tell)
   where
-    startSound = Sound.resume game.audio >> readIORef game.model >>= Sound.setVolume game.audio . (.options.volume)
+    refresh w = do
+      sync_ (remember devices w.told w.now >> publish inGame () >> unless w.now.playing (publish inMenu ()))
+      modifyContext (\w' -> w'{told = w.now})
 
--- | Runs and draws the game in every frame, right in the browser's callback. As a
--- message to 'update' it would come late: miso handles those one after another, and
--- waits for the next frame whenever it draws the page.
-gameLoop :: Game -> Sub Screen Msg
-gameLoop game sink misoModel = do
-  shown <- newIORef . screenOf =<< readIORef game.model
-  let everyFrame t = do
-        nextFrame game t `catch` \(e :: SomeException) -> Miso.consoleError (ms (show e))
-        before <- readIORef shown
-        now <- screenOf <$> readIORef game.model
-        when (now /= before) $ sink (Show now.game)
-        writeIORef shown now
-  rAFSub id everyFrame misoModel
+-- | A change of the game, with the input until now.
+changed :: Devices -> (Model -> Model) -> IO Msg
+changed devices f = do
+  t <- Web.performanceNow
+  raws <- Input.drain devices.input t
+  pure (Changed t raws f)
 
-nextFrame :: Game -> Double -> IO ()
-nextFrame game t = do
-  raws <- Input.drain game.input t
-  camera <- Input.currentLook game.input
-  (m, sounds) <- change game (stepFrame t raws camera)
-  mapM_ (Sound.play game.audio) sounds
-  Sound.setGa game.audio (if m.playing then chargeOf . (.gaTime) <$> m.cur.ga else Nothing)
-  Sound.setGlide game.audio (m.playing && gliding m.cur)
+-- | Tell the parts of the page to refresh: those that show while playing, and the menu's. The
+-- game waits for each part that miso draws, so the menu's parts wait until the game is paused.
+inGame, inMenu :: Topic ()
+inGame = topic "game"
+inMenu = topic "menu"
+
+-- | The browser's frames, and when it locks or frees the pointer. Miso's 'Miso.rAFSub' has a
+-- synchronous callback, which leaves miso's thread asleep unless it is drawing the page.
+browserSub :: Input -> Sub a Msg
+browserSub input sink _ = do
+  -- After the listener in "Input".
+  document <- jsg "document"
+  Function onLock <- addEventListener document "pointerlockchange" (\_ -> sink (Change id))
+  onFrame <- fixIO $ \onFrame -> asyncCallback1 $ \time -> do
+    _ <- requestAnimationFrame onFrame
+    t <- fromJSValUnchecked time
+    sink =<< Frame t <$> Input.drain input t <*> Input.currentLook input
+  mapM_ Web.keepForever [onLock, onFrame]
+  void (requestAnimationFrame onFrame)
+
+-- | Shows and plays the game as it is now. How long the drawing took, in ms.
+draw :: Devices -> World -> IO Double
+draw devices w = do
+  mapM_ (Sound.play devices.audio) w.sounds
+  Sound.setGa devices.audio (if m.playing then chargeOf . (.gaTime) <$> m.cur.ga else Nothing)
+  Sound.setGlide devices.audio (m.playing && gliding m.cur)
   start <- Web.performanceNow
-  readIORef game.scene >>= mapM_ (`Render.draw` frame m)
+  mapM_ (`Render.draw` frame m) w.scene
   end <- Web.performanceNow
-  modifyIORef' game.model (\now -> now{drawMs = end - start})
   showLive m
+  pure (end - start)
+  where
+    m = w.now
 
--- | Changes the model, and brings what the browser remembers and does up to date with it.
-change :: Game -> (Model -> (Model, a)) -> IO (Model, a)
-change game f = do
-  before <- readIORef game.model
-  let (m, result) = f before
-  writeIORef game.model $! m
-  unless (m.options `same` before.options) $ applyOptions game.input m.options >> Sound.setVolume game.audio m.options.volume >> Storage.saveOptions m.options
-  when (isNothing before.cur.finishedAt && isJust m.cur.finishedAt) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.saveRuns g.file g.runs
+-- | Brings what the browser remembers and does up to date with a change of the game.
+remember :: Devices -> Model -> Model -> IO ()
+remember devices before m = do
+  unless (m.options `same` before.options) $ applyOptions devices.input m.options >> Sound.setVolume devices.audio m.options.volume >> Storage.saveOptions m.options
+  unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.saveRuns g.file g.runs
   when (m.bestScore /= before.bestScore) $ Storage.saveBest m.bestScore
   when (m.page /= before.page) $ case m.page of
-    Rebinding _ -> Input.captureKeys game.input
+    Rebinding _ -> Input.captureKeys devices.input
     _other -> pure ()
-  pure (m, result)
 
 applyOptions :: Input -> Options -> IO ()
 applyOptions input o = do
@@ -111,15 +156,9 @@ applyOptions input o = do
   style <- jsg "document" ! ("documentElement" :: MisoString) ! ("style" :: MisoString)
   forM_ (schemeOf o) $ \(role, colour) -> Web.call_ style "setProperty" (ms ("--" <> map toLower (show role)), ms (toHex colour))
 
-viewScreen :: Game -> Screen -> View () () Screen Msg
-viewScreen game screen = div_ [class_ "game"] (Canvas.canvas_ [id_ "view", Miso.key_ (ms (show scheme))] initScene pure : viewHud screen)
-  where
-    initScene :: DOMRef -> IO ()
-    initScene dom = do
-      mapM_ Render.close =<< readIORef game.scene
-      writeIORef game.scene . Just =<< Render.setup (colourOf scheme) dom
-    -- As the canvas's key, so that another scheme gets a new canvas with a new scene.
-    scheme = schemeOf screen.game.options
+-- | A part of the page: its name, what it shows of the game, and how.
+part :: Devices -> Model -> MisoString -> (Model -> a) -> (a -> View World () a Msg) -> Component World () a Msg
+part devices start name pick view = (component (pick start) (update devices name pick) view){Miso.mount = Just Mounted}
 
 frame :: Model -> Render.Frame
 frame m =
@@ -196,14 +235,12 @@ play = do
       bestScore <- fromMaybe 0 <$> Storage.loadBest
       seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
       let start = initialModel gameMaps phone options seed bestScore
-      model <- newIORef start
-      scene <- newIORef Nothing
-      let game = Game{model, input, audio, scene}
-      startApp
+      let devices = Devices{input, audio}
+          page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
+      startAppWithContext
         (Map.insert "input" BUBBLE defaultEvents)
-        (component (screenOf start) (update game) (viewScreen game))
-          { Miso.subs = gameLoop game : [watchMap game (Map.fromList [(l.gameMap.file, l.source) | l <- maps]) | any (.dev) maps]
-          }
+        World{now = start, told = start, sounds = [], scene = Nothing}
+        page{Miso.subs = browserSub input : [watchMaps (Map.fromList [(l.gameMap.file, l.source) | l <- maps]) | any (.dev) maps]}
     _none -> failure "The site has no maps."
   where
     failure (msg :: MisoString) = do
@@ -246,19 +283,16 @@ fetchMap file = (`Web.orElse` pure Nothing) $ do
   text' <- fromJSValUnchecked =<< Web.await =<< Web.call response "text" ()
   pure (if ok then Just (text', dev) else Nothing)
 
--- | In development, polls the map being played and sends its text when it changes. Takes
--- the text that each map has now.
-watchMap :: Game -> Map MisoString MisoString -> Sub Screen Msg
-watchMap game initial sink _ = go initial
+-- | In development, polls the maps and sends the text of each that changes. Takes the text
+-- that they have now.
+watchMaps :: Map MisoString MisoString -> Sub a Msg
+watchMaps initial sink _ = go initial
   where
-    go texts = do
-      threadDelay 250000
-      file <- (.mapName) <$> readIORef game.model
+    go texts = threadDelay 250000 >> Map.traverseWithKey check texts >>= go
+    check file old =
       fetchMap file >>= \case
-        Just (new, _) | Map.lookup file texts /= Just new -> do
-          sink (Change (changeMap file new))
-          go (Map.insert file new texts)
-        _same -> go texts
+        Just (new, _) | new /= old -> new <$ sink (Change (changeMap file new))
+        _same -> pure old
 
 #ifdef wasm32_HOST_ARCH
 -- | web/index.html calls this once the module is loaded.

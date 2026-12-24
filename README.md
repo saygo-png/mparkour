@@ -114,15 +114,17 @@ signed distance; the renderer draws `polyFaces` of the same polyhedron. The crys
 of it, and it never blocks a line of sight. Checkpoints are flat circles on
 the ground, drawn as the circle your feet must land in; orbs are spheres.
 
-**The frame loop** (`app/Main.hs`). On each animation frame the app takes the
-input events that arrived (`Input.drain`) and gives them to `Model.stepFrame`.
+**The frame loop** (`app/Main.hs`). The game is miso's context, which can change
+without miso drawing anything. Each animation frame is a message with the
+input events that arrived (`Input.drain`); it moves the game on with `Model.nextFrame`.
 That is a pure function: it maps their browser timestamps onto the run clock,
 runs as many sim ticks as the clock has passed, keeps the last two states, and
 says which sounds to play. `Render.draw` draws the scene on the `<canvas>`,
 interpolated between those states, with the latest mouse look, so turning never
-waits for a tick. miso builds the HUD and the menu (`app/View.hs`) again when
-something other than the GA meter and the clocks changes; `showLive` writes
-those straight to the page every frame.
+waits for a tick. The page (`app/View.hs`) is made of small components that each pick
+what they show from the game, and miso builds one again only when that changes. A redraw makes
+miso wait for the next animation frame, so `showLive` writes the GA meter and the
+clocks, which change all the time, straight to the page.
 
 **Drawing** (`app/Render.hs`). Everything that moves by itself (dissolves, the
 wand's sway, the leaf) is one value, `Motion`. The pure `advance` moves it on to
