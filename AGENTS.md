@@ -415,7 +415,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 ### 11.1 Presentation [USER]
 
-- Settings: a page of the menu, with mouse sensitivity, frame timing, music and effects volume, noise effects
+- Settings: a page of the menu, with mouse sensitivity, frame timing, volume, noise effects
   (off by default), rain (on by default), the colorscheme and the key bindings. Every action takes any
   number of bindings, each a key, a mouse button, or several held together.
 - Look: a grid on the ground, all in the colours of one colorscheme. Everforest is the default; gruvbox dark,
@@ -441,11 +441,10 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   ground). A landing jump sends a wave of the same green out over the ground from under the player's feet, which
   keeps up with them, and the wand casts it: it strikes down and swings back.
 - Rain: thin streaks fall straight down around the player. Each lands on the highest surface below it with a
-  small ripple and a few droplets that jump up, so it is dry under roofs. It rains harder when the music
-  swells. Only a look, and meant to be calming.
+  small ripple and a few droplets that jump up, so it is dry under roofs. It swells and
+  calms down slowly by itself. Only a look, and meant to be calming.
 - Wand sway: the wand is heavy and held in a hand. It lags a little when the player speeds up, stops, lands or
   turns, and settles slowly without swinging.
-- Music: a quiet jungle soundscape with deep swells, that loops without a seam.
 - Sounds, a serene soundscape: footsteps while walking on the ground, as gentle as a god walking on clouds
   (soft breaths of air with a hint of the GA choir, without impact or bass, fairly quiet), a GA sound (a
   choir), a pleasant glide sound (a looping choir that pauses between glides), checkpoint reached (a

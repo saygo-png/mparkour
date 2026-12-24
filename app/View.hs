@@ -196,8 +196,7 @@ settings m =
               [ slider 0.5 6 0.1 m.options.sensitivity (\x o -> o{sensitivity = x})
               , span_ [] [text (ms m.options.sensitivity)]
               ]
-          , row "Music volume" [slider 0 100 5 m.options.music (\x o -> o{music = x})]
-          , row "Effects volume" [slider 0 100 5 m.options.effects (\x o -> o{effects = x})]
+          , row "Volume" [slider 0 100 5 m.options.volume (\x o -> o{volume = x})]
           , row "Show frame timing" [checkbox m.options.showFrames (\on o -> o{showFrames = on})]
           , row "Toggle GA" [checkbox m.options.toggleGa (\on o -> o{toggleGa = on})]
           , row "Noise effects" [checkbox m.options.noise (\on o -> o{noise = on})]
