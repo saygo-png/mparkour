@@ -14,45 +14,22 @@ nix run .#dev        # in the repository: reloads the map being played when it c
 nix flake check      # the acceptance tests, the end-to-end test, hlint, stan and the proofs
 ```
 
-Controls (the menu's settings change the keys): mouse to look, `WASD` to move,
-hold `Shift` for GA (to the crystal under the crosshair, or the beamed one),
-`Space` to jump (in GA: slingshot where you look; held in the air: glide), `C`
-to crouch (in GA: superjump), left click to beam the crystal, `R` to go back to
-the last checkpoint, `Shift` + `F` + `E` to restart the run, `Esc` to pause. The
-browser's fullscreen (`F11`) stays on through pausing. Phones get a joystick and
-buttons, and dragging on the right half of the screen looks around. Holding `Shift` with nothing targeted starts
-GA as soon as the crystal comes under the crosshair. There is one crystal; it
-moves on when you reach a checkpoint or pick up a refresh orb, and the places it
-can be show in gray until free mode. Most sections allow one GA;
-refresh orbs give it back. Reaching a checkpoint resets GA's cooldown. On levels with unlimited GA, an ∞ shows next to
-the GA meter. Reaching the last checkpoint stops the timer and starts free
-mode: the ground is safe everywhere, deaths stop counting, every crystal
-can be used and GA is unlimited, until you restart the run.
+The menu shows the controls, and its settings change them. Phones get a joystick and
+buttons, and dragging on the right half of the screen looks around.
 
-**Maps.** Play opens the map selection: each map's preview, title, difficulty
-(the [community's scale](https://mercyparkour.codes/extras)) and whether you have
-completed it. Clicking a map plays it. Its Details button opens a sidebar with its description, your best time and
-the times of all your completed runs. The browser remembers them.
-
-**Infinite mode.** The menu's other mode is a random course without an end that
-gets harder. The score is the number of checkpoints you reach, and one reset ends
-the run. Every section is possible with one GA and a slingshot or a superjump: the
-game checks that before it adds it.
+You play one of the maps, or the infinite mode: a random course that gets harder, where
+one reset ends the run. There is one crystal; it moves on when you reach a checkpoint or
+pick up a refresh orb. Most sections allow one GA. The last checkpoint stops the timer and
+starts free mode: the ground is safe everywhere, every crystal can be used and GA is
+unlimited, until you restart the run.
 
 **Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
 the sliders change the flight live. When it feels right, copy the values shown
 under them into `src/Mparkour/Config.hs` to make them the default.
 
-**Settings.** The menu's settings page has the look sensitivity, the volume, a toggle mode
-for GA (on by default on phones), the frame timing display, the noise effects
-(smooth shading when off), rain, the colorscheme and the keys. Every action takes any
-number of bindings: `+` adds one, clicking one removes it. A binding is a key or a mouse button, or several held
-together, like `Shift` + `F` + `E`. The browser remembers them. Reset puts
-all of the settings page back to its defaults, `defaultOptions` in `app/Storage.hs`.
-
-**Colorschemes.** `src/Mparkour/Scheme.hs` has the ones that come with the game.
-The settings' `+` copies the current one, with a picker for each colour. Reset
-keeps your schemes.
+**Settings.** Every action takes any number of bindings: `+` adds one, clicking one removes
+it. A binding is a key or a mouse button, or several held together. The colorschemes' `+`
+copies the current one, with a picker for each colour. Reset keeps your colorschemes.
 
 ## How it works
 
@@ -90,14 +67,11 @@ keeps your schemes.
 | `web/models/` | Models made in Blender (glTF binary), like the wand, `wand.glb`. Optional; see its README for how to export one. |
 
 **The sim** (`Mparkour.Sim`) is `tickPlayer :: Level -> [Event] -> PlayerState
--> PlayerState` at a fixed 62.5 Hz, like Overwatch. It reads nothing but its arguments, so a run
-is the level, the sim rate and the input log, and replaying the log reproduces
-it: the tests do exactly that. An `Event` is a key press or release (or a look
+-> PlayerState` at a fixed 62.5 Hz, like Overwatch. It reads nothing but its arguments, so replaying
+an input log reproduces the run. An `Event` is a key press or release (or a look
 change) with its time in milliseconds and the look direction at that moment, so
 a slingshot uses the direction you looked at the instant you pressed jump. Each
-tick follows the tick order of `AGENTS.md` section 5: events in order, GA,
-desired velocity and gravity, move and collide in sub-steps, the landing jump,
-then checkpoints, orbs and kill zones. Techs (slingshot, superjump, crouch GA,
+tick follows the tick order of `AGENTS.md` section 5. Techs (slingshot, superjump, crouch GA,
 cancel GA slingshot, bunnyhop, propjump, ...) are not coded anywhere; they come
 out of those rules, and the tests check that they do.
 
@@ -110,9 +84,7 @@ the sim.
 
 **Exact colliders.** Every solid is a convex polyhedron built from one record
 (a brush from the map: the space inside its planes). The physics uses its exact
-signed distance; the renderer draws `polyFaces` of the same polyhedron. The crystal is not solid: GA stops short
-of it, and it never blocks a line of sight. Checkpoints are flat circles on
-the ground, drawn as the circle your feet must land in; orbs are spheres.
+signed distance; the renderer draws `polyFaces` of the same polyhedron.
 
 **The frame loop** (`app/Main.hs`). The game is miso's context, which can change
 without miso drawing anything. Each animation frame is a message with the
@@ -130,15 +102,11 @@ clocks, which change all the time, straight to the page.
 wand's sway, the leaf) is one value, `Motion`. The pure `advance` moves it on to
 the frame's time, and `draw` hands the result to three.js.
 
-**JS calls** are all Haskell. three.js objects have the types of `Three` (`Mesh`,
-`MeshBasicMaterial`, `Scene`...) and typed properties for the ones the game sets often
-(`(Three.opacity .= 0.5) mat`); everything else goes through miso's DSL (`#`
-calls a method, `!` reads a property, `setField` writes one) and a few helpers
-in `Web` (`object ["opacity" := 0.8]` makes a JS object, `await` waits for a
-promise in its own thread). Textures are drawn with miso's
-canvas DSL. The maths of where things go (camera, wand, beam) is done in
-Haskell with `Mparkour.Math`, and three.js only gets the results. The only
-JavaScript is the loader in `web/index.html`.
+**JS calls** are all Haskell. A three.js object's type has the name of its class
+(`Obj "Mesh"`, made with `new "Mesh"`), and `Three` has a function for each property that
+the game sets often. Everything else goes through miso's DSL (`#` calls a method, `!` reads
+a property, `setField` writes one) and a few helpers in `Web`. The only JavaScript is the
+loader in `web/index.html`.
 
 **Tuning.** Constants marked `[measured]` in `Mparkour/Config.hs` come from
 Overwatch Workshop logs of Mercy's movement; the rest are starting values. Change
@@ -155,9 +123,7 @@ up and how courses are marked up (ground, slippery, kill zones, checkpoints,
 crystals, orbs).
 
 Run `nix run .#dev` in the repository and open the game: each time you save the
-map in TrenchBroom, the game swaps the new course in where you stand. A map
-that doesn't load shows why on screen, and the last good one stays. A new
-map in `web/maps/` is in the map selection after `nix run .#dev` starts again.
+map in TrenchBroom, the game swaps the new course in where you stand.
 
 ## Developing
 

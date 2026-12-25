@@ -56,28 +56,24 @@ data Model = Model
   , fps :: Double
   , frames :: FrameStats
   , drawMs :: Double
-  -- ^ How long the last frame took to draw.
   , options :: Options
   , phone :: Bool
-  -- ^ The main pointer is a finger: show the touch buttons.
   , page :: Page
   , maps :: Map MisoString GameMap
   -- ^ By file name.
   , mapName :: MisoString
-  -- ^ The file name of the map being played. Infinite mode leaves it.
+  -- ^ The file being played, or before the infinite mode.
   , walked :: Double
-  -- ^ Metres walked since the last footstep.
+  -- ^ Since the last footstep, in metres.
   , bhop :: Maybe (Double, Int)
   -- ^ The height of the ground at the last bhop, and its tick.
   , course :: Course
   , infinite :: Maybe Infinite
-  -- ^ In infinite mode, where the course comes from.
   , seed :: StdGen
   -- ^ For the next infinite course.
   , lastScore :: Maybe Int
-  -- ^ The checkpoints reached in the infinite run that just ended.
+  -- ^ The checkpoints reached in the last infinite run, and the most in any.
   , bestScore :: Int
-  -- ^ The most checkpoints reached in an infinite run.
   , mapError :: Maybe MisoString
   -- ^ Why the latest map didn't load; the previous course stays.
   , planned :: [Model -> Model]
@@ -122,7 +118,6 @@ instance Eq GameMap where
 mapsInOrder :: Model -> [GameMap]
 mapsInOrder m = sortOn (\g -> (g.mapLevel.difficulty, g.mapLevel.levelName)) (Map.elems m.maps)
 
--- | Starts with the first map.
 initialModel :: NonEmpty GameMap -> Bool -> Options -> StdGen -> Int -> Model
 initialModel (firstMap :| others) phone options seed bestScore =
   Model
@@ -182,7 +177,6 @@ newRun m = (setLevel infinite.level m){infinite = Just infinite, seed = later, l
     infinite = inFront (newInfinite m.cur.yaw now)
     p = (newPlayer infinite.level){yaw = m.cur.yaw, pitch = m.cur.pitch, held = m.cur.held}
 
--- | Another course.
 setLevel :: Level -> Model -> Model
 setLevel level m = m{course = Course (m.course.number + 1) level}
 
@@ -202,21 +196,20 @@ changeMap file src m = case parseMap (fromMisoString src) of
 maxTicksPerFrame :: Int
 maxTicksPerFrame = 24
 
--- | Changes the game on the player's word, at a time and with the input until then. The next
--- frame is only for the page: a new course or colorscheme takes long to make and draw.
+-- | Changes the game at a time, with the input until then. The next frame is only for the
+-- page: a new course or colorscheme takes long to draw.
 respond :: Double -> [Raw] -> (Model -> Model) -> Model -> Model
 respond t raws f m0 = m{planned = if null m.planned then [id] else m.planned}
   where
     m = takeInput t raws (f m0)
 
--- | Moves the game on to a frame's time, or does what is planned for the frame.
+-- | The game at a frame's time and the sounds it makes on the way, from the input since the
+-- last frame and the look now (yaw and pitch).
 nextFrame :: Double -> [Raw] -> (Double, Double) -> Model -> (Model, [Sound])
 nextFrame t raws camera m = case m.planned of
   f : later -> (takeInput t raws (f m{planned = later}), [])
   [] -> stepFrame t raws camera m
 
--- | The game at a frame's time, from the input since the last one and the look now
--- (yaw and pitch), and the sounds it makes on the way.
 stepFrame :: Double -> [Raw] -> (Double, Double) -> Model -> (Model, [Sound])
 stepFrame t raws (camYaw, camPitch) m0 =
   runTicks
@@ -253,7 +246,6 @@ takeInput t raws m0 = foldl' handle m0 raws
           Press GA -> Release GA : [Press GA | isNothing m.cur.ga]
           k -> [k]
 
--- | Runs the ticks that are due.
 runTicks :: Model -> (Model, [Sound])
 runTicks m0 = first interpolated (go maxTicksPerFrame m0)
   where

@@ -70,7 +70,7 @@ To turn a brush into a checkpoint or an orb, select it and pick the entity
 from the right-click menu (*Create Brush Entity*).
 
 **Keeping it fast.** The game checks the player against every solid brush
-120 times a second, so the brushes near where you stand and slide cost the
+in every tick of the sim, so the brushes near where you stand and slide cost the
 most. Drawing cost hardly depends on the map: each texture's brushes are
 merged into one mesh.
 

@@ -1,13 +1,8 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The browser game: a miso app around the pure sim.
---
--- The courses are the TrenchBroom maps in @maps/@. Under @nix run .#dev@ the one being
--- played is reloaded when it changes.
---
--- Each frame is a message to 'update', which moves the "Model" on to the frame's time and draws
--- the state interpolated between the last two ticks.
+-- | The browser game: a miso app around the pure sim. Each frame is a message to 'update', which
+-- moves the "Model" on to the frame's time and draws it.
 module Main (main) where
 
 import Control.Concurrent (threadDelay)
@@ -47,18 +42,16 @@ import Web qualified
 data World = World
   { now :: Model
   , told :: Model
-  -- ^ The game when the page and the browser were last told about it.
+  -- ^ The game that the page and the browser were last told about.
   , sounds :: [Sound.Sound]
   -- ^ To play with the next frame.
   , scene :: Maybe Render.Scene3D
   -- ^ Once the canvas is there.
   }
 
--- | For miso: whether views have to change with it. They never do.
 instance Eq World where
   _ == _ = True
 
--- | What the browser gives the game: the input and the sound.
 data Devices = Devices {input :: Input, audio :: Sound.Audio}
 
 -- | Miso may take several messages at once, all with the context from before them. So the
@@ -140,15 +133,12 @@ draw devices w = do
   where
     m = w.now
 
--- | Brings what the browser remembers and does up to date with a change of the game.
 remember :: Devices -> Model -> Model -> IO ()
 remember devices before m = do
   unless (m.options `same` before.options) $ applyOptions devices.input m.options >> Sound.setVolume devices.audio m.options.volume >> Storage.saveOptions m.options
   unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.saveRuns g.file g.runs
   when (m.bestScore /= before.bestScore) $ Storage.saveBest m.bestScore
-  when (m.page /= before.page) $ case m.page of
-    Rebinding _ -> Input.captureKeys devices.input
-    _other -> pure ()
+  when (m.page /= before.page) $ sequence_ [Input.captureKeys devices.input | Rebinding _ <- [m.page]]
 
 applyOptions :: Input -> Options -> IO ()
 applyOptions input o = do
@@ -156,7 +146,6 @@ applyOptions input o = do
   style <- jsg "document" ! ("documentElement" :: MisoString) ! ("style" :: MisoString)
   forM_ (schemeOf o) $ \(role, colour) -> Web.call_ style "setProperty" (ms ("--" <> map toLower (show role)), ms (toHex colour))
 
--- | A part of the page: its name, what it shows of the game, and how.
 part :: Devices -> Model -> MisoString -> (Model -> a) -> (a -> View World () a Msg) -> Component World () a Msg
 part devices start name pick view = (component (pick start) (update devices name pick) view){Miso.mount = Just Mounted}
 
@@ -197,14 +186,14 @@ preview file = do
   forM_ (parseMap (fromMisoString source)) $ \mapLevel -> do
     let m = initialModel (GameMap{file, mapLevel, picture = "", runs = []} :| []) False (Storage.defaultOptions False) (mkStdGen 0) 0
         (eye, view) = overview mapLevel
-    canvas <- Web.call (jsg "document") "createElement" ["canvas" :: MisoString]
+    canvas <- Web.newCanvas
     scene <- Render.setup (colourOf (schemeOf m.options)) canvas
     -- By then, everything has dissolved into the level.
     threadDelay 2000000
     url <- Render.picture scene (frame m){Render.eye, Render.view, Render.rain = False}
     image <- Web.new "Image" ()
     setField image "src" url
-    Web.call_ (jsg "document" ! ("body" :: MisoString)) "append" [image]
+    Web.call_ Web.body "append" [image]
 
 -- | Where to look at a level from, and which way: past the start to the next checkpoint, from
 -- behind and above, from the side where nothing is in the way. If there is none, from the start itself.
@@ -243,9 +232,7 @@ play = do
         page{Miso.subs = browserSub input : [watchMaps (Map.fromList [(l.gameMap.file, l.source) | l <- maps]) | any (.dev) maps]}
     _none -> failure "The site has no maps."
   where
-    failure (msg :: MisoString) = do
-      body <- jsg "document" ! ("body" :: MisoString)
-      setField body "textContent" msg
+    failure (msg :: MisoString) = setField Web.body "textContent" msg
 
 data Loaded = Loaded
   { gameMap :: GameMap
@@ -254,37 +241,30 @@ data Loaded = Loaded
   -- ^ Served for development.
   }
 
--- | Loads one of the files in @maps/@, or says why it can't.
 loadMap :: MisoString -> IO (Either MisoString Loaded)
 loadMap file = do
   fetched <- fetchMap file
-  picture <- pictureUrl
+  -- Fetched, because the single HTML file of the game has its files behind @fetch@.
+  blob <- (`Web.contents` "blob") =<< Web.fetch ("maps/" <> Miso.String.dropEnd 4 file <> ".webp") []
+  picture <- fromJSValUnchecked =<< Web.call (jsg "URL") "createObjectURL" [blob]
   runs <- Storage.loadRuns file
   pure $ case fetched of
     Nothing -> Left ("Couldn't load " <> file <> ".")
     Just (source, dev) -> case parseMap (fromMisoString source) of
       Left err -> Left (file <> ": " <> ms err)
       Right mapLevel -> Right Loaded{gameMap = GameMap{file, mapLevel, picture, runs}, source, dev}
-  where
-    -- Fetched, because the single HTML file of the game has its files behind @fetch@.
-    pictureUrl = do
-      response <- Web.await =<< Web.call (jsg "window") "fetch" ["maps/" <> Miso.String.dropEnd 4 file <> ".webp"]
-      blob <- Web.await =<< Web.call response "blob" ()
-      fromJSValUnchecked =<< Web.call (jsg "URL") "createObjectURL" [blob]
 
 -- | A map's text, and whether the server marked it as served for development.
 fetchMap :: MisoString -> IO (Maybe (MisoString, Bool))
 fetchMap file = (`Web.orElse` pure Nothing) $ do
-  options <- Web.object ["cache" Web.:= ("no-store" :: MisoString)]
-  response <- Web.await =<< Web.call (jsg "window") "fetch" ("maps/" <> file, options)
+  response <- Web.fetch ("maps/" <> file) ["cache" Web.:= ("no-store" :: MisoString)]
   ok <- Web.get response "ok"
   headers <- response ! ("headers" :: MisoString)
   dev <- fromJSValUnchecked =<< Web.call headers "has" ["X-Mparkour-Dev" :: MisoString]
-  text' <- fromJSValUnchecked =<< Web.await =<< Web.call response "text" ()
-  pure (if ok then Just (text', dev) else Nothing)
+  source <- fromJSValUnchecked =<< Web.contents response "text"
+  pure (if ok then Just (source, dev) else Nothing)
 
--- | In development, polls the maps and sends the text of each that changes. Takes the text
--- that they have now.
+-- | In development, polls the maps, whose texts are these now, and sends those that change.
 watchMaps :: Map MisoString MisoString -> Sub a Msg
 watchMaps initial sink _ = go initial
   where

@@ -1,7 +1,5 @@
--- | Infinite mode: a course that goes on for as long as the player does.
---
--- Sections are made at random and get harder. "Mparkour.Reach" checks each one, and what
--- it can't get through with room to spare is thrown away.
+-- | Infinite mode: a course of random sections that get harder. "Mparkour.Reach" checks each
+-- one, and what it can't get through with room to spare is thrown away.
 module Mparkour.Infinite (
   Infinite (..),
   Stage (..),
@@ -30,7 +28,7 @@ data Infinite = Infinite
   , latest :: [Stage]
   -- ^ The last sections, newest first: those near where the next one goes.
   , paved :: Set (Int, Int)
-  -- ^ The tiles of ground that are there, by their place in the grid of all tiles.
+  -- ^ The tiles of ground that are there.
   , ahead :: Double
   -- ^ The yaw that the course follows.
   , gen :: StdGen
@@ -67,7 +65,7 @@ newInfinite ahead gen = pave 0 Infinite{level, latest = [], paved = Set.empty, a
 
 -- | Goes on with a new course until the rest is in the fog for a player who looks along it.
 inFront :: Infinite -> Infinite
-inFront = until (\i -> dot (end i) (V3 (-(sin i.ahead)) 0 (-(cos i.ahead))) > fogFar + 30) extend
+inFront = until (\i -> dot (end i) (dirOf i.ahead 0) > fogFar + 30) extend
 
 -- | Adds a section while the course ends in sight of a player who looks around. Call it in
 -- every tick, so that no frame has to add many.
@@ -76,7 +74,6 @@ keepAhead player i
   | norm (end i - player) > outOfSight = i
   | otherwise = extend i
 
--- | Where the course ends so far.
 end :: Infinite -> Vec
 end = maybe 0 (.section.to.cpCentre) . listToMaybe . (.latest)
 
@@ -100,7 +97,6 @@ pave (V3 x _ z) i = i{paved = i.paved <> around, level = i.level{solids = i.leve
 tileSize :: Double
 tileSize = 120
 
--- | Adds a section to the end of the course.
 extend :: Infinite -> Infinite
 extend i = case mapMaybe (fits i) candidates of
   stage : _ ->
@@ -149,7 +145,6 @@ hardnessOf i = 1 - exp (-(fromIntegral (length i.level.checkpoints - 1) / 15))
 slackAt :: Double -> Slack
 slackAt h = Slack{timing = lerp 0.09 0.03 h, aim = lerp 5 1.5 h * pi / 180}
 
--- | A checkpoint, by the hardness.
 circle :: Double -> Vec -> Checkpoint
 circle h centre = Checkpoint{cpCentre = centre, cpRadius = lerp 3.5 2 h, cpGa = Uses 1, cpHint = ""}
 

@@ -2,25 +2,18 @@
 
 ## Background: what Mercy parkour is
 
-Mercy parkour is a community-made game type from Overwatch. Players use Mercy's movement kit, mainly her
-GA dash, to cross obstacle courses. It is not an official mode: the courses are built
-with the game's custom-game scripting tools and shared as codes.
+Mercy parkour is a community-made game type from Overwatch: obstacle courses crossed with Mercy's movement kit,
+mainly her GA dash.
 
-- The course is a series of checkpoints on flat ground. Standing on the ground anywhere except inside the
-  current or next checkpoint circle returns you to the last checkpoint (section 10). Kill zones do the
-  same.
-- GA locks onto a target and flies you to it. In a real match the target is an ally. In parkour the target
-  is a "crystal" that moves to the next spot on the course as you progress (section 10).
-- The skill is chaining techniques around GA. The community has named dozens of them (slingshot,
-  superjump, bunnyhop, propjump and others), and each checkpoint is designed around one or more of them.
-- Each checkpoint section allows a limited number of GAs, usually one (section 10). Refresh orbs give one
-  back and reset the cooldown mid-air, and some orbs must be collected before the next checkpoint counts.
-- Courses usually have a timer for speedruns, per-level hints, and several players running the same course
-  in parallel without interacting.
+- A course is a series of checkpoints on flat ground. Standing on the ground anywhere except inside the
+  current or next checkpoint circle returns you to the last checkpoint, and so do kill zones.
+- GA locks onto a target and flies you to it. In parkour the target is a "crystal" that moves to the next spot
+  on the course as you progress.
+- The skill is chaining techniques around GA (slingshot, superjump, bunnyhop, propjump and dozens more).
+- Each section between checkpoints allows a limited number of GAs, usually one. Refresh orbs give one back, and
+  some orbs must be collected before the next checkpoint counts.
 
-This project recreates that game as a standalone game, using the same movement rules. The game is 3D and
-first-person: the camera has pitch and yaw, the world is 3D collision geometry, and where the player looks
-matters to several techs.
+This project recreates that as a standalone, first-person 3D game with the same movement rules.
 
 ---
 
@@ -31,20 +24,11 @@ matters to several techs.
   are tight, so smoothness and input response come before visual detail.
 - **Low-fidelity graphics.** Flat or simply lit low-poly geometry, few materials, no post-processing, no
   real-time shadows. Crystals, orbs, checkpoints and kill zones must be instantly recognisable.
-- **What you see is what you collide with.** Every model and every piece of environment has an exact
-  collider: the visible shape is the collision shape (section 4). There are no hidden hitboxes, no
-  invisible walls and no decorative solids in reach.
-- **Single player now, multiplayer later.** No networking code yet, but the architecture must not block it
-  (section 12).
+- **What you see is what you collide with** (section 4).
+- **Single player now, multiplayer later** (section 12).
 
-Starting budgets (adjust after measuring on a mid-range laptop):
-
-| Item | Budget |
-|---|---|
-| Sim step | under 0.1 ms per tick |
-| Render per frame | under 4 ms |
-| Draw calls | under 100 |
-| Per-frame allocations | none in the sim or render loop |
+Budgets on a mid-range laptop: under 0.1 ms per sim tick, 4 ms and 100 draw calls per frame, and no needless
+allocations in either.
 
 ---
 
@@ -54,10 +38,9 @@ Do not implement techs. Implement a small set of movement rules and treat every 
 must pass. If a tech fails, a rule is wrong or missing. Fix the rule, never add `if tech == X`.
 
 Tech names follow mercyparkour.codes/tech. Tags:
-- [SITE] = stated on a tech page. [USER] = from the project owner's knowledge of the game.
-  [measured] = from Workshop logs of Overwatch (section 9). [HYP] = my hypothesis, verify by measurement.
-  Unmarked = my design or a published figure.
-- The tech pages give almost no timings, so all numbers are tunable starting values.
+- [SITE] = stated on a tech page. [USER] = from the project owner's knowledge of the game, or their decision.
+  [measured] = from Workshop logs of Overwatch (section 9). [HYP] = a hypothesis, to verify by measurement.
+  Unmarked = our design or a published figure.
 
 Definitions [SITE]:
 - Slingshot (sling): press JUMP while in GA. You launch along the direction you are looking.
@@ -74,52 +57,26 @@ A setting makes GA a toggle: one press starts or buffers it, the next cancels it
 
 ## 3. Constants
 
-Keep all of these in one config file.
-
-| Parameter | Start | Note |
-|---|---|---|
-| Sim rate | 62.5 Hz fixed | Overwatch's tick; independent of render rate (section 4) [measured] |
-| Capsule | 1.8 m tall, 0.5 m radius | [HYP] |
-| Run speed | 5.5 m/s, 10% less backwards | [measured] |
-| Ground friction, then acceleration | 82.5, 192.5 m/s² | [measured] |
-| Gravity, jump velocity | 17.5 m/s², 6 m/s | [measured] |
-| Air acceleration, drain above run speed | 19.25 m/s², 1.925/s | see section 4 [measured] |
-| Fastest fall, gliding | 30 m/s, 2 m/s | see section 4 [measured] |
-| GA range / speed / cooldown | 30 m / 17 m/s / 1.5 s | speed [measured], see 6.1 |
-| GA start acceleration | 850 m/s² | full speed on the second tick [measured] |
-| GA facing cone | 14.5 degrees to any side | [measured] |
-| GA end window | from about 7 m/s until landing | air control, see 6.1 [measured] |
-| Crouch | 0.44 m lower, easing at 28/s | see 5.1 [measured] |
-| Launch speed, full charge, boost | 11 to 17 m/s (20.4 straight up or down), 1 s, 0.99 s | see 6.2, 6.3 [measured] |
-| Wall restitution | MEASURE | |
-| Beam range, LOS-loss grace | 15 m, 1.5 s | grace [SITE] |
-| GA buffer | while GA is held | GA starts the first tick a target and the cooldown allow (6.1) [USER] |
+All of them are in `src/Mparkour/Config.hs`, with what they mean and which are measured. The capsule's size is
+[HYP], and the wall restitution and its threshold are guesses (section 9).
 
 ---
 
 ## 4. Physics basics
 
-- 3D kinematic capsule, collide-and-slide against 3D geometry. You own the velocity vector; each phase
-  requests a desired velocity and the player accelerates toward it with a per-phase limit.
-- **Fixed-timestep sim, decoupled from rendering.** Render at the display rate and interpolate between the
-  last two sim states. Some behaviour depends on tick granularity, so the sim rate is a constant of the game and
-  must not follow the monitor. If measurement shows the original behaves according to its own tick rate, pick
-  yours to match.
-- **Timing windows (tech windows) are in milliseconds**, so feel is identical at any display
-  rate.
+- 3D kinematic capsule, collide-and-slide against 3D geometry, in sub-steps so that nothing fast tunnels.
+- **Fixed-timestep sim, decoupled from rendering.** The sim runs at Overwatch's tick rate, 62.5 Hz [measured].
+  Rendering interpolates between the last two sim states.
+- **Timing windows are in milliseconds**, so feel is identical at any display rate.
 - **Collision response** keeps the tangent velocity and reflects a fraction of the normal velocity when the
   normal speed is above a threshold (otherwise zeroes it). Capsule contacts with corners and edges give
   slanted normals, so bounces go up and sideways without extra rules.
   Ground contacts are the exception: they push straight up and only remove vertical velocity, so standing
-  still on an edge or a slope never slides you (a slanted edge normal would otherwise nudge you outward
-  every tick under gravity alone).
-- **Fast movement:** GA and slingshots are fast, so use swept capsule tests or sub-steps to avoid
-  tunnelling.
+  still on an edge or a slope never slides you.
 - **Falling and gliding:** going up, only gravity acts. Going down, a drag grows with the square of the speed:
   the acceleration is `-g * (1 - (v / top)^2)`, where `top` is 30 m/s, or 2 m/s while jump is held (the glide).
   In one tick the drag takes no more than the whole speed of the player, sideways included. Pressing jump in a
   fast fall can so throw the player up a little. Horizontal motion is unaffected. [measured]
-  Holding jump after a launch keeps a sling or superjump from dropping early. [SITE]
 - **Air control:** the movement keys accelerate the player toward `wish * fastest`, where `fastest` is the run
   speed or the current speed, whichever is higher. When the wish is less than 90 degrees from the velocity, that
   only sets the direction: the speed goes up by the full acceleration, up to `fastest`. In sharper turns the
@@ -129,36 +86,24 @@ Keep all of these in one config file.
 
 ### Exact colliders
 
-Techs such as Roll, Wall Bounce, propjump and Stuck depend on exactly where an edge or corner is, so the
-collision shape must be exactly the shape the player sees.
+Techs such as Roll, Wall Bounce, propjump and Stuck depend on exactly where an edge or corner is.
 
-- **One source of truth.** Each solid is a single record in the level data (shape, transform, size,
-  material). The renderer builds the visible mesh from that record and the physics builds the collider from
-  the same record. Colliders are never authored separately.
-- **Collider = model.** For every solid thing (platform, wall, ramp, pillar, prop, cloud, moving element),
-  the collision shape equals the drawn shape, with no padding, shrinking or simplification.
+- **One source of truth.** The renderer and the physics both use the same record of each solid, with no padding
+  or simplification.
+- **Primitives.** Solids are convex polyhedra. A free-form triangle mesh is allowed only if the collider uses
+  those exact triangles.
 - **Crystals have no collision.** They are GA targets only: the player, GA flight and launches pass through
   them, and they don't block line of sight. [USER]
-- **Primitives first.** Build solids from boxes, cylinders, spheres, capsules, wedges (ramps) and convex
-  hulls, which have exact collision and cheap sweeps. A free-form triangle mesh is allowed only if the
-  collider uses those exact triangles (for example through a static BVH), never a simplified copy.
-- **No decoration in reach.** Anything drawn inside the playable space is solid. Scenery that is not solid
-  must be out of reach (beyond the kill zones and the course bounds), not just un-collided.
-- **Trigger volumes are what they look like.** Checkpoints are drawn as the flat circle they trigger on
-  (section 10). Orbs are drawn as the same sphere they trigger on. Kill zones are drawn as their exact
-  volume.
-- **Line of sight uses the same geometry.** GA targeting, beam line of sight and propjump obstruction all
-  query the same colliders (crystals excluded), so what blocks your view blocks GA.
-- **The player is the exception that is also exact.** The player collider is the capsule (3). Any visible
-  player model, including ghosts in multiplayer, is drawn as or inside that capsule, so it never claims more
-  space than it has.
+- **No decoration in reach.** Scenery that is not solid must be out of reach.
+- **Trigger volumes are what they look like**: a checkpoint's circle, an orb's sphere, a kill zone's volume.
+- **Line of sight uses the same geometry.** What blocks your view blocks GA.
+- **The player's collider is the capsule.** Any visible player model is drawn as or inside it.
 
 ---
 
 ## 5. Tick order (part of the ruleset)
 
-1. Read timestamped input events (sub-frame times from the event timestamp, not polled key states) and
-   resolve them in timestamp order. Never reorder events that arrive in the same buffer window.
+1. Resolve the input events in the order of their own (sub-frame) timestamps.
 2. Ease the crouch height (5.1).
 3. Update GA: start, end window, arrival, cancel, expiry. GA start reads the motion from step 2.
 4. Compute desired velocity for the current phase.
@@ -185,7 +130,6 @@ second event simply sees the state the first one left behind.
     and passes under things like doorframes. GA steers ever more steeply up at its stop, so it ends in a hop.
   - GA from a settled crouch: the height no longer moves, so it flies like a plain GA.
   - Reverse crouch GA: stand up and GA nearly together. The flight is lifted, then comes down steeply.
-  - The effect fades with the easing.
 - A pulling GA keeps the stance it started in, so the camera stays low for the whole crouch GA. [USER]
 
 ### 5.2 Landing jump (bunnyhop)
@@ -195,10 +139,10 @@ second event simply sees the state the first one left behind.
   it. [USER]
 - On the landing tick, if a bhop is stored and jump is held, jump immediately, skip friction and use it.
   Horizontal speed carries over, and the landing does not kill. [SITE]
-- Only one per stored bhop: the next landing with jump still held is a normal landing (a death on kill
-  ground). A landing during GA flight never bhops; a landing while GA coasts does.
-- Bhop Reset comes out of this with no extra rule: touch a safe surface (a slippery prop or slab) between two
-  landings and the bhop is stored again. [USER]
+- The next landing with jump still held is a normal one (a death on kill ground). A landing during GA flight
+  never bhops; a landing while GA coasts does.
+- Bhop Reset: touch a safe surface (a slippery prop or slab) between two landings and the bhop is stored
+  again. [USER]
 
 ---
 
@@ -209,19 +153,17 @@ second event simply sees the state the first one left behind.
 - Start: GA key down, valid target, cooldown ready, and a GA left in this section (10). Latch the target.
 - GA buffer: while the GA key stays held, GA starts on the first tick a target is under the crosshair and
   the cooldown allows it. Releasing the key or respawning drops the buffered GA. [USER]
-- GA blends from the player's current velocity toward the flight direction, and carries along the motion of a
-  crouch in progress (5.1). [SITE, measured]
 - While GA pulls, it steers toward the target with high acceleration. The direction ignores the camera and the
-  movement keys. [USER, measured]
+  movement keys. [USER, measured] The player's velocity to the side of the flight fades out over the first
+  0.2 s. [measured]
 - End window: once GA stops pulling, the player falls and keeps about 7 m/s, with GA still active. This is the
   dip that late slingshot and late superjump exploit. [SITE] The movement keys turn the flight relative to the
   camera with the normal air control, so holding forward and looking to the side bends the end of a GA. It
-  bends only sideways, never up or down. [USER, measured]
+  bends only sideways, never up or down. With no movement key held the camera does nothing. [USER, measured]
 - GA flies to a fixed point and steers at it from wherever it is. For a target on the player's level that point
   is 3.7 m short of the target and 0.5 m higher than the player. Every metre of height between them brings it
   0.5 m closer, until it is right at the target. Every metre that the player starts above the target raises it
   by 0.1 m. [measured from 10 m below to 10 m above; HYP for less than 10 m below]
-- Velocity to the side of the flight fades out over the first 0.2 s. [measured]
 - The speed falls from 17 m/s to the arrival speed over the last 4 m, in proportion to the distance left. The
   arrival speed is the current speed with its horizontal part held to 7 m/s and its vertical part to 5 m/s, and
   at most 8 m/s: 7 for a level GA, 8 for one that climbs at 45 degrees, 5 straight up. [measured]
@@ -230,13 +172,12 @@ second event simply sees the state the first one left behind.
   1.2 m. [measured]
 - GA ends on key release, on landing during the end window, or on a launch action. The cooldown starts when
   it ends, or after a launch when the boost ends (6.3). [measured]
-- Flight is blocked by collision. If an obstacle blocks it, the player stays in GA pushing against it.
+- If an obstacle blocks the flight, the player stays in GA pushing against it.
 
 ### 6.2 Charge
 
-- Charge rises while GA is active. A fuller bar launches higher and farther. [SITE]
-- Charge starts to grow two ticks into GA and is full a second later. [measured] This explains propjump (charge
-  builds while pressed against an obstacle) and crouch GA (a longer flight charges more).
+- Charge rises while GA is active, also against an obstacle (propjump). A fuller bar launches higher and
+  farther. [SITE] It starts to grow two ticks into GA and is full a second later. [measured]
 
 ### 6.3 Actions during GA
 
@@ -251,10 +192,8 @@ second event simply sees the state the first one left behind.
   lets it act and cuts nothing off. [measured]
 - GA held through a launch starts the next GA as soon as the cooldown is over and a target is faced (6.1).
   [measured]
-- Releasing GA with no action (Cancel GA): end GA, keep the velocity, start cooldown. [measured]
-- Cancel GA Slingshot / Superjump differ from a cancelled sling only by event order: release first, then
-  the action (GA already ended, so there is no launch), versus action first, then release (a sling that
-  drains).
+- Releasing GA with no action (Cancel GA): end GA, keep the velocity, start cooldown. An action after that is no
+  launch. [measured]
 
 ### 6.4 Targeting and beam
 
@@ -294,29 +233,9 @@ Only D and S rows get explicit mechanics, and only deliberately.
 
 ## 8. Acceptance tests
 
-A test is a tiny scene, a timestamped input script and an expected outcome class. Run all tests whenever a
-constant changes. Repeat each test with its inputs shifted by +/- N ms; the pass rate is the tech's
-difficulty (hard techs narrow, easy techs wide). Scripts use the same input format as run replays
-(section 12).
-
-```
-slingshot_basic:        GA to a raised crystal across a gap, JUMP at t=0.45, hold GA -> lands on the checkpoint.
-cancel_order:           GA up then JUMP (2 frames) vs JUMP then GA up -> clearly different distances.
-crouch_moves_nothing:   CROUCH and release on the ground -> the feet and velocity never move, only the eyes.
-crouch_ga_matches_overwatch: the recorded spot, CROUCH then GA -> skims the floor, then hops to about 1.2 m.
-crouch_window:          sweep the delay between CROUCH and GA -> the effect fades out; a settled crouch does nothing.
-reverse_crouch_ga:      release CROUCH then GA -> flies higher than a plain GA.
-crouch_ga_under_doorframe: a low beam blocks a plain GA, a crouch GA passes under it.
-slant_jump_eq_crouch:   step down while pressing GA -> trajectory close to crouch GA.
-camera_end_window:      hold FORWARD and look away while GA pulls (no effect) vs after it stops (turns sideways, never up/down).
-late_sling_gain:        JUMP at several points in the final part of the flight -> launch peaks inside the end window.
-bunnyhop_speed:         walk off a ledge, hold JUMP through landing -> horizontal speed after >= 0.9 * before.
-propjump_height:        beam click, GA into a wall, CROUCH on contact -> large vertical gain, charge > 0 on contact.
-wall_bounce_speed:      sling into a wall at 30 degrees -> speed after >= 0.7 * before, direction follows the look direction.
-collider_matches_model: for every solid in a level, the render mesh and the collider come from the same record;
-                        sample points on the drawn surface and confirm a probe stops exactly there (no gap, no overlap).
-no_invisible_walls:     sweep the player through empty space inside the playable bounds -> never blocked.
-```
+`test/Acceptance.hs`. A test is a tiny scene, a timestamped input script and an expected outcome class, for
+every tech that works and every rule that was once wrong. Run all of them whenever a constant changes. Scripts
+use the same input format as run replays (section 12).
 
 ---
 
@@ -325,33 +244,23 @@ no_invisible_walls:     sweep the player through empty space inside the playable
 Use Workshop logging (position, velocity, camera direction per tick) on an empty map. Fit constants and pick
 between hypotheses; do not copy trajectories. Record the game version with the data.
 
-1. Normal jump: g and jump velocity. Done (3).
-2. Plain GA at 5, 10, 20 and 30 m: speed profile, total time, the arrival dip. Done from 10 to 29 m, for targets
-   on the player's level, below, and 10 m above (6.1). Targets a few metres above are open.
-3. Camera turned during the last part of the flight. Done with forward held: no effect until GA stops pulling,
-   then normal air control (6.1). With no movement key held the camera does nothing. [USER]
-4. Crouch press and release on the ground. Done: the body moves and the velocity stays the same (5.1).
-5. Sweep the crouch-to-GA delay. Done: the effect fades with the height easing (5.1).
-6. Blocked GA: whether it charges like a flying one.
-7. Slingshot and superjump at several charge levels: launch speeds and the curve. Done (6.2, 6.3).
-8. Velocity just before and after releasing GA. Done: it stays the same (6.3).
-9. Slingshots into walls at several angles: restitution and threshold.
-10. Landing jump with and without glide held: horizontal speed carry-over. Done: it keeps all of it.
+Still open:
+- GA to targets a few metres above the player.
+- Whether a blocked GA charges like a flying one.
+- Slingshots into walls at several angles: restitution and threshold.
 
 ---
 
 ## 10. Checkpoints and levels
 
-- A level is a list of solid records (section 4, "Exact colliders") plus trigger records. The renderer and
-  the physics are both generated from this one list.
 - Surfaces come in two kinds. [USER]
   - Ground: the floor and most obstacles (walls, pillars, roofs). Standing on Ground outside the current or
     next checkpoint circle returns you to the last checkpoint, also on top of a wall. Touching it from the
     side is safe. Old, completed checkpoints count as ground.
   - Slippery: holds you up but never returns you. You stay in the air state on it: no friction, no jump
     or crouch, air control as usual, so any sideways speed carries you off and balancing on it is hard.
-    Touching it stores a bhop (Bhop Reset). Courses use it, for example on a wall top, to make you come in
-    straight.
+    Touching it stores a bhop (Bhop Reset).
+
   Touching Ground while a GA is active (flight or coast) never returns you. Only standing on it after the
   GA has ended does. Checkpoints and required orbs work as usual. [USER]
   Kill zones also return you, anywhere. [USER]
@@ -365,17 +274,14 @@ between hypotheses; do not copy trajectories. Record the game version with the d
   and the number of refresh orbs picked up since that bring it there. It moves when the player reaches a
   checkpoint or picks up a refresh orb, stays where it is if no place matches, and goes back when a respawn
   puts the orbs back. An attached beam stays on it when it moves (range and line of sight then count from the
-  new place, but the move doesn't restart the 1.5 s timer, 6.4). A GA in progress doesn't change: it keeps
-  flying to the place it targeted. The other places are drawn as gray crystals and can't be targeted or
-  beamed. [USER]
+  new place, but the move doesn't restart the 1.5 s timer, 6.4). A GA in progress keeps flying to the place it
+  targeted. The other places are drawn as gray crystals and can't be targeted or beamed. [USER]
 - Refresh orbs give one GA use back and reset the GA cooldown mid-air. Required orbs must be collected
   before the next checkpoint counts: landing in it without them resets you, and the top half of the screen
   says "Pick up the orb. 0/1" (collected / needed) for 3 s. [USER]
 - Free mode: after the last checkpoint, the ground no longer returns you, deaths stop counting and GA is
   unlimited until the run is restarted. All crystals are active: yellow, and usable for GA and beam. [USER]
-- A checkpoint stores: position, radius, GA limit, respawn pose, required orbs, intended techs (for hints).
-  Respawn is instant, with GA state, charge and cooldown reset.
-- A level is valid when the intended tech script from section 8 passes and no cheaper script does.
+- Respawn is instant, with GA state, charge and cooldown reset.
 
 ### 10.1 Infinite mode
 
@@ -398,20 +304,12 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 ## 11. Web implementation notes
 
-- Rendering: WebGL2 is enough. Batch static geometry, instance crystals and orbs. Request a high-performance
-  GPU and, where available, a low-latency canvas.
-- Loop: render on `requestAnimationFrame` (it follows the monitor's refresh rate, so 144 fps needs a 144 Hz
-  display). Run the fixed sim in an accumulator loop and interpolate.
 - Input: pointer lock with raw (unadjusted) mouse movement, because slingshot direction depends on the look
   direction. Take timestamps from the input events.
 - Window: on a PC the game plays in the browser's window. The browser's own fullscreen (F11) works and stays
   on through pausing and the settings. [USER]
 - Touch: phones play too, simply: an on-screen joystick and buttons, dragging to look, no pointer lock, in
   fullscreen where the browser has it. A PC never creates the touch buttons. [USER]
-- No allocations in the tick or render loop (typed arrays, preallocated vectors), to avoid garbage
-  collection hitches.
-- Language: the sim is small enough for any language. If it runs in wasm, keep the boundary narrow: send
-  inputs in, read player state out once per frame.
 
 ### 11.1 Presentation [USER]
 
@@ -421,13 +319,12 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 - Maps: Play opens the map selection, a grid that has room for many maps. Each shows a preview picture that
   the build draws, its title, difficulty and whether it has been completed. Clicking a map plays it. Its
   Details button opens a sidebar beside the maps with the description, the best time and the times of past
-  completed runs. The difficulties are those of https://mercyparkour.codes/extras: Beginner, Easy, Low
-  Intermediate, Intermediate, High Intermediate, Hard, Very Hard, Expert, Super Expert.
+  completed runs. The difficulties are those of https://mercyparkour.codes/extras.
 - Look: a grid on the ground, all in the colours of one colorscheme. Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
 - HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. It is empty
-  when no GA is left. [USER] A finish banner shows the time and that free mode is on.
+  when no GA is left. A finish banner shows the time and that free mode is on.
 - Viewmodel: a branchy wooden wand coming from the bottom-right corner. The GA beam is
   thick and comes from the wand tip. The tip glows yellow while GA is available (not in GA, off cooldown,
   uses left).
@@ -461,51 +358,32 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 ---
 
-## 12. Multiplayer-ready architecture (single player now)
+## 12. Multiplayer-ready architecture
 
-Build single player only, but avoid decisions that would make multiplayer a rewrite. The original game's
-multiplayer is several players running the same course in parallel without interacting, so the first
-multiplayer version should do the same: each player simulates their own movement, other players appear as
-ghosts, and runs can be validated by replaying inputs. No player-to-player collision.
+Build single player only, but avoid decisions that would make multiplayer a rewrite. In the original game several
+players run the same course in parallel without interacting. The first multiplayer version should do the same:
+each player simulates their own movement, the others appear as ghosts without collision, and runs can be
+validated by replaying inputs.
 
-- **Pure sim step:** `step(state, inputs, dt) -> state`, with no reads from the renderer, DOM, wall clock or
-  globals. Camera, effects, audio and UI read state but never change it. Randomness, if any, comes from a
-  seeded generator stored in the state.
-- **Inputs as timestamped commands:** the sim consumes an input log, not key states. A run is
-  `(level id, sim rate, input log)`. This is the same format as the acceptance tests, so replays, ghosts,
-  speedrun verification and tests share one mechanism.
-- **Serialisable per-player state:** one `PlayerState` holds everything that changes (position, velocity,
-  GA state, charge, cooldown, collected orbs, current checkpoint, run timer). Keep it as
-  `players: [PlayerState]` even with one player.
-- **Immutable shared level:** moving elements (if any) are functions of run time, not mutable objects.
-- **Time is the sim tick count:** the run timer is `ticks / sim_rate`.
-- **Determinism where practical:** fixed sim rate, fixed update order, and no transcendental maths
-  functions whose results can differ between engines, so replays reproduce the same run.
+- **Pure sim step** with no reads from the renderer, DOM, wall clock or globals. Camera, effects, audio and UI
+  read state but never change it. Randomness comes from a seeded generator in the state.
+- **Inputs as timestamped commands:** the sim consumes an input log, not key states. Replays, ghosts, speedrun
+  verification and tests share that one format.
+- **Per-player state:** one `PlayerState` holds everything that changes. Keep it as `players: [PlayerState]`
+  even with one player.
+- **Immutable shared level:** moving elements (if any) are functions of run time.
+- **Time is the sim tick count.**
+- **Determinism where practical:** the same log replays the same run.
 
 Deferred: networking, lobbies, ghost interpolation, server-side replay verification, and using other
-players as GA targets (a gameplay change that needs its own design, since in the real game GA targets allies).
+players as GA targets (a gameplay change that needs its own design).
 
 ---
 
-## 13. Build order
-
-1. Level records that generate both mesh and collider; controller, tick order, crouch, landing
-   jump; sim as a pure step with an input log.
-2. GA flight, targeting, charge, hold/release, end window.
-3. Cancel GA and event ordering.
-4. Collision response against exact geometry.
-5. Beam and latch rules.
-6. Calibration pass; tune until the Y and L rows pass. Play it before building more.
-7. Checkpoints, levels, a reachability checker, replays.
-8. Designed extras (D rows), then optional S rows.
-9. Multiplayer, on top of the existing input-log format.
-
-Overwatch assets, names and Mercy's likeness belong to Blizzard. Build your own character, art and names,
-and copy only the mechanics.
-
----
-
-## 14. Technical implementation
+## 13. Technical implementation
 
 The game is a web wasm based game written in Haskell using the miso library.
 When writing it, look for opportunities where you can use existing libraries to write less code.
+
+Overwatch assets, names and Mercy's likeness belong to Blizzard. Build your own character, art and names,
+and copy only the mechanics.

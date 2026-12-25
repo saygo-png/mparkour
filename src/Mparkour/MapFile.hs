@@ -1,14 +1,5 @@
 -- | Courses made in TrenchBroom: reads a Quake @.map@ file into a 'Level'.
--- editor/README.md covers setup; editor/mparkour/mparkour.fgd defines the entities.
---
--- * Brushes of @worldspawn@, @func_group@ and @func_detail@ are solids;
---   'Slippery' if any face has the @slippery@ texture.
--- * @trigger_kill@ brushes are kill zones.
--- * @checkpoint@, @orb_refresh@ and @orb_required@ are brushes sized like
---   their circle or sphere.
--- * @crystal@ is a place for the crystal; its @checkpoint@ and @orbs@ say when
---   it is there.
--- * @worldspawn@'s @name@, @description@ and @difficulty@ are what the map selection shows.
+-- editor/README.md says what the entities and textures mean.
 --
 -- Map units are 32 to a metre, z up; the map's +y is the game's -z.
 -- Quake and Valve 220 faces both work.
@@ -16,7 +7,7 @@ module Mparkour.MapFile (
   parseMap,
 ) where
 
-import Control.Monad (unless, when, zipWithM_)
+import Control.Monad (forM, unless, when, zipWithM_)
 import Data.Char (isSpace, toLower)
 import Data.Foldable1 (foldl1')
 import Data.List (find, isSuffixOf, sortOn)
@@ -36,8 +27,12 @@ parseMap src = toLevel =<< entities =<< tokens 1 src
 
 -- * Tokens
 
-data Tok = Open | Close | ParenL | ParenR | Bracket | Str String | Word String
+-- | A quoted string, or a word or one of the 'symbols'.
+data Tok = Str String | Word String
   deriving stock (Eq, Show)
+
+symbols :: String
+symbols = "{}()[]"
 
 tokens :: Int -> String -> Either String [(Int, Tok)]
 tokens n = \case
@@ -49,13 +44,9 @@ tokens n = \case
     Nothing -> Left (at n "a quoted string doesn't end")
   c : rest
     | isSpace c -> tokens n rest
-    | c == '{' -> ((n, Open) :) <$> tokens n rest
-    | c == '}' -> ((n, Close) :) <$> tokens n rest
-    | c == '(' -> ((n, ParenL) :) <$> tokens n rest
-    | c == ')' -> ((n, ParenR) :) <$> tokens n rest
-    | c `elem` ("[]" :: String) -> ((n, Bracket) :) <$> tokens n rest
+    | c `elem` symbols -> ((n, Word [c]) :) <$> tokens n rest
     | otherwise ->
-        let (w, rest') = break (\x -> isSpace x || x `elem` ("{}()[]\"" :: String)) (c : rest)
+        let (w, rest') = break (\x -> isSpace x || x `elem` '"' : symbols) (c : rest)
          in ((n, Word w) :) <$> tokens n rest'
   where
     quoted = go "" 0
@@ -91,14 +82,14 @@ entities = \case
 
 entity :: Parser Entity
 entity = \case
-  (n, Open) : ts -> go (Entity n [] []) ts
+  (n, Word "{") : ts -> go (Entity n [] []) ts
   (n, t) : _ -> Left (at n ("expected { to start an entity, found " <> showTok t))
   [] -> Left "the file ends inside an entity"
   where
     go e = \case
-      (_, Close) : rest -> Right (e{keys = reverse e.keys, brushes = reverse e.brushes}, rest)
+      (_, Word "}") : rest -> Right (e{keys = reverse e.keys, brushes = reverse e.brushes}, rest)
       (_, Str k) : (_, Str v) : rest -> go e{keys = (k, v) : e.keys} rest
-      (n, Open) : rest -> do
+      (n, Word "{") : rest -> do
         (b, rest') <- brush n rest
         go e{brushes = b : e.brushes} rest'
       (n, t) : _ -> Left (at n ("expected a key, a brush or }, found " <> showTok t))
@@ -108,8 +99,8 @@ brush :: Int -> Parser RawBrush
 brush n = go []
   where
     go faces = \case
-      (_, Close) : rest -> Right (RawBrush n (reverse faces), rest)
-      ts@((_, ParenL) : _) -> do
+      (_, Word "}") : rest -> Right (RawBrush n (reverse faces), rest)
+      ts@((_, Word "(") : _) -> do
         (f, rest) <- face ts
         go (f : faces) rest
       (m, Word w) : _
@@ -125,7 +116,7 @@ face ts0 = do
   (p1, ts2) <- point ts1
   (p2, ts3) <- point ts2
   case ts3 of
-    (_, Word tex) : rest -> do
+    (_, Word tex) : rest | tex `notElem` map (: []) symbols -> do
       let n = cross (p2 - p0) (p1 - p0)
       when (norm n < 1e-9) (Left (at n0 "a face's three points are on one line"))
       let nn = normalize n
@@ -133,11 +124,11 @@ face ts0 = do
     (m, t) : _ -> Left (at m ("expected a texture name, found " <> showTok t))
     [] -> Left "the file ends inside a face"
   where
-    faceEnd t = t == ParenL || t == Close
+    faceEnd = (`elem` [Word "(", Word "}"])
 
 point :: Parser Vec
 point = \case
-  (_, ParenL) : (n, Word x) : (_, Word y) : (_, Word z) : (_, ParenR) : rest ->
+  (_, Word "(") : (n, Word x) : (_, Word y) : (_, Word z) : (_, Word ")") : rest ->
     maybe (Left (at n "expected three numbers in a point")) (Right . (,rest)) (position [x, y, z])
   (n, t) : _ -> Left (at n ("expected a point ( x y z ), found " <> showTok t))
   [] -> Left "the file ends inside a face"
@@ -160,11 +151,6 @@ position s = do
 
 showTok :: Tok -> String
 showTok = \case
-  Open -> "{"
-  Close -> "}"
-  ParenL -> "("
-  ParenR -> ")"
-  Bracket -> "a bracket"
   Str s -> show s
   Word w -> w
 
@@ -182,8 +168,8 @@ data Part
 
 toLevel :: [Entity] -> Either String Level
 toLevel es = do
-  world <- maybe (Left "the first entity must be worldspawn") Right (find ((== Just "worldspawn") . lookup "classname" . (.keys)) (take 1 es))
-  difficulty <- optional world "difficulty" Nothing (fmap Just . difficultyNamed)
+  world <- maybe (Left "the first entity must be worldspawn") Right (find ((== "worldspawn") . textOf "classname") (take 1 es))
+  difficulty <- optional world "difficulty" difficultyNamed
   parts <- traverse part es
   let numbered = sortOn fst [(k, (n, c)) | CheckpointPart n k c <- parts]
   when (null numbered) (Left "the map has no checkpoint")
@@ -194,23 +180,14 @@ toLevel es = do
     [1 ..]
     numbered
   let count = length numbered
-  orbs <-
-    sequence
-      [ case for of
-          Nothing -> Right o
-          Just k
-            | k >= 2 && k <= count -> Right o{orbKind = RequiredFor (k - 1)}
-            | otherwise -> Left (at n ("orb_required's checkpoint must be one of 2 to " <> show count <> ", not " <> show k))
-      | OrbPart n for o <- parts
-      ]
-  crystals <-
-    sequence
-      [ if
-          | k < 1 || k > count -> Left (at n ("crystal's checkpoint must be one of 1 to " <> show count <> ", not " <> show k))
-          | picked < 0 -> Left (at n ("crystal's orbs can't be negative, but it is " <> show picked))
-          | otherwise -> Right (Crystal pos (Turn (k - 1) picked))
-      | CrystalPart n pos (k, picked) <- parts
-      ]
+      checkpointFrom lowest n what k
+        | k >= lowest && k <= count = Right (k - 1)
+        | otherwise = Left (at n (what <> "'s checkpoint must be one of " <> show lowest <> " to " <> show count <> ", not " <> show k))
+  orbs <- sequence [maybe (Right o) (fmap (\k -> o{orbKind = RequiredFor k}) . checkpointFrom 2 n "orb_required") for | OrbPart n for o <- parts]
+  crystals <- forM [(n, pos, w) | CrystalPart n pos w <- parts] $ \(n, pos, (k, picked)) -> do
+    checkpoint <- checkpointFrom (1 :: Int) n "crystal" k
+    when (picked < 0) (Left (at n ("crystal's orbs can't be negative, but it is " <> show picked)))
+    pure (Crystal pos (Turn checkpoint picked))
   -- The crystal can't be in two places at once.
   let turns = sortOn fst [(w, n) | CrystalPart n _ w <- parts]
   zipWithM_
@@ -222,7 +199,7 @@ toLevel es = do
   Right
     Level
       { levelName = fromMaybe "Untitled" (lookup "name" world.keys)
-      , description = fromMaybe "" (lookup "description" world.keys)
+      , description = textOf "description" world
       , difficulty
       , solids = concat [s | Solids s <- parts]
       , crystals
@@ -233,37 +210,30 @@ toLevel es = do
       }
 
 part :: Entity -> Either String Part
-part e = case lookup "classname" e.keys of
-  Nothing -> Left (at e.entLine "this entity has no classname")
-  Just cls
+part e = case textOf "classname" e of
+  "" -> Left (at e.entLine "this entity has no classname")
+  "trigger_kill" -> Kills <$> traverse (solidOf (const Ground)) e.brushes
+  "checkpoint" -> do
+    (lo, hi) <- bounds
+    k <- required "number" readMaybe
+    ga <- optional e "ga" gaLimit
+    Right (CheckpointPart e.entLine k (Checkpoint (withY lo.y (0.5 *^ (lo + hi))) (radiusOf lo hi) (fromMaybe (Uses 1) ga) (textOf "hint" e)))
+  "crystal" -> do
+    pos <- required "origin" (position . words)
+    k <- required "checkpoint" readMaybe
+    picked <- optional e "orbs" readMaybe
+    Right (CrystalPart e.entLine pos (k, fromMaybe 0 picked))
+  "orb_refresh" -> OrbPart e.entLine Nothing <$> orb
+  "orb_required" -> OrbPart e.entLine . Just <$> required "checkpoint" readMaybe <*> orb
+  cls
     | cls `elem` ["worldspawn", "func_group", "func_detail"] -> Solids <$> traverse (solidOf materialOf) e.brushes
-    | cls == "trigger_kill" -> Kills <$> traverse (solidOf (const Ground)) e.brushes
-    | cls == "checkpoint" -> do
-        (lo, hi) <- bounds
-        k <- required "number" readMaybe
-        ga <- optional e "ga" (Uses 1) gaLimit
-        let centre = withY lo.y (0.5 *^ (lo + hi))
-        Right (CheckpointPart e.entLine k Checkpoint{cpCentre = centre, cpRadius = radiusOf lo hi, cpGa = ga, cpHint = fromMaybe "" (lookup "hint" e.keys)})
-    | cls == "crystal" -> do
-        pos <- origin
-        k <- required "checkpoint" readMaybe
-        picked <- optional e "orbs" 0 readMaybe
-        Right (CrystalPart e.entLine pos (k, picked))
-    | cls == "orb_refresh" -> do
-        o <- orb
-        Right (OrbPart e.entLine Nothing o)
-    | cls == "orb_required" -> do
-        o <- orb
-        k <- required "checkpoint" readMaybe
-        Right (OrbPart e.entLine (Just k) o)
     | otherwise -> Left (at e.entLine ("unknown entity " <> show cls <> " (editor/mparkour/mparkour.fgd lists the ones the game knows)"))
   where
-    origin = required "origin" (position . words)
     -- Corners of the entity's brushes: place and size.
     bounds = do
       polys <- traverse (fmap (.poly) . solidOf (const Ground)) e.brushes
       case nonEmpty polys of
-        Nothing -> Left (at e.entLine ("this " <> fromMaybe "" (lookup "classname" e.keys) <> " needs a brush: its size is the size in the game"))
+        Nothing -> Left (at e.entLine ("this " <> textOf "classname" e <> " needs a brush: its size is the size in the game"))
         Just ps -> Right (foldl1' vmin (fmap (.polyMin) ps), foldl1' vmax (fmap (.polyMax) ps))
     -- Half the brush's width, across x and z.
     radiusOf lo hi = (hi.x - lo.x + hi.z - lo.z) / 4
@@ -271,21 +241,23 @@ part e = case lookup "classname" e.keys of
       (lo, hi) <- bounds
       Right (Orb (0.5 *^ (lo + hi)) (radiusOf lo hi) Refresh)
     required :: String -> (String -> Maybe a) -> Either String a
-    required k rd = case lookup k e.keys of
-      Nothing -> Left (at e.entLine ("this entity needs a " <> k))
-      Just v -> maybe (Left (at e.entLine ("can't read " <> k <> " " <> show v))) Right (rd v)
+    required k rd = maybe (Left (at e.entLine ("this entity needs a " <> k))) Right =<< optional e k rd
     gaLimit s
       | map toLower s == "unlimited" = Just Unlimited
       | otherwise = Uses <$> readMaybe s
     materialOf textures = if any ((== "slippery") . baseName) textures then Slippery else Ground
     baseName = map toLower . reverse . takeWhile (/= '/') . reverse
 
--- | An entity's key, or a default when it is missing or blank.
-optional :: Entity -> String -> a -> (String -> Maybe a) -> Either String a
-optional e k def rd = case lookup k e.keys of
-  Nothing -> Right def
-  Just v | all isSpace v -> Right def
-  Just v -> maybe (Left (at e.entLine ("can't read " <> k <> " " <> show v))) Right (rd v)
+textOf :: String -> Entity -> String
+textOf k e = fromMaybe "" (lookup k e.keys)
+
+-- | An entity's key, unless it is missing or blank.
+optional :: Entity -> String -> (String -> Maybe a) -> Either String (Maybe a)
+optional e k rd
+  | all isSpace v = Right Nothing
+  | otherwise = maybe (Left (at e.entLine ("can't read " <> k <> " " <> show v))) (Right . Just) (rd v)
+  where
+    v = textOf k e
 
 difficultyNamed :: String -> Maybe Difficulty
 difficultyNamed s = find ((== map toLower s) . map toLower . difficultyName) [minBound ..]

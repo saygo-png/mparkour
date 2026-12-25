@@ -1,5 +1,4 @@
--- | Levels: a list of solid records plus trigger records (AGENTS.md section 10).
--- The renderer and the physics are both generated from this one list.
+-- | What a level is made of (AGENTS.md section 10).
 module Mparkour.Level (
   Material (..),
   Solid (..),
@@ -31,19 +30,10 @@ data Material
     Slippery
   deriving stock (Show, Eq, Enum, Bounded)
 
-data Solid = Solid
-  { material :: Material
-  , poly :: Poly
-  }
+data Solid = Solid {material :: Material, poly :: Poly}
 
--- | A place where the crystal can be. Each player has one crystal, the only GA
--- target, which moves between these ('Mparkour.Sim.activeCrystals'). It has no
--- collision and never blocks sight.
-data Crystal = Crystal
-  { crystalPos :: Vec
-  , crystalTurn :: Turn
-  -- ^ When the crystal comes here.
-  }
+-- | A place where the crystal can be, and when it comes there.
+data Crystal = Crystal {crystalPos :: Vec, crystalTurn :: Turn}
 
 -- | A moment in a run. Later moments compare greater.
 data Turn = Turn
@@ -58,18 +48,14 @@ data Turn = Turn
 crystalPoly :: Poly
 crystalPoly = diamondPoly 0.45 0.75
 
--- | A flat circle on the ground: safe to stand in; the next one is reached by standing in it.
 data Checkpoint = Checkpoint
   { cpCentre :: Vec
-  -- ^ On the ground; also the respawn point.
   , cpRadius :: Double
   , cpGa :: GaLimit
-  -- ^ GAs allowed in the section to the next checkpoint.
+  -- ^ For the section to the next checkpoint.
   , cpHint :: String
-  -- ^ Shown as a hint.
   }
 
--- | GA uses per section.
 data GaLimit = Uses Int | Unlimited
   deriving stock (Show, Eq)
 
@@ -79,26 +65,11 @@ addUses k = \case
   Unlimited -> Unlimited
 
 -- | The shape of the GA flight (6.1). Part of the level so the tuning panel can change it live.
-data GaCurve = GaCurve
-  { gcSpeed :: Double
-  -- ^ Flight speed (m/s).
-  , gcAccel :: Double
-  -- ^ How fast the velocity turns toward the flight direction (m/s²).
-  , gcEase :: Double
-  -- ^ Ease-out: how much slower per metre closer to the stop (1/s).
-  , gcRelease :: Double
-  -- ^ The speed on arrival, where GA stops pulling and the player falls (m/s).
-  }
+data GaCurve = GaCurve {gcSpeed :: Double, gcAccel :: Double, gcEase :: Double, gcRelease :: Double}
   deriving stock (Show, Read, Eq)
 
 defaultGaCurve :: GaCurve
-defaultGaCurve =
-  GaCurve
-    { gcSpeed = gaSpeed
-    , gcAccel = gaAccel
-    , gcEase = gaEase
-    , gcRelease = gaRelease
-    }
+defaultGaCurve = GaCurve gaSpeed gaAccel gaEase gaRelease
 
 data OrbKind
   = -- | Gives a GA back and resets the cooldown.

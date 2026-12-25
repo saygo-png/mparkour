@@ -21,17 +21,17 @@ module Grain (
   glslColour,
 ) where
 
-import Data.Bits (shiftR, (.&.))
 import Data.List (intercalate, sortOn, tails)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Miso.DSL (jsg, setField, (!))
 import Miso.String (MisoString)
 import Mparkour.Math
+import Mparkour.Scheme (Colour, channels)
 import Three qualified
 import Web
 
--- | Adds the noise to three.js's fog shader chunks, which every material includes.
--- Only 'grained' materials use it. Call it once, before anything is drawn.
+-- | Adds the noise, for 'grained' materials, to three.js's fog shader chunks, which every
+-- material includes. Call it once, before anything is drawn.
 installGrain :: IO ()
 installGrain = do
   extendChunk "fog_pars_vertex" (<> vertexInputs)
@@ -46,16 +46,16 @@ extendChunk name f = do
   setField chunks name . f . (<> "\n") =<< get chunks name
 
 -- | Draws a material with the noise: its opacity and the fog become noise.
-grained :: (Three.Material m) => m -> IO m
+grained :: Three.Obj m -> IO (Three.Obj m)
 grained = define []
 
 -- | 'grained', for the material of a sprite. Its grain shimmers with 'twinkle'.
-grainedSprite :: (Three.Material m) => m -> IO m
+grainedSprite :: Three.Obj m -> IO (Three.Obj m)
 grainedSprite = define ["GRAIN_SPRITE" := True]
 
 -- | 'grained', for a mesh that is scaled up to scatter: its grains fly apart with it.
 -- Scale it evenly.
-scattering :: (Three.Material m) => m -> IO m
+scattering :: Three.Obj m -> IO (Three.Obj m)
 scattering = define ["GRAIN_SCATTERS" := True]
 
 -- | The depth to scale a 'grainedSprite' by, at a time in seconds, for its grain to
@@ -68,61 +68,57 @@ twinkle seconds = 1 + turns - fromIntegral (floor turns :: Int)
 
 -- | Also draws its light and shade as noise: mixes of two colours of a palette
 -- that come closest to the material's own colour at every brightness.
-shaded :: (Three.Material m) => [Int] -> Int -> m -> IO m
+shaded :: [Colour] -> Colour -> Three.Obj m -> IO (Three.Obj m)
 shaded = shadedWith []
 
 -- | 'shaded', with a palette that goes evenly from dark to light. With the noise off,
 -- its colours blend smoothly; other palettes would change hue from shade to shade.
-shadedAlong :: (Three.Material m) => [Int] -> Int -> m -> IO m
+shadedAlong :: [Colour] -> Colour -> Three.Obj m -> IO (Three.Obj m)
 shadedAlong = shadedWith ["GRAIN_RAMP" := True]
 
-shadedWith :: (Three.Material m) => [Field] -> [Int] -> Int -> m -> IO m
+shadedWith :: [Field] -> [Colour] -> Colour -> Three.Obj m -> IO (Three.Obj m)
 shadedWith fields palette colour =
   define $
-    [ "GRAIN_LEVELS" := length mixes
-    , "GRAIN_FIRST" := vectors [first | (first, _, _) <- mixes]
-    , "GRAIN_SECOND" := vectors [second | (_, second, _) <- mixes]
-    , "GRAIN_SHARE" := commas [show share | (_, _, share) <- mixes]
+    [ "GRAIN_LEVELS" := length firsts
+    , "GRAIN_FIRST" := vectors firsts
+    , "GRAIN_SECOND" := vectors seconds
+    , "GRAIN_SHARE" := commas (map show shares)
     ]
       ++ fields
   where
-    mixes = [mix (map rgb palette) (shadeOf (rgb colour) (level / 32)) | level <- [0 .. 32]]
+    (firsts, seconds, shares) = unzip3 [mix (map rgb palette) (shadeOf (rgb colour) (level / 32)) | level <- [0 .. 32]]
     vectors = commas . map glslVector
     commas = intercalate ", "
 
 -- | A colour in GLSL, in sRGB.
-glslColour :: Int -> String
+glslColour :: Colour -> String
 glslColour = glslVector . rgb
 
 glslVector :: Vec -> String
-glslVector (V3 x y z) = "vec3(" <> intercalate ", " (map show [x, y, z]) <> ")"
+glslVector v = "vec3" <> show (v.x, v.y, v.z)
 
-rgb :: Int -> Vec
-rgb c = V3 (channel 16) (channel 8) (channel 0)
+rgb :: Colour -> Vec
+rgb c = V3 r g b ^/ 255
   where
-    channel s = fromIntegral (c `shiftR` s .&. 255) / 255
+    (r, g, b) = channels c
 
 -- | A colour under the game's cream light, made as bright as given.
 shadeOf :: Vec -> Double -> Vec
-shadeOf (V3 r g b) light = V3 (scale lit.x) (scale lit.y) (scale lit.z)
+shadeOf paint light = vmin 1 (light *^ lit ^/ dot lit (V3 0.3 0.6 0.1))
   where
-    V3 lr lg lb = rgb 0xfbf1c7
-    lit = V3 (r * lr) (g * lg) (b * lb)
-    scale x = min 1 (x * light / dot lit (V3 0.3 0.6 0.1))
+    lit = paint * rgb 0xfbf1c7
 
 -- | The two colours that mix closest to the wanted one, and the share of the second.
 -- Of mixes about as close, the one of more similar colours, for a calmer noise.
 mix :: [Vec] -> Vec -> (Vec, Vec, Double)
 mix palette wanted = fromMaybe (wanted, wanted, 0) (listToMaybe (sortOn miss [(a, b, share a b) | a : bs <- tails palette, b <- a : bs]))
   where
-    share a b = let d = b - a in if dot d d == 0 then 0 else max 0 (min 1 (dot (wanted - a) d / dot d d))
+    share a b = let d = b - a in if dot d d == 0 then 0 else clamp01 (dot (wanted - a) d / dot d d)
     miss (a, b, t) = let off = a + t *^ (b - a) - wanted in dot off off + 0.1 * t * (1 - t) * dot (b - a) (b - a)
 
 -- | Turns the noise on in a material's shaders, with more @#define@s.
-define :: (Three.Material m) => [Field] -> m -> IO m
-define fields m = do
-  setField m "defines" =<< object (("GRAIN" := True) : fields)
-  pure m
+define :: [Field] -> Three.Obj m -> IO (Three.Obj m)
+define fields m = m <$ (setField m "defines" =<< object (("GRAIN" := True) : fields))
 
 vertexInputs :: MisoString
 vertexInputs =
@@ -282,9 +278,8 @@ fragmentMain =
   """
   vec3 grain = grainNoise();
   #ifdef GRAIN_LEVELS
-    // Shaded materials are opaque, so grain.y is free. They never discard:
-    // a shader that can discard makes the GPU shade every fragment before
-    // the depth test, even those hidden behind nearer walls.
+    // Shaded materials are opaque, so grain.y is free. They never discard, or
+    // the GPU would shade what is hidden behind nearer walls, too.
     gl_FragColor.rgb = grainShade( gl_FragColor.rgb, grain.xy );
   #else
     if ( grain.y >= gl_FragColor.a ) discard;
@@ -293,7 +288,7 @@ fragmentMain =
   if ( grain.z < smoothstep( fogNear, fogFar, vFogDepth ) ) gl_FragColor.rgb = fogColor;
   """
 
--- | Used instead of 'fragmentMain' when the noise is off, before three.js's own fog.
+-- | For when the noise is off, before three.js's own fog.
 smoothMain :: MisoString
 smoothMain =
   """

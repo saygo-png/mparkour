@@ -2,7 +2,7 @@
 {-# LANGUAGE MagicHash #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | What the game remembers between visits: settings, keys, colorschemes, each map's runs, and the best infinite run.
+-- | What the game remembers between visits.
 module Storage (
   Options (..),
   defaultOptions,
@@ -26,7 +26,6 @@ import Mparkour.Scheme (Scheme, builtIn, defaultScheme)
 import Text.Read (readMaybe)
 import Web qualified
 
--- | What the player can set in the menu.
 data Options = Options
   { sensitivity :: Double
   , volume :: Double
@@ -72,7 +71,7 @@ schemeOf o = fromMaybe (concat (lookup defaultScheme builtIn)) (lookup o.scheme 
 -- | The saved options, and the defaults for those that aren't.
 loadOptions :: Options -> IO Options
 loadOptions defaults = do
-  settings <- fromMaybe (Settings defaults.sensitivity defaults.curve) <$> loadShown "mparkour.settings"
+  Settings{sensitivity, curve} <- fromMaybe (Settings defaults.sensitivity defaults.curve) <$> loadShown "mparkour.settings"
   volume <- fromMaybe defaults.volume <$> loadShown "mparkour.volume"
   showFrames <- loadFlag "frames" defaults.showFrames
   noise <- loadFlag "noise" defaults.noise
@@ -80,7 +79,7 @@ loadOptions defaults = do
   toggleGa <- loadFlag "toggle-ga" defaults.toggleGa
   bindings <- fromMaybe defaults.bindings <$> loadShown "mparkour.keys"
   (scheme, ownSchemes) <- fromMaybe (defaults.scheme, defaults.ownSchemes) <$> loadShown "mparkour.schemes"
-  pure Options{sensitivity = settings.sensitivity, curve = settings.curve, volume, showFrames, noise, rain, toggleGa, bindings, scheme, ownSchemes}
+  pure Options{sensitivity, curve, volume, showFrames, noise, rain, toggleGa, bindings, scheme, ownSchemes}
 
 saveOptions :: Options -> IO ()
 saveOptions o = do
@@ -93,7 +92,7 @@ saveOptions o = do
   saveShown "mparkour.keys" o.bindings
   saveShown "mparkour.schemes" (o.scheme, o.ownSchemes)
 
--- | The options that are saved together. Its names are in the saved text.
+-- | The options that are saved together, with these names.
 data Settings = Settings
   { sensitivity :: Double
   , curve :: GaCurve
@@ -137,11 +136,7 @@ saveShown k = setItem k . ms . show
 
 -- | Local storage can be unavailable (private windows, files): then nothing is remembered.
 getItem :: MisoString -> IO (Maybe MisoString)
-getItem k = (`Web.orElse` pure Nothing) $ do
-  storage <- jsg "localStorage"
-  fromJSValUnchecked =<< Web.call storage "getItem" [k]
+getItem k = (fromJSValUnchecked =<< Web.call (jsg "localStorage") "getItem" [k]) `Web.orElse` pure Nothing
 
 setItem :: MisoString -> MisoString -> IO ()
-setItem k v = (`Web.orElse` pure ()) $ do
-  storage <- jsg "localStorage"
-  Web.call_ storage "setItem" (k, v)
+setItem k v = Web.call_ (jsg "localStorage") "setItem" (k, v) `Web.orElse` pure ()

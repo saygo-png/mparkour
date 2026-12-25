@@ -13,13 +13,16 @@ module Web (
   keepForever,
   performanceNow,
   windowSize,
-  filesIn,
   currentTime,
   movement,
   timeStamp,
 
-  -- * The page
+  -- * The page and the site
+  body,
   showNumbers,
+  fetch,
+  contents,
+  filesIn,
 
   -- * Promises and errors
   orElse,
@@ -28,6 +31,7 @@ module Web (
   await,
 
   -- * Canvas textures
+  newCanvas,
   canvasTexture,
   fillGradient,
 ) where
@@ -41,7 +45,6 @@ import Miso.Canvas (Canvas, Gradient)
 import Miso.DSL hiding (call, new, (!!))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
-import Three (CanvasTexture (..))
 import Three qualified
 
 -- | One field of a JS object literal: @\"opacity\" := 0.8@.
@@ -55,40 +58,33 @@ object fields = do
   mapM_ (\(k := v) -> setField o k v) fields
   pure o
 
--- | @performance.now()@, in ms.
-performanceNow :: IO Double
-performanceNow = jsNow
-
 -- | The page's width and height, in CSS pixels.
 windowSize :: IO (Int, Int)
-windowSize = (,) <$> jsWidth <*> jsHeight
-
--- | The files in a folder of the site (listed by web/build-site.sh).
-filesIn :: MisoString -> IO [MisoString]
-filesIn folder =
-  ( do
-      response <- await =<< call (jsg "window") "fetch" [folder <> "/list.json"]
-      fromJSValUnchecked =<< await =<< call response "json" ()
-  )
-    `orElse` pure []
-
--- | The clock of an audio context, in seconds.
-currentTime :: JSVal -> IO Double
-currentTime = jsCurrentTime
+windowSize = (,) <$> innerWidth <*> innerHeight
 
 -- | How far a mouse event moved: @movementX@ and @movementY@.
 movement :: JSVal -> IO (Double, Double)
-movement e = (,) <$> jsMovementX e <*> jsMovementY e
+movement e = (,) <$> movementX e <*> movementY e
 
--- | An event's @timeStamp@, in ms.
-timeStamp :: JSVal -> IO Double
-timeStamp = jsTimeStamp
+-- | Fetches a file of the site, with options: its response.
+fetch :: MisoString -> [Field] -> IO JSVal
+fetch path options = await =<< call (jsg "window") "fetch" . (path,) =<< object options
+
+-- | What is in a response, as @"text"@, @"json"@, @"blob"@ or @"arrayBuffer"@.
+contents :: JSVal -> MisoString -> IO JSVal
+contents response kind = await =<< call response kind ()
+
+-- | The files in a folder of the site (listed by web/build-site.sh).
+filesIn :: MisoString -> IO [MisoString]
+filesIn folder = (fetch (folder <> "/list.json") [] >>= (`contents` "json") >>= fromJSValUnchecked) `orElse` pure []
+
+-- | The page's @<body>@.
+body :: IO JSVal
+body = jsg "document" ! "body"
 
 -- | @new globalThis[name](...args)@.
 new :: (ToArgs args) => MisoString -> args -> IO JSVal
-new name args = do
-  constr <- jsg name
-  DSL.new constr args
+new name args = jsg name >>= (`DSL.new` args)
 
 call :: (ToObject o, ToArgs args) => o -> MisoString -> args -> IO JSVal
 call o name = o # name
@@ -118,54 +114,52 @@ forget :: JSVal -> IO ()
 forget p = background (void (await p))
 
 -- | A three.js texture drawn once on a 2D canvas.
-canvasTexture :: Int -> Int -> Canvas () -> IO CanvasTexture
+canvasTexture :: Int -> Int -> Canvas () -> IO Three.Texture
 canvasTexture w h draw = do
-  canvas <- call (jsg "document") "createElement" ("canvas" :: MisoString)
+  canvas <- newCanvas
   setField canvas "width" w
   setField canvas "height" h
-  ctx <- call canvas "getContext" ("2d" :: MisoString)
-  runReaderT draw ctx
-  Three.new CanvasTexture "CanvasTexture" [canvas]
+  runReaderT draw =<< call canvas "getContext" ("2d" :: MisoString)
+  Three.new "CanvasTexture" [canvas]
+
+newCanvas :: IO JSVal
+newCanvas = call (jsg "document") "createElement" ("canvas" :: MisoString)
 
 -- | Fills with a gradient from now on (miso 1.14's @fillStyle@ breaks gradients).
 fillGradient :: Gradient -> Canvas ()
-fillGradient g = do
-  ctx <- ask
-  liftIO (setField ctx "fillStyle" g)
+fillGradient g = ask >>= \ctx -> liftIO (setField ctx "fillStyle" g)
 
 -- | Shows the numbers that change in almost every frame, where the page has their elements:
 -- the time, the frames per second, and the GA meter (whether GA is active or cooling down,
 -- and how full the bar is, in percent).
 showNumbers :: MisoString -> Int -> Bool -> Bool -> Int -> IO ()
-showNumbers time fps flying cooling fill = do
-  t <- toJSVal time
-  jsShowNumbers t fps flying cooling fill
+showNumbers time fps flying cooling fill = toJSVal time >>= \t -> jsShowNumbers t fps flying cooling fill
 
 -- What runs in every frame or mouse event is one call from wasm to JS each, as in "Three".
 #ifdef wasm32_HOST_ARCH
-foreign import javascript unsafe "performance.now()" jsNow :: IO Double
-foreign import javascript unsafe "window.innerWidth" jsWidth :: IO Int
-foreign import javascript unsafe "window.innerHeight" jsHeight :: IO Int
-foreign import javascript unsafe "$1.currentTime" jsCurrentTime :: JSVal -> IO Double
-foreign import javascript unsafe "$1.movementX" jsMovementX :: JSVal -> IO Double
-foreign import javascript unsafe "$1.movementY" jsMovementY :: JSVal -> IO Double
-foreign import javascript unsafe "$1.timeStamp" jsTimeStamp :: JSVal -> IO Double
+foreign import javascript unsafe "performance.now()" performanceNow :: IO Double
+foreign import javascript unsafe "window.innerWidth" innerWidth :: IO Int
+foreign import javascript unsafe "window.innerHeight" innerHeight :: IO Int
+foreign import javascript unsafe "$1.currentTime" currentTime :: JSVal -> IO Double
+foreign import javascript unsafe "$1.movementX" movementX :: JSVal -> IO Double
+foreign import javascript unsafe "$1.movementY" movementY :: JSVal -> IO Double
+foreign import javascript unsafe "$1.timeStamp" timeStamp :: JSVal -> IO Double
 foreign import javascript unsafe "const show = (id, key, now) => { const e = document.getElementById(id); if (e && e.shown !== now) { e.shown = now; e[key] = now; } }; show('time', 'textContent', $1); show('fps', 'textContent', $2 + ' fps'); show('gameter', 'className', $3 ? 'charge' : $4 ? 'cooldown' : 'ready'); show('gafill', 'style', 'height: ' + $5 + '%');" jsShowNumbers :: JSVal -> Int -> Bool -> Bool -> Int -> IO ()
 #else
 -- Native builds are only for the editor and the linters.
-jsNow :: IO Double
-jsNow = pure 0
+performanceNow :: IO Double
+performanceNow = pure 0
 
-jsWidth, jsHeight :: IO Int
-jsWidth = pure 0
-jsHeight = pure 0
+innerWidth, innerHeight :: IO Int
+innerWidth = pure 0
+innerHeight = pure 0
 
-jsCurrentTime, jsMovementX, jsMovementY, jsTimeStamp :: JSVal -> IO Double
-jsCurrentTime _ = pure 0
-jsMovementX _ = pure 0
-jsMovementY _ = pure 0
-jsTimeStamp _ = pure 0
+currentTime, movementX, movementY, timeStamp :: JSVal -> IO Double
+currentTime _ = pure 0
+movementX _ = pure 0
+movementY _ = pure 0
+timeStamp _ = pure 0
 
 jsShowNumbers :: JSVal -> Int -> Bool -> Bool -> Int -> IO ()
-jsShowNumbers _ _ _ _ _ = pure ()
+jsShowNumbers = mempty
 #endif

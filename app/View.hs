@@ -36,10 +36,8 @@ import Storage (Options (..), defaultOptions, schemeOf)
 import Text.Read (readMaybe)
 import Web qualified
 
--- | Puts a part in the page: its name, what it shows of the game, and how. Miso builds a part
--- again when what it shows changes, and only that part: building all of the page takes longer
--- than a frame. It shows one in a frame: the page itself and the HUD first, then
--- the others in the order that they are in the page.
+-- | Puts a part in the page: its name, what it shows of the game, and how. Miso only builds a
+-- part again when what it shows changes: building all of the page takes longer than a frame.
 type Put c = forall a m. (Eq a) => MisoString -> (Model -> a) -> (a -> View c () a Msg) -> View c () m Msg
 
 data Msg
@@ -83,7 +81,7 @@ shownPage m = case m.page of
   Maps _ -> Just (Maps Nothing)
   _settings -> Just Settings
 
--- | Everything. The menu's pages stay here, hidden: opening one only has to show it.
+-- | Everything. The menu's pages stay, hidden, so that opening one is fast.
 viewPage :: Put c -> Maybe Page -> View c () m Msg
 viewPage put shown =
   div_ [class_ "game"] $
@@ -107,6 +105,14 @@ showLive m = Web.showNumbers (ms (clock (runSeconds p))) (round m.fps) (isJust p
     p = m.cur
     gaFill = maybe (if hasUse p then 1 - p.cooldown / gaCooldown else 0) (chargeOf . (.gaTime)) p.ga
 
+-- | A button of a class, with what a click does and its label.
+button :: MisoString -> Msg -> MisoString -> View c () m Msg
+button class' msg label = button_ [class_ class', onClick msg] [text label]
+
+-- | A page of the menu in a panel, with a way back.
+panel :: MisoString -> MisoString -> [View c () m Msg] -> View c () m Msg
+panel class' title content = div_ [class_ class'] (div_ [class_ "head"] [h1_ [] [text title], button "back" (open MainMenu) "Back"] : content)
+
 -- | Only for touch screens. "Input" reads the commands from the ids.
 touchButtons :: View c () m Msg
 touchButtons =
@@ -115,18 +121,14 @@ touchButtons =
     ( button_ [id_ "pause", onClick (open Settings)] [text "☰"]
         : [ button_ [id_ name] [text label]
           | (name, label) <-
-              [("joystick", "Move"), (command BackToCheckpoint, "Reset"), (command (Act Beam), "Beam"), (command (Act Crouch), "Crouch")]
-                ++ [(command (Act GA), "GA"), (command (Act Jump), "Jump")]
+              ("joystick", "Move") : [(ms (show c), label) | (c, label) <- [(BackToCheckpoint, "Reset"), (Act Beam, "Beam"), (Act Crouch, "Crouch"), (Act GA, "GA"), (Act Jump, "Jump")]]
           ]
     )
-  where
-    command = ms . show
 
 -- | What the HUD shows, but for what 'showLive' does: whether GA would start now, the numbers
--- around the time (in infinite mode Left), the boxes, each with its class, the hint with the
--- default keys and the keys to put in it, the frame timing, and whether to show the touch buttons.
--- Quick to make: it is in every frame. The last three only while playing: in the menu the HUD
--- would hold up the answer to a click.
+-- around the time (in infinite mode Left), the boxes, each with its class, the hint and the keys
+-- to put in it, the frame timing, and whether to show the touch buttons. The last three only
+-- while playing: in the menu the HUD would hold up the answer to a click.
 type Hud = (Bool, Either (Int, Int) (Int, Int, Int), [(MisoString, MisoString)], Maybe (String, Bindings), Maybe FrameStats.FrameStats, Bool)
 
 hudOf :: Model -> Hud
@@ -189,10 +191,9 @@ menu put (started, infinite, bestScore, toggleGa, bindings) =
     [ h1_ [] [text "mparkour"]
     , p_ [] [text "Reach every checkpoint. Touching the ground outside a checkpoint will reset you."]
     , div_ [class_ "buttons"] $
-        [button_ [class_ "play", onClick (if started then Play id else open (Maps Nothing))] [text (if started then "Resume" else "Play")]]
-          ++ [button_ [onClick (open (Maps Nothing))] [text "Maps"] | started]
-          ++ [button_ [onClick (Play startInfinite)] [text "Infinite mode"] | not infinite]
-          ++ [button_ [onClick (open Settings)] [text "Settings"]]
+        (if started then [button "play" (Play id) "Resume", button "" maps "Maps"] else [button "play" maps "Play"])
+          ++ [button "" (Play startInfinite) "Infinite mode" | not infinite]
+          ++ [button "" (open Settings) "Settings"]
     , div_
         [class_ "controls"]
         [ table_
@@ -214,16 +215,18 @@ menu put (started, infinite, bestScore, toggleGa, bindings) =
     , p_ [] [text ("Best infinite run: " <> ms (checkpointCount bestScore) <> ".") | bestScore > 0]
     , put "tuning" (.options.curve) tuning
     ]
+  where
+    maps = open (Maps Nothing)
 
 -- | The maps to choose from, and beside them the details of one: another page of the menu.
 mapSelection :: Put c -> View c () m Msg
 mapSelection put =
   div_
     [class_ "menu"]
-    [ div_
-        [class_ "panel wide"]
-        [ div_ [class_ "head"] [h1_ [] [text "Maps"], button_ [class_ "back", onClick (open MainMenu)] [text "Back"]]
-        , div_
+    [ panel
+        "panel wide"
+        "Maps"
+        [ div_
             [class_ "selection"]
             [ put "details" (\m -> (`Map.lookup` m.maps) =<< details m) mapDetails
             , put "maps" (\m -> (details m, mapsInOrder m)) (\(selected, maps) -> div_ [class_ "maps"] (map (mapTile selected) maps))
@@ -231,13 +234,12 @@ mapSelection put =
         ]
     ]
 
--- | Takes the file name of the map whose details are open.
 mapTile :: Maybe MisoString -> GameMap -> View c () m Msg
 mapTile selected g =
   div_
     [class_ "map"]
     [ button_ [class_ "start", onClick (Play (playMap g.file))] [img_ [src_ g.picture], h2_ [] [text (ms g.mapLevel.levelName)], difficultyRow g]
-    , button_ [class_ (if isOpen then "info picked" else "info"), onClick (open (Maps (if isOpen then Nothing else Just g.file)))] [text "Details"]
+    , button (if isOpen then "info picked" else "info") (open (Maps (if isOpen then Nothing else Just g.file))) "Details"
     ]
   where
     isOpen = selected == Just g.file
@@ -272,20 +274,20 @@ settings :: Put c -> Page -> View c () m Msg
 settings put page =
   div_
     [class_ "menu"]
-    ( div_
-        [class_ "panel"]
-        [ div_ [class_ "head"] [h1_ [] [text "Settings"], button_ [class_ "back", onClick (open MainMenu)] [text "Back"]]
-        , put "options" (\Model{options = o} -> (o.sensitivity, o.volume, o.showFrames, o.toggleGa, o.noise, o.rain)) optionRows
+    ( panel
+        "panel"
+        "Settings"
+        [ put "options" (\Model{options = o} -> (o.sensitivity, o.volume, o.showFrames, o.toggleGa, o.noise, o.rain)) optionRows
         , put "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows
         , put "keys" (.options.bindings) keyRows
         , div_ [class_ "foot"] $
             if page == ConfirmReset
               then -- Cancel is where Reset was, so that a double click resets nothing.
                 [ span_ [] [text "Reset all settings and keys?"]
-                , button_ [class_ "danger", onClick (Change resetSettings)] [text "Yes, reset"]
-                , button_ [onClick (open Settings)] [text "Cancel"]
+                , button "danger" (Change resetSettings) "Yes, reset"
+                , button "" (open Settings) "Cancel"
                 ]
-              else [button_ [class_ "reset", onClick (open ConfirmReset)] [text "Reset"]]
+              else [button "reset" (open ConfirmReset) "Reset"]
         ]
         : [ -- Over the whole menu, so that a mouse button being bound clicks nothing.
           div_
@@ -305,32 +307,27 @@ optionRows :: (Double, Double, Bool, Bool, Bool, Bool) -> View c () m Msg
 optionRows (sensitivity, volume, showFrames, toggleGa, noise, rain) =
   div_
     []
-    [ row
-        "Look sensitivity"
-        [ slider 0.5 6 0.1 sensitivity (\x o -> o{sensitivity = x})
-        , span_ [] [text (ms sensitivity)]
-        ]
+    [ row "Look sensitivity" [slider 0.5 6 0.1 sensitivity (\x o -> o{sensitivity = x}), span_ [] [text (ms sensitivity)]]
     , row "Volume" [slider 0 100 5 volume (\x o -> o{volume = x})]
-    , row "Show frame timing" [checkbox showFrames (\on o -> o{showFrames = on})]
-    , row "Toggle GA" [checkbox toggleGa (\on o -> o{toggleGa = on})]
-    , row "Noise effects" [checkbox noise (\on o -> o{noise = on})]
-    , row "Rain" [checkbox rain (\on o -> o{rain = on})]
+    , checkbox "Show frame timing" showFrames (\on o -> o{showFrames = on})
+    , checkbox "Toggle GA" toggleGa (\on o -> o{toggleGa = on})
+    , checkbox "Noise effects" noise (\on o -> o{noise = on})
+    , checkbox "Rain" rain (\on o -> o{rain = on})
     ]
   where
-    checkbox on set = input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> setOption (set new))]
+    checkbox name on set = row name . (: []) $ input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> setOption (set new))]
 
--- | Takes the name of the colorscheme in use, and the player's own schemes.
 schemeRows :: (String, [(String, Scheme)]) -> View c () m Msg
 schemeRows (chosen, own) =
   div_ [] $
     row
       "Colorscheme"
-      ( [button_ [class_ (if name == chosen then "picked" else "pick"), onClick (setSchemes name own)] [text (ms name)] | (name, _) <- builtIn ++ own]
-          ++ [button_ [class_ "add", onClick (setOption (\o -> o{scheme = newName, ownSchemes = own ++ [(newName, schemeOf o)]}))] [text "+"]]
+      ( [button (if name == chosen then "picked" else "pick") (setSchemes name own) (ms name) | (name, _) <- builtIn ++ own]
+          ++ [button "add" (setOption (\o -> o{scheme = newName, ownSchemes = own ++ [(newName, schemeOf o)]})) "+"]
       )
       : [ row (ms chosen) $
             [Html.label_ [] [input_ [type_ "color", value_ (ms (toHex (colourOf scheme role))), onChange (recolour role)], text (ms label)] | (role, label) <- roles]
-              ++ [button_ [class_ "reset", onClick (setSchemes defaultScheme (filter ((/= chosen) . fst) own))] [text "Delete"]]
+              ++ [button "reset" (setSchemes defaultScheme (filter ((/= chosen) . fst) own)) "Delete"]
         | Just scheme <- [lookup chosen own]
         ]
   where
@@ -348,10 +345,8 @@ keyRows bindings =
       ++ [p_ [] [text "Orange keys do more than one thing."] | any (isShared bindings . snd) bindings]
   where
     key c chord =
-      button_
-        [class_ (if isShared bindings chord then "key shared" else "key"), onClick (setOption (\o -> o{bindings = delete (c, chord) o.bindings}))]
-        [text (ms (chordName chord))]
-    add c = button_ [class_ "add", onClick (open (Rebinding c))] [text "+"]
+      button (if isShared bindings chord then "key shared" else "key") (setOption (\o -> o{bindings = delete (c, chord) o.bindings})) (ms (chordName chord))
+    add c = button "add" (open (Rebinding c)) "+"
 
 -- | What the settings call each command, in order.
 commandNames :: [(Command, MisoString)]
@@ -393,7 +388,7 @@ tuning curve =
             | (_, k) <- curveKnobs
             ]
         )
-    , button_ [onClick (setOption (\o -> o{curve = defaultGaCurve}))] [text "Reset"]
+    , button "" (setOption (\o -> o{curve = defaultGaCurve})) "Reset"
     , pre_ [] [text (ms (unlines [name <> " = " <> show (k.knobGet curve) | (name, k) <- curveKnobs]))]
     ]
 

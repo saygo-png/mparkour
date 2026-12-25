@@ -13,26 +13,26 @@ type = "Exclude"
 id = "STAN-0302"
 directory = "app/"
 
-# Render walks every Material with [minBound .. maxBound]: derived Enum, two values.
+# Walking every value of a type with [minBound ..], which derives Enum.
 [[check]]
 type = "Exclude"
 id = "STAN-0010"
-file = "src/Mparkour/Level.hs"
+scope = "all"
 
 [[check]]
 type = "Exclude"
 id = "STAN-0011"
-file = "src/Mparkour/Level.hs"
+scope = "all"
 
 [[check]]
 type = "Exclude"
 id = "STAN-0012"
-file = "src/Mparkour/Level.hs"
+scope = "all"
 
 [[check]]
 type = "Exclude"
 id = "STAN-0210"
-file = "app/Render.hs"
+scope = "all"
 
 # In the tests a partial function failing is a failed test.
 [[check]]
