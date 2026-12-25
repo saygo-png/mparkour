@@ -90,7 +90,6 @@ data Frame = Frame
   , bhop :: Maybe (Double, Double)
   -- ^ The height of the ground at the last bhop, and the seconds since.
   , bhopStored :: Bool
-  , gaReady :: Bool
   , noise :: Bool
   , rain :: Bool
   }
@@ -137,7 +136,7 @@ makeProps Scene3D{scene, camera, colour} = do
   cylinder <- new "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
   beam <- newMesh cylinder =<< sheer (colour Yellow) ["opacity" := (0.8 :: Double)]
   setField beam "frustumCulled" False
-  (halo, _) <- glowSprite (colour Yellow)
+  halo <- glowSprite (colour Yellow)
   bhopWave <- makeWave (colour Green)
   checkpointWaves <- mapM (makeWave . colour) [Green, Gray]
   leaf <- makeLeaf (colour Green)
@@ -504,12 +503,12 @@ polygons faces = do
   call_ geo "computeVertexNormals" ()
   pure geo
 
--- | The camera-facing glow around a crystal and on the wand's tip.
-glowSprite :: Colour -> IO (Object, Paint)
+-- | The camera-facing glow around a crystal.
+glowSprite :: Colour -> IO Object
 glowSprite colour = do
   density <- radialMask 128 [(0, 0.9), (0.3, 0.6), (1, 0)]
   paint <- grained ["GRAIN_SPRITE" := True] =<< new "SpriteMaterial" =<< object ["color" := colour, "alphaMap" := density, "depthWrite" := False, "transparent" := True]
-  (,paint) <$> new "Sprite" [paint]
+  new "Sprite" [paint]
 
 -- | A square texture this wide, of densities from its middle (0) to its edge (1), and
 -- on to its corners.
@@ -766,8 +765,6 @@ runWave (ring, paint) from radius age = do
 data Wand = Wand
   { held :: Object
   , tip :: Tip
-  , glows :: [(Object, Paint, Double)]
-  -- ^ The tip's glow, and the part of it that is drawn over the wand, with their opacities.
   }
 
 -- | The wand's tip, and where the end of the wand points (it may be crooked), in the
@@ -785,7 +782,7 @@ wandRest :: Quaternion
 wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
 
 -- | The model that web/index.html loads (web/models/README.md), painted and scaled to
--- 'wandLength'. The glow and the beam start at its @Tip@.
+-- 'wandLength'. The beam starts at its @Tip@.
 makeWand :: (Role -> Colour) -> IO Wand
 makeWand colour = do
   -- 'await' is lazy.
@@ -812,12 +809,7 @@ makeWand colour = do
 
   held <- new "Group" ()
   call_ held "add" [model]
-  -- The wand hides the glow, which then shows over it again, but thinner.
-  (under, underPaint) <- glowSprite (colour Yellow)
-  (over, overPaint) <- glowSprite (colour Yellow)
-  setField overPaint "depthTest" False
-  mapM_ (add held) [under, over]
-  pure Wand{held, tip = Tip{point = scale *^ top, along}, glows = [(under, underPaint, 1), (over, overPaint, 0.5)]}
+  pure Wand{held, tip = Tip{point = scale *^ top, along}}
 
 -- | Where the vertices of a mesh are in the world. None for other objects.
 vertices :: JSVal -> IO [Vec]
@@ -984,8 +976,6 @@ data Motion = Motion
   { time :: Double
   , lastEye :: Vec
   , raining :: Bool
-  , glow :: Double
-  -- ^ Of the wand's tip, from 0 to 1.
   , aim :: Quaternion
   -- ^ The wand's rotation toward the target.
   , swayNow :: Sway
@@ -1001,7 +991,6 @@ motionless time =
     { time
     , lastEye = 0
     , raining = False
-    , glow = 0
     , aim = wandRest
     , swayNow = resting 0
     , hand = wandRest
@@ -1014,8 +1003,6 @@ advance tip time f was =
     { time
     , lastEye = f.eye
     , raining = f.rain
-    , -- A quarter of the way in every frame.
-      glow = lerp was.glow (if f.gaReady then 1 else 0) 0.25
     , aim
     , swayNow
     , hand
@@ -1082,9 +1069,6 @@ drawLevel s f time old now = do
           V3 x y z = normOr up (f.eye - crystal)
   place p.halo (glowAt <$> aimedAt f)
   place p.wand.held (Just still{at = wandBase, turn = motion.hand})
-  forM_ p.wand.glows $ \(sprite, paint, share) -> do
-    place sprite (still{at = p.wand.tip.point, size = V3 0.2 0.2 (twinkle time)} <$ guard (motion.glow > 0.01))
-    setOpacity paint (share * motion.glow)
   drawLeaf p.leaf f motion.leafNow
   let start = onWand f motion.hand p.wand.tip.point
       beamTo end = still{at = start + 0.5 *^ way, turn = fromUnitVectors up (normalize way), size = V3 0.035 (norm way) 0.035}

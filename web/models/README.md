@@ -10,8 +10,8 @@ Models made in Blender, loaded by `web/index.html` before the game starts.
 
 1. Model the stick in Blender standing up: the end you hold at the origin,
    the tip pointing up (+Z).
-2. Mark the tip, where the glow and the beam start (see below). Without a
-   mark they start at the top of the model.
+2. Mark the tip, where the beam starts (see below). Without a mark it
+   starts at the top of the model.
 3. Size doesn't matter: the game scales the model so the tip is always as
    far from the hand.
 4. Colours don't matter either: the game paints the wand the colorscheme's
