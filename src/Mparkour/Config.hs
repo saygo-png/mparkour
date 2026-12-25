@@ -107,6 +107,11 @@ gaShort, gaAbove :: Double
 gaShort = 3.7
 gaAbove = 0.5
 
+-- | GA also arrives when a solid slows it down to this speed so close to its stop.
+gaStall, gaStallRange :: Double
+gaStall = 1
+gaStallRange = 2.8
+
 -- | For every metre that the player is above or below the crystal, the stop is this much
 -- closer to it. For every metre above it, the stop is also higher. [measured]
 gaCloser, gaHigher :: Double

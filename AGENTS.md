@@ -172,9 +172,11 @@ second event simply sees the state the first one left behind.
 - Arrival: once GA has gone past that point it stops pulling, and a tick holds the velocity to 7 m/s
   horizontally and 5 m/s vertically. The end window follows. A crouch GA ends going up, so its hop peaks near
   1.2 m. [measured]
+- GA also arrives when a solid, such as a roof right above the target, holds the player less than 2.8 m from that
+  point. [HYP]
 - GA ends on key release, on landing during the end window, or on a launch action. The cooldown starts when
   it ends, or after a launch when the boost ends (6.3). [measured]
-- If an obstacle blocks the flight, the player stays in GA pushing against it.
+- If an obstacle blocks the flight farther from that point, the player stays in GA pushing against it.
 
 ### 6.2 Charge
 
