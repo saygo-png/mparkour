@@ -34,17 +34,19 @@
       .frames svg { display: block; width: 300px; height: 30px; margin-top: 2px; background: color-mix(in srgb, var(--bg) 69%, transparent); }
       .hint { bottom: 18px; left: 50%; transform: translateX(-50%); max-width: 64ch; text-align: center; background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 6px 12px; }
       .orbnotice { top: 25%; left: 50%; transform: translate(-50%, -50%); font-size: 26px; font-weight: 700; color: var(--purple); background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 8px 18px; }
-      .maperror { top: 64px; left: 50%; transform: translateX(-50%); max-width: 80ch; background: color-mix(in srgb, var(--bg) 91%, transparent); border: 1px solid var(--red); color: var(--red); padding: 6px 12px; white-space: pre-wrap; z-index: 2; }
+      .problem { color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
+      .hud > .problem { top: 64px; left: 50%; transform: translateX(-50%); max-width: 80ch; background: color-mix(in srgb, var(--bg) 91%, transparent); border: 1px solid; padding: 6px 12px; }
       .menu { inset: 0; z-index: 1; --side: max(2.4rem, (100vw - 116rem) / 2); --top: clamp(2.4rem, 14vh, 14rem); display: grid; grid-template: 100% / 15rem 1fr; padding-left: var(--side); background: color-mix(in srgb, var(--bg) 93%, transparent); color: var(--fg4); font-size: 1.5rem; text-shadow: none !important; -webkit-user-select: text; user-select: text; }
       /* With only the rain behind it. */
       .menu.rainy { background: color-mix(in srgb, var(--bg) 60%, transparent); }
-      .menu:not([hidden]) ~ .hud > :not(.maperror) { display: none; }
+      .menu:not([hidden]) ~ .hud > * { display: none; }
       /* The pages scroll, each on its own. Nothing in them moves when what they show changes. */
       .page { overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--bg3) transparent; padding: var(--top) var(--side) 2.4rem 0; }
       .menu button { font: inherit; text-align: left; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
       .menu button:is(:hover, :focus-visible), .menu .picked { color: var(--yellow); outline: none; }
       .menu h2 { margin: 0; font-size: inherit; color: var(--fg); }
       .nav { display: flex; flex-direction: column; align-items: start; gap: 1.4rem; padding-top: var(--top); font-size: 1.8rem; line-height: 2.1rem; }
+      .nav .problem { margin: 0 1.6rem 1.4rem 0; font-size: 1.5rem; }
       .nav button:where(:first-child) { color: var(--fg); }
       .selection { display: grid; grid-template-columns: 1fr 22rem; gap: 3.2rem; align-items: start; }
       .maps { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 2.4rem; }
@@ -115,9 +117,22 @@
       const stdio = [new OpenFile(new File([])), ConsoleStdout.lineBuffered(console.log), ConsoleStdout.lineBuffered(console.error)];
       const wasi = new WASI([], [], stdio, { debug: false });
       const exports = {};
+      // An error in JS that Haskell calls would stop the game for good. So such a call gives
+      // undefined instead, and the game goes on.
+      const calls = jsffi(exports);
+      for (const [name, call] of Object.entries(calls)) {
+        // No rest parameter: it would make garbage in every call. No call has more parameters.
+        calls[name] = (a, b, c, d, e, f, g, h, i, j, k) => {
+          try {
+            return call(a, b, c, d, e, f, g, h, i, j, k);
+          } catch (error) {
+            console.error(error);
+          }
+        };
+      }
       const { instance } = await WebAssembly.instantiateStreaming(fetch("mparkour.wasm"), {
         wasi_snapshot_preview1: wasi.wasiImport,
-        ghc_wasm_jsffi: jsffi(exports),
+        ghc_wasm_jsffi: calls,
       });
       Object.assign(exports, instance.exports);
       wasi.initialize(instance);

@@ -20,7 +20,8 @@ import Data.IORef
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
-import Miso.DSL (JSVal, setField, (!))
+import Miso.DSL (Function (..), JSVal, isUndefined, jsg, setField, (!))
+import Miso.FFI (addEventListener)
 import Miso.String (MisoString)
 import Mparkour.Config (chargeTime)
 import System.Random (randomRIO)
@@ -85,12 +86,21 @@ with (Audio ref) act = mapM_ act =<< readIORef ref
 resume :: Audio -> IO ()
 resume audio@(Audio ref) = do
   synth <- readIORef ref
-  when (isNothing synth) $ (writeIORef ref . Just =<< makeSynth) `orElse` pure ()
+  when (isNothing synth) $ do
+    ctx <- Web.new "AudioContext" ()
+    -- Without it, the game is silent.
+    missing <- isUndefined ctx
+    unless missing $ writeIORef ref . Just =<< makeSynth ctx
   with audio $ \s -> forget =<< call s.ctx "resume" ()
 
-makeSynth :: IO Synth
-makeSynth = do
-  ctx <- Web.new "AudioContext" ()
+makeSynth :: JSVal -> IO Synth
+makeSynth ctx = do
+  -- A hidden tab has no frames, which would end a sound that loops.
+  document <- jsg "document"
+  Function onVisibility <- addEventListener document "visibilitychange" $ \_ -> do
+    hidden <- get document "hidden"
+    forget =<< call ctx (if hidden then "suspend" else "resume") ()
+  keepForever onVisibility
   master <- gainNode ctx 0
   connect master =<< ctx ! "destination"
   samples <- newIORef Map.empty

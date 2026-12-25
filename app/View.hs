@@ -13,7 +13,7 @@ import Control.Monad (guard)
 import Data.List (delete, find, (!?))
 import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe, maybeToList)
 import FrameStats qualified
 import Input (Raw)
 import Miso (DOMRef, View, text)
@@ -101,7 +101,7 @@ viewPage put shown =
   box
     "game"
     [ div_ [class_ (if any snd shown then "menu" else "menu rainy"), hidden_ (isNothing shown)] $
-        navigation shown : [div_ [class_ "page", hidden_ (fmap fst shown /= Just page)] [content] | (page, content) <- pages]
+        navigation put shown : [div_ [class_ "page", hidden_ (fmap fst shown /= Just page)] [content] | (page, content) <- pages]
     , -- With a key, so that another scheme gets a new canvas with a new scene.
       put "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [canvas_ [id_ "view", Miso.key_ (ms (show scheme)), Miso.onCreatedWith (NewCanvas scheme)] []])
     , put "hud" hudOf hud
@@ -114,13 +114,18 @@ viewPage put shown =
       ]
 
 -- | The menu's buttons, beside each of its pages.
-navigation :: Maybe (Page, Bool) -> View c () m Msg
-navigation shown =
+navigation :: Put c -> Maybe (Page, Bool) -> View c () m Msg
+navigation put shown =
   box "nav" $
     (if any snd shown then [button "" (Play id) "Resume", to (Maps Nothing) "Maps"] else [to (Maps Nothing) "Play"])
       ++ [button "" (Play startInfinite) "Infinite", to Controls "Controls", to Settings "Settings"]
+      ++ [put "problems" problems (div_ [] . map (box "problem" . pure . text))]
   where
     to page = button (if fmap fst shown == Just page then "picked" else "") (open page)
+
+-- | What the menu warns of.
+problems :: Model -> [MisoString]
+problems m = maybeToList m.problem ++ ["Your browser blocks storage for this page, so your settings and runs won't be saved." | not m.canSave]
 
 -- | Shows what changes in almost every frame, without miso: 'hud' leaves these empty.
 showLive :: Model -> IO ()
@@ -190,7 +195,7 @@ hudOf m =
     notices =
       [("gaunlimited", "∞") | p.gaLeft == Unlimited]
         ++ [("orbnotice", "Pick up the " <> (if n.orbsNeed == 1 then "orb" else "orbs") <> ". " <> ms n.orbsHave <> "/" <> ms n.orbsNeed) | Just n <- [p.orbNotice]]
-        ++ [("maperror", "The map didn't load: " <> e) | Just e <- [m.mapError]]
+        ++ [("problem", e) | Just e <- [m.problem]]
         ++ [("hint", "Finished in " <> ms (clock (runSeconds p)) <> ". " <> freeMode) | m.playing, isJust p.finishedAt]
     freeMode = "Free mode: the ground is safe and GA is unlimited. " <> keysFor RestartRun m.options.bindings <> " to run again"
     hint

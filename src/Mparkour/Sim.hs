@@ -587,8 +587,11 @@ triggers level cap onGround landing p
         }
     finishing = next + 1 == length level.checkpoints
 
+-- | Whether the feet are in a checkpoint's circle, and not on a roof over it or below it.
 inCircle :: Vec -> Checkpoint -> Bool
-inCircle feet cp = norm (horizontal (feet - cp.cpCentre)) <= cp.cpRadius
+inCircle feet cp = norm (horizontal d) <= cp.cpRadius && abs d.y < 1
+  where
+    d = feet - cp.cpCentre
 
 -- | The landing jump (5.2).
 landingJump :: PlayerState -> PlayerState -> PlayerState

@@ -354,7 +354,7 @@ groundTests =
   where
     falling vel = let level = scene [] [] [0] in (level, (placed level (V3 0 50 0)){vel})
     staysPut poly from height = do
-      let level = safeScene [(Ground, poly)] []
+      let level = (safeScene [(Ground, poly)] []){checkpoints = [circle 1000 Unlimited (V3 0 height 0)]}
           states = runFrom level (placed level from) [] 10
           final = last states
       check "standing on it" (> height) final.pos.y
@@ -546,6 +546,12 @@ checkpointTests =
       assertBool "the GA ended" (not (all flying (dropWhile (not . flying) held)))
       assertEqual "no cooldown after it" 0 (maximum [p.cooldown | p <- held, not (flying p)])
       assertEqual "reached on cooldown" [(True, 0)] [(a.cooldown > 0, b.cooldown) | (a, b) <- reached (states [lookAt 400 0 3 (Release GA)])]
+  , testCase "not_below_or_above_a_checkpoint" $ do
+      let platform = box (V3 0 6 (-6)) (V3 3 0.3 3)
+          level height = (scene [ground, (Ground, platform)] [] []){checkpoints = [circle 4 Unlimited 0, circle 3 Unlimited (V3 0 height (-6))]}
+          lands height y = (last (runFrom (level height) (placed (level height) (V3 0 y (-6))) [] 0.5)).checkpoint
+      assertEqual "on the platform, under it" [1, 0] [lands 6.3 6.5, lands 6.3 0.2]
+      assertEqual "on the ground, on the roof" [1, 0] [lands 0 0.2, lands 0 6.5]
   , testCase "respawn_key" $ do
       let final = last (run threeCircles [at 0 (Press Forward), at 1000 Respawn] 1.01)
       assertEqual "reached the second checkpoint" 1 final.checkpoint

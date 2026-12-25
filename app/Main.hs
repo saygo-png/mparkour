@@ -76,7 +76,8 @@ update devices name pick = \case
   Tell -> getContext >>= refresh
   NewCanvas scheme dom -> do
     w <- getContext
-    sync (mapM_ Render.close w.scene >> NewScene <$> Render.setup (colourOf scheme) dom)
+    let noWebGL = Change (\m -> m{problem = Just "The game can't be drawn: the browser has no WebGL 2."})
+    sync (mapM_ Render.close w.scene >> maybe noWebGL NewScene <$> Render.setup (colourOf scheme) dom)
   NewScene scene -> modifyContext (\w -> w{scene = Just scene})
   Play f -> do
     w <- getContext
@@ -185,13 +186,14 @@ preview file = do
     let m = playMap file (addMap GameMap{file, mapLevel, picture = "", runs = []} (initialModel False (Storage.defaultOptions False) (mkStdGen 0) 0))
         (eye, view) = overview mapLevel
     canvas <- Web.newCanvas
-    scene <- Render.setup (colourOf (schemeOf m.options)) canvas
-    -- By then, everything has dissolved into the level.
-    threadDelay 2000000
-    url <- Render.picture scene (frame m){Render.eye, Render.view, Render.rain = False}
-    image <- Web.new "Image" ()
-    setField image "src" url
-    Web.call_ Web.body "append" [image]
+    made <- Render.setup (colourOf (schemeOf m.options)) canvas
+    forM_ made $ \scene -> do
+      -- By then, everything has dissolved into the level.
+      threadDelay 2000000
+      url <- Render.picture scene (frame m){Render.eye, Render.view, Render.rain = False}
+      image <- Web.new "Image" ()
+      setField image "src" url
+      Web.call_ Web.body "append" [image]
 
 -- | Where to look at a level from, and which way: past the start to the next checkpoint, from
 -- behind and above, from the side where nothing is in the way. If there is none, from the start itself.
@@ -216,7 +218,8 @@ play = do
   applyOptions input options
   bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
-  let start = initialModel phone options seed bestScore
+  canSave <- Storage.works
+  let start = (initialModel phone options seed bestScore){canSave}
       devices = Devices{input, audio}
       page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
   startAppWithContext
@@ -227,21 +230,23 @@ play = do
 -- | Sends the maps as they load. The menu is there before them, so that the page loads fast.
 loadMaps :: Sub a Msg
 loadMaps sink _ = do
-  files <- Web.filesIn "maps"
-  forM_ (filter (".map" `Miso.String.isSuffixOf`) files) $ \file -> Web.background $ do
+  files <- filter (".map" `Miso.String.isSuffixOf`) <$> Web.filesIn "maps"
+  when (null files) $ sink (Change (\m -> m{problem = Just "The maps didn't load."}))
+  forM_ files $ \file -> Web.background $ do
     fetched <- fetchMap file
     -- Fetched, because the single HTML file of the game has its files behind @fetch@.
-    blob <- (`Web.contents` "blob") =<< Web.fetch ("maps/" <> Miso.String.dropEnd 4 file <> ".webp") []
-    picture <- fromJSValUnchecked =<< Web.call (jsg "URL") "createObjectURL" [blob]
+    -- A map without a picture can still be played.
+    picture <- (`Web.orElse` pure "") $ do
+      blob <- (`Web.contents` "blob") =<< Web.fetch ("maps/" <> Miso.String.dropEnd 4 file <> ".webp") []
+      fromJSValUnchecked =<< Web.call (jsg "URL") "createObjectURL" [blob]
     runs <- Storage.load ("runs." <> file)
     -- Older versions of the game saved only the times, or only the best one.
     times <- Storage.load ("runs." <> file)
     best <- Storage.load ("best." <> file)
-    let failed err m = m{mapError = Just (file <> ": " <> err)}
-        g = GameMap{file, mapLevel = emptyLevel, picture, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs}
+    let g = GameMap{file, mapLevel = emptyLevel, picture, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs}
     sink . Change $ case fmap (parseMap . fromMisoString . fst) fetched of
-      Nothing -> failed "not found"
-      Just (Left err) -> failed (ms err)
+      Nothing -> mapProblem file "not found"
+      Just (Left err) -> mapProblem file (ms err)
       Just (Right mapLevel) -> addMap g{mapLevel}
     forM_ fetched $ \(source, dev) -> when dev (watchMap g source sink)
 

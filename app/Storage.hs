@@ -15,6 +15,7 @@ module Storage (
   saveOptions,
   load,
   save,
+  works,
 ) where
 
 import Control.Monad (foldM, forM_)
@@ -121,3 +122,7 @@ load k = do
 
 save :: (Show a) => MisoString -> a -> IO ()
 save k v = Web.call_ (jsg "localStorage") "setItem" ("mparkour." <> k, ms (show v)) `Web.orElse` pure ()
+
+-- | Whether what is saved is there afterwards.
+works :: IO Bool
+works = save "works" True >> (== Just True) <$> load "works"

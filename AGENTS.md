@@ -267,8 +267,8 @@ Still open:
   GA has ended does. Checkpoints and required orbs work as usual. [USER]
   Kill zones also return you, anywhere. [USER]
 - Checkpoint: a flat circle on the ground, radius per checkpoint (2.8 m on the main course). It counts only
-  when you land on the ground inside it, not while passing above it. It is drawn as the circle plus a short
-  cylinder wall whose colour fades upward to 10% opacity. [USER]
+  when you land on the ground inside it, not while passing above it, and not on a roof over it or under its
+  platform. It is drawn as the circle plus a short cylinder wall whose colour fades upward to 10% opacity. [USER]
 - Checkpoint colours: the next one is green and the one after it aqua. The current and the completed ones are
   gray, and of those only the current one has its wall. Any further ones are hidden, and so are the
   crystals and orbs of the sections that lead to them. The rim (the cylinder wall)
@@ -323,6 +323,7 @@ Still open:
   stay in a column beside the page they open, and nothing moves or changes size when a page shows something else.
   Until the player picks a map, only the rain is behind it. [USER]
   It fills every window the same way, in the font that comes with the game. Its text can be selected. [USER]
+  Problems show in red below its buttons, such as a browser that blocks storage, so that nothing is saved. [USER]
 - Loading: the page is very fast to load. [USER] The menu appears first. The maps load after it, and the
   scene, but for the rain, is made when the player picks the first map.
 - Controls: one page lists every action with its keys, and changes them. [USER] Every action takes
