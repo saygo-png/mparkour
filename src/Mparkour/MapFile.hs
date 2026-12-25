@@ -7,7 +7,7 @@ module Mparkour.MapFile (parseMap) where
 
 import Control.Monad (forM, forM_, guard)
 import Data.Char (isSpace, toLower)
-import Data.List (find, isPrefixOf, isSuffixOf, sortOn)
+import Data.List (elemIndex, find, isPrefixOf, isSuffixOf, sortOn)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Mparkour.Geometry
 import Mparkour.Level
@@ -94,35 +94,35 @@ toLevel es = do
   solids <- traverse solid (concatMap (.blocks) (named groups))
   killZones <- traverse solid (concatMap (.blocks) (named ["trigger_kill"]))
 
-  numbered <- sortOn fst <$> forM (named ["checkpoint"]) (\e -> (,e) <$> required e "number" readMaybe)
-  forM_ (zip [1 :: Int ..] numbered) $ \(i, (k, e)) ->
-    check e (k == i) $
-      "checkpoints must be numbered 1, 2, 3 and so on without gaps or repeats, but this one is " <> show k <> " where " <> show i <> " was expected"
-  checkpoints <- forM numbered $ \(_, e) -> do
+  -- A section is a layer with a checkpoint in it, and the order of the layers is the course's.
+  placed <- forM (named ["checkpoint"]) $ \e -> case layerOf e of
+    Nothing -> Left (at e.line "a checkpoint must be in a layer of its own, not in the default one. Each section is a layer")
+    Just layer -> (\i -> ((i :: Maybe Int, layer.line), e)) <$> optional layer "_tb_layer_sort_index" readMaybe
+  let ordered = sortOn fst placed
+      sections = map (snd . fst) ordered
+  distinct placed $ \other -> "the checkpoint on line " <> show other <> " is in the same layer. Each section needs its own"
+  checkpoints <- forM ordered $ \(_, e) -> do
     (centre, radius, lowest) <- extent e
     ga <- optional e "ga" $ \s -> if map toLower s == "unlimited" then Just Unlimited else Uses <$> readMaybe s
     pure (Checkpoint (withY lowest centre) radius (fromMaybe (Uses 1) ga) (textOf "hint" e))
-  let checkpointFrom first e = required e "checkpoint" readMaybe >>= among first e
-      among first e k = do
-        check e (k >= first && k <= length checkpoints) $
-          textOf "classname" e <> "'s checkpoint must be one of " <> show first <> " to " <> show (length checkpoints) <> ", not " <> show k
-        pure (k - 1)
+  let sectionOf e = maybe (Left (at e.line ("this " <> textOf "classname" e <> " must be in a layer with a checkpoint"))) Right $ do
+        layer <- layerOf e
+        elemIndex layer.line sections
 
   orbs <- forM (named ["orb_refresh", "orb_required"]) $ \e -> do
     (centre, radius, _) <- extent e
-    if textOf "classname" e == "orb_refresh"
-      then Orb centre radius Refresh <$> (among 1 e . fromMaybe 1 =<< optional e "checkpoint" readMaybe)
-      else (\opened -> Orb centre radius (RequiredFor opened) (opened - 1)) <$> checkpointFrom 2 e
+    section <- sectionOf e
+    let required = textOf "classname" e == "orb_required"
+    check e (not required || section + 1 < length checkpoints) "this orb_required is in the last section, so there is no checkpoint for it to open"
+    pure (Orb centre radius (if required then RequiredFor (section + 1) else Refresh) section)
   crystals <- forM (named ["crystal"]) $ \e -> do
-    pos <- required e "origin" (position . words)
-    turn <- Turn <$> checkpointFrom 1 e <*> (fromMaybe 0 <$> optional e "orbs" readMaybe)
+    pos <- maybe (Left (at e.line "this crystal needs an origin")) Right =<< optional e "origin" (position . words)
+    turn <- Turn <$> sectionOf e <*> (fromMaybe 0 <$> optional e "orbs" readMaybe)
     check e (turn.turnOrbs >= 0) "crystal's orbs can't be negative"
-    pure (e, Crystal pos turn)
+    pure (Crystal pos turn, e)
   -- The crystal can't be in two places at once.
-  let turns = sortOn ((.crystalTurn) . snd) crystals
-  forM_ (zip turns (drop 1 turns)) $ \((a, c), (b, c')) ->
-    check b (c.crystalTurn /= c'.crystalTurn) $
-      "the crystal on line " <> show a.line <> " has the same checkpoint and orbs, and only one can be active at a time"
+  distinct [(c.crystalTurn, e) | (c, e) <- crystals] $ \other ->
+    "the crystal on line " <> show other <> " is in the same section with the same orbs, and only one can be active at a time"
 
   check world (not (null checkpoints)) "the map has no checkpoint"
   Right
@@ -131,7 +131,7 @@ toLevel es = do
       , description = textOf "description" world
       , difficulty
       , solids
-      , crystals = map snd crystals
+      , crystals = map fst crystals
       , checkpoints
       , orbs
       , killZones
@@ -140,6 +140,19 @@ toLevel es = do
   where
     groups = ["worldspawn", "func_group", "func_detail"]
     named names = filter ((`elem` names) . textOf "classname") es
+    -- TrenchBroom puts the id of its group on an entity, or else that of its layer. The
+    -- default layer has none.
+    layerOf e = maybe (holder "_tb_layer" e) layerOf (holder "_tb_group" e)
+    holder kind e = do
+      n <- lookup kind e.keys
+      find (\g -> textOf "_tb_type" g == kind && textOf "_tb_id" g == n) es
+
+-- | Checks that no two blocks have the same key. The message is given the line of the first.
+distinct :: (Ord k) => [(k, Block)] -> (Int -> String) -> Either String ()
+distinct keyed msg =
+  forM_ (zip sorted (drop 1 sorted)) $ \((k, a), (k', b)) -> check b (k /= k') (msg a.line)
+  where
+    sorted = sortOn fst keyed
 
 check :: Block -> Bool -> String -> Either String ()
 check b ok msg = if ok then Right () else Left (at b.line msg)
@@ -154,9 +167,6 @@ optional e k rd
   | otherwise = maybe (Left (at e.line ("can't read " <> k <> " " <> show v))) (Right . Just) (rd v)
   where
     v = textOf k e
-
-required :: Block -> String -> (String -> Maybe a) -> Either String a
-required e k rd = maybe (Left (at e.line ("this entity needs a " <> k))) Right =<< optional e k rd
 
 solid :: Block -> Either String Solid
 solid b = maybe (Left (at b.line "this brush doesn't close a solid")) (Right . Solid material) (brushPoly (map fst b.faces))
