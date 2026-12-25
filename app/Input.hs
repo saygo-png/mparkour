@@ -19,6 +19,8 @@ import Control.Exception (evaluate)
 import Control.Monad (forM_, unless, void, when)
 import Data.IORef
 import Data.List (delete, isInfixOf, partition, (\\))
+import Data.Map (Map)
+import Data.Map qualified as Map
 import Miso.DSL hiding (call, new, (!!))
 import Miso.FFI (now)
 import Miso.String (MisoString, fromMisoString)
@@ -60,8 +62,8 @@ data State = State
   -- ^ The keys and mouse buttons held, in the order they were pressed.
   , touch :: Bool
   -- ^ The last press on the page was a finger's: it plays without the lock.
-  , finger :: (Double, Double)
-  -- ^ Where the finger that looks around was last.
+  , fingers :: Map Int (Double, Double)
+  -- ^ Where each finger that looks around was last, by its number.
   , steering :: [Action]
   -- ^ Where the touch joystick goes.
   }
@@ -133,11 +135,11 @@ turn t dx dy s = push t (RawEvent Look) s{look = turned, queue = earlier}
       Raw{rawKind = RawEvent Look} : rest -> rest
       queue -> queue
 
--- | The finger that looks around moved. A thumb has less room than a mouse.
-drag :: Double -> (Double, Double) -> State -> State
-drag t at@(x, y) s = (turn t (3 * (x - x0)) (3 * (y - y0)) s){finger = at}
-  where
-    (x0, y0) = s.finger
+-- | A finger moved. A thumb has less room than a mouse.
+drag :: Double -> Int -> (Double, Double) -> State -> State
+drag t finger at@(x, y) s = case Map.lookup finger s.fingers of
+  Just (x0, y0) -> (turn t (3 * (x - x0)) (3 * (y - y0)) s){fingers = Map.insert finger at s.fingers}
+  Nothing -> s
 
 -- | The joystick goes in these directions.
 steer :: Double -> [Action] -> State -> State
@@ -151,7 +153,7 @@ byTouch s = s.mode == Playing && s.touch
 
 install :: IO Input
 install = do
-  ref <- newIORef State{queue = [], look = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, down = [], touch = False, finger = (0, 0), steering = []}
+  ref <- newIORef State{queue = [], look = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, down = [], touch = False, fingers = Map.empty, steering = []}
   window <- jsg "window"
   document <- jsg "document"
   let
@@ -185,12 +187,7 @@ install = do
           going <- if pressed then directions e else pure []
           pure (steer t going s)
         Nothing -> pure s
-    -- Fingers on the right half look around, also from a button.
-    whenLooking act e s = do
-      x <- get e "clientX"
-      y <- get e "clientY"
-      (width, _) <- windowSize
-      pure (if x > fromIntegral width / 2 then act (x, y) s else s)
+    position e = (,) <$> get e "clientX" <*> get e "clientY"
   on "keydown" (key True)
   on "keyup" (key False)
   on "mousedown" (button True)
@@ -204,15 +201,21 @@ install = do
     pure (if s.mode == Playing && not s.touch then turn t dx dy s else s)
   on "pointerdown" $ \t e s -> do
     device <- get e "pointerType"
-    touched <- whenLooking (\at s' -> s'{finger = at}) e s{touch = device == ("touch" :: MisoString)}
-    touchButton True t e touched
+    finger <- get e "pointerId"
+    at <- position e
+    (width, _) <- windowSize
+    -- Fingers that start on the right half look around, also from a button.
+    let fingers = if fst at > fromIntegral width / 2 then Map.insert finger at s.fingers else s.fingers
+    touchButton True t e s{touch = device == ("touch" :: MisoString), fingers}
   on "pointermove" $ \t e s ->
     if not (byTouch s)
       then pure s
       else do
         name <- targetId e
-        (if name == "joystick" then touchButton True t e else whenLooking (drag t) e) s
-  listen window False ["pointerup", "pointercancel"] (touchButton False)
+        if name == "joystick" then touchButton True t e s else drag t <$> get e "pointerId" <*> position e <*> pure s
+  listen window False ["pointerup", "pointercancel"] $ \t e s -> do
+    finger <- get e "pointerId"
+    touchButton False t e s{fingers = Map.delete finger s.fingers}
   -- Before miso handles the click, so that the menu opens in the same frame.
   listen window True ["click"] $ \t e s -> do
     name <- targetId e

@@ -22,7 +22,7 @@ import Miso.String (MisoString, fromMisoString, ms)
 import Miso.String qualified
 import Model
 import Mparkour.Config (tickDt)
-import Mparkour.Level (Checkpoint (..), Level (..))
+import Mparkour.Level (Checkpoint (..), Level (..), emptyLevel)
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
 import Mparkour.Scheme (colourOf, toHex)
@@ -238,11 +238,12 @@ loadMaps sink _ = do
     times <- Storage.load ("runs." <> file)
     best <- Storage.load ("best." <> file)
     let failed err m = m{mapError = Just (file <> ": " <> err)}
+        g = GameMap{file, mapLevel = emptyLevel, picture, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs}
     sink . Change $ case fmap (parseMap . fromMisoString . fst) fetched of
       Nothing -> failed "not found"
       Just (Left err) -> failed (ms err)
-      Just (Right mapLevel) -> addMap GameMap{file, mapLevel, picture, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs}
-    forM_ fetched $ \(source, dev) -> when dev (watchMap file source sink)
+      Just (Right mapLevel) -> addMap g{mapLevel}
+    forM_ fetched $ \(source, dev) -> when dev (watchMap g source sink)
 
 -- | A map's text, and whether the server marked it as served for development.
 fetchMap :: MisoString -> IO (Maybe (MisoString, Bool))
@@ -255,12 +256,12 @@ fetchMap file = (`Web.orElse` pure Nothing) $ do
   pure (if ok then Just (source, dev) else Nothing)
 
 -- | In development, polls a map, whose text is this now, and sends its changes.
-watchMap :: MisoString -> MisoString -> (Msg -> IO ()) -> IO ()
-watchMap file old sink = do
+watchMap :: GameMap -> MisoString -> (Msg -> IO ()) -> IO ()
+watchMap g old sink = do
   threadDelay 250000
-  fetchMap file >>= \case
-    Just (new, _) | new /= old -> sink (Change (changeMap file new)) >> watchMap file new sink
-    _same -> watchMap file old sink
+  fetchMap g.file >>= \case
+    Just (new, _) | new /= old -> sink (Change (changeMap g new)) >> watchMap g new sink
+    _same -> watchMap g old sink
 
 #ifdef wasm32_HOST_ARCH
 -- | web/index.html calls this once the module is loaded.
