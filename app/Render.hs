@@ -119,7 +119,7 @@ setup colour canvas = do
   setField scene "background" =<< new "Color" [colour Bg]
   setField scene "fog" =<< new "Fog" (colour Bg, fogNear, fogFar)
   camera <- new "PerspectiveCamera" (80 :: Double, 1 :: Double, 0.05 :: Double, fogFar)
-  rainfall <- makeRain (blend 0.5 (colour Blue) (colour Fg))
+  rainfall <- makeRain (colour Blue) (blend 0.5 (colour Blue) (colour Fg))
   mapM_ (add scene) [camera, rainfall.drops]
   time <- Miso.FFI.now
   drawn <- newIORef Drawn{window = (0, 0), noisy = Nothing, props = Nothing, levelView = Nothing, motion = motionless (time / 1000)}
@@ -581,8 +581,9 @@ dropSpeed, rainReach :: Double
 dropSpeed = 9
 rainReach = 26
 
-makeRain :: Colour -> IO Rain
-makeRain colour = do
+-- | The first colour is for its grains, the second for when the noise is off.
+makeRain :: Colour -> Colour -> IO Rain
+makeRain grains smooth = do
   geo <- new "InstancedBufferGeometry" ()
   -- Triangles around a circle of radius 1, each with its number as z: the falling drop,
   -- its ripple, and the droplets that jump up.
@@ -592,15 +593,14 @@ makeRain colour = do
         attribute <$ call_ geo "setAttribute" (name :: MisoString, attribute)
   hits <- perDrop "hit"
   surfaces <- perDrop "surface"
-  defines <- object ["COLOUR" := glslColour colour, "SPEED" := show dropSpeed]
   clock <- new "Uniform" [0 :: Double]
   uniforms <- object ["time" := clock]
   drops <-
     newMesh geo
+      =<< grained ["GRAIN_COLOUR" := glslColour grains, "COLOUR" := glslColour smooth, "SPEED" := show dropSpeed]
       =<< new "ShaderMaterial"
       =<< object
-        [ "defines" := defines
-        , "uniforms" := uniforms
+        [ "uniforms" := uniforms
         , "vertexShader" := rainVertex
         , "fragmentShader" := rainFragment
         , "transparent" := True
@@ -620,6 +620,7 @@ rainVertex =
   varying vec2 vAt;
   varying float vDensity;
   flat varying int vPart;
+  #include <fog_pars_vertex>
 
   void main() {
     vPart = int( position.z );
@@ -634,6 +635,8 @@ rainVertex =
     vec3 across = normalize( cross( surface.xyz, vec3( 0.0, 0.0, 1.0 ) ) );
     vec3 along = cross( surface.xyz, across );
     vec3 at;
+    // The grains of a drop fall with it, and those of a ripple lie on the surface.
+    vec2 grainAt = 99.0 * surface.ww + position.zz;
 
     if ( vPart == 0 ) {
       // It goes into the surface from its lower end on.
@@ -644,10 +647,20 @@ rainVertex =
       float width = max( 0.008, pixel );
       vDensity *= 0.008 / width;
       at += position.x * width * normalize( vec3( toEye.z, 0.0, - toEye.x ) + vec3( 1e-6, 0.0, 0.0 ) );
+      grainAt += vec2( position.x * width, at.y - height );
     } else if ( vPart == 1 ) {
-      float age = since / 0.9;
-      vDensity = age > 0.0 && age < 1.0 ? 0.9 * ( 1.0 - age ) * ( 1.0 - age ) : 0.0;
-      float radius = ( 0.14 + 0.16 * surface.w ) * sqrt( max( age, 0.0 ) );
+      #ifdef GRAIN
+        // Large enough for the grains to show a ring.
+        float age = since / 1.2;
+        float left = 1.0 - age;
+        float radius = 0.3 + 0.3 * surface.w;
+      #else
+        float age = since / 0.9;
+        float left = 0.9 * ( 1.0 - age ) * ( 1.0 - age );
+        float radius = 0.14 + 0.16 * surface.w;
+      #endif
+      vDensity = age > 0.0 && age < 1.0 ? left : 0.0;
+      radius *= sqrt( max( age, 0.0 ) );
       at = hit.xyz + 0.045 * surface.xyz + radius * ( position.x * across + position.y * along );
     } else {
       // Thrown up and outward, and falling back.
@@ -660,7 +673,16 @@ rainVertex =
       vDensity *= 0.011 * 0.011 / ( size * size );
       vec3 right = normalize( vec3( toEye.z, 0.0, - toEye.x ) + vec3( 1e-6, 0.0, 0.0 ) );
       at += size * ( position.x * right + position.y * normalize( cross( toEye, right ) ) );
+      grainAt += size * position.xy;
     }
+    #ifdef GRAIN
+      // Drops are too thin to be seen with few grains.
+      if ( vPart != 1 ) vDensity = 2.4 * sqrt( vDensity );
+    #endif
+    vGrainAngle = 2.0 / ( projectionMatrix[ 1 ][ 1 ] * 750.0 );
+    vGrainAt = vPart == 1 ? at : vec3( grainAt, 0.0 );
+    vGrainNormal = vPart == 1 ? surface.xyz : vec3( 0.0, 0.0, 1.0 );
+    vGrainEye = vPart == 1 ? cameraPosition : vec3( grainAt, away );
 
     // It swells and calms down about every 50 s, never twice the same: from a light
     // rain, with a sixth of the drops, to all of them.
@@ -678,6 +700,7 @@ rainFragment =
   varying vec2 vAt;
   varying float vDensity;
   flat varying int vPart;
+  #include <fog_pars_fragment>
 
   // A ring this wide, blurred to at least a pixel.
   float ring( float from, float radius ) {
@@ -685,12 +708,26 @@ rainFragment =
     return 0.1 / width * max( 1.0 - abs( from - radius ) / width, 0.0 );
   }
 
+  float ripple( float from ) {
+    #ifdef GRAIN
+      // A crest near its edge, like a checkpoint's wave.
+      return smoothstep( 0.45, 0.9, from ) * ( 1.0 - smoothstep( 0.9, 1.0, from ) );
+    #else
+      return ring( from, 0.88 ) + 0.5 * ring( from, 0.5 );
+    #endif
+  }
+
   void main() {
     float from = length( vAt );
     float share = vPart == 0 ? max( 0.5 - 0.5 * vAt.y, 0.0 ) * max( 1.0 - vAt.x * vAt.x, 0.0 )
-      : vPart == 1 ? ring( from, 0.88 ) + 0.5 * ring( from, 0.5 )
+      : vPart == 1 ? ripple( from )
       : 1.0 - smoothstep( 0.5, 1.0, from );
-    gl_FragColor = vec4( COLOUR, share * vDensity );
+    #ifdef GRAIN
+      gl_FragColor = vec4( GRAIN_COLOUR, share * vDensity );
+    #else
+      gl_FragColor = vec4( COLOUR, share * vDensity );
+    #endif
+    #include <fog_fragment>
   }
   """
 
