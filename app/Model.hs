@@ -15,6 +15,7 @@ module Model (
   addMap,
   addRun,
   changeMap,
+  mapProblem,
   respond,
   nextFrame,
   levelOf,
@@ -75,8 +76,10 @@ data Model = Model
   , lastScore :: Maybe Int
   -- ^ The checkpoints reached in the last infinite run, and the most in any.
   , bestScore :: Int
-  , mapError :: Maybe MisoString
-  -- ^ Why the latest map didn't load; the previous course stays.
+  , problem :: Maybe MisoString
+  -- ^ What the player should know about, like why the latest map didn't load.
+  , canSave :: Bool
+  -- ^ Whether the browser lets the game remember anything.
   , sounds :: [Sound]
   -- ^ To play with the next frame.
   , planned :: [Model -> Model]
@@ -152,7 +155,8 @@ initialModel phone options seed bestScore =
     , seed
     , lastScore = Nothing
     , bestScore
-    , mapError = Nothing
+    , problem = Nothing
+    , canSave = True
     , sounds = []
     , planned = []
     }
@@ -178,7 +182,7 @@ startOver m = m{prev = p, cur = p, bhop = Nothing}
 
 -- | Starts a map, by its file name, from its first checkpoint.
 playMap :: MisoString -> Model -> Model
-playMap file m = maybe m (\g -> restart (setLevel g.mapLevel m{mapName = file, infinite = Nothing, mapError = Nothing})) (Map.lookup file m.maps)
+playMap file m = maybe m (\g -> restart (setLevel g.mapLevel m{mapName = file, infinite = Nothing, problem = Nothing})) (Map.lookup file m.maps)
 
 startInfinite :: Model -> Model
 startInfinite m = (newRun m){lastScore = Nothing}
@@ -197,18 +201,22 @@ picked m = m.course.number > 0
 setLevel :: Level -> Model -> Model
 setLevel level m = m{course = Course (m.course.number + 1) level}
 
+-- | Tells the player that a map didn't load, and why.
+mapProblem :: MisoString -> MisoString -> Model -> Model
+mapProblem file why m = m{problem = Just (ms "The map didn't load: " <> file <> ms ": " <> why)}
+
 -- | Swaps in a new version of a map, or adds it if no version of it loaded before. If it is
 -- being played, the place in the run stays unless its checkpoint is gone. If it doesn't load,
 -- the course stays.
 changeMap :: GameMap -> MisoString -> Model -> Model
 changeMap g src m = case parseMap (fromMisoString src) of
-  Left err -> m{mapError = Just (g.file <> ms (": " <> err))}
+  Left err -> mapProblem g.file (ms err) m
   Right level
     | isJust m.infinite || g.file /= m.mapName -> loaded
     | m.cur.checkpoint < length level.checkpoints -> setLevel level loaded
     | otherwise -> restart (setLevel level loaded)
     where
-      loaded = m{maps = Map.insertWith (\_ old -> old{mapLevel = level}) g.file g{mapLevel = level} m.maps, mapError = Nothing}
+      loaded = m{maps = Map.insertWith (\_ old -> old{mapLevel = level}) g.file g{mapLevel = level} m.maps, problem = Nothing}
 
 -- | The most ticks run in one frame; after a longer stall the run time skips ahead.
 maxTicksPerFrame :: Int

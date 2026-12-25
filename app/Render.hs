@@ -23,7 +23,7 @@ import Data.Set qualified as Set
 import Grain (extendChunk, glslColour, grained, installGrain, shaded, twinkle)
 import Miso.CSS.Color (rgba)
 import Miso.Canvas qualified as Canvas
-import Miso.DSL (FromJSVal (..), JSVal, ToObject, isUndefined, jsg, setField, (!))
+import Miso.DSL (FromJSVal (..), JSVal, ToObject, isNull, isUndefined, jsg, setField, (!))
 import Miso.FFI qualified
 import Miso.String (MisoString, fromMisoString)
 import Mparkour.Config (fogFar)
@@ -104,12 +104,18 @@ installShaders = do
   extendChunk "fog_pars_fragment" (<> "#ifdef STARS\nvarying float vTwinkle;\n#endif\n")
   extendChunk "fog_fragment" (starFragment <>)
 
-setup :: (Role -> Colour) -> JSVal -> IO Scene3D
+-- | Nothing without WebGL 2.
+setup :: (Role -> Colour) -> JSVal -> IO (Maybe Scene3D)
 setup colour canvas = do
   -- Made here to ask for a fast GPU and a desynchronized canvas.
   ctx <-
     call canvas "getContext" . ("webgl2" :: MisoString,)
       =<< object ["antialias" := True, "desynchronized" := True, "powerPreference" := ("high-performance" :: MisoString)]
+  missing <- isNull ctx
+  if missing then pure Nothing else Just <$> setupWith colour canvas ctx
+
+setupWith :: (Role -> Colour) -> JSVal -> JSVal -> IO Scene3D
+setupWith colour canvas ctx = do
   Obj renderer <- new "WebGLRenderer" =<< object ["canvas" := canvas, "context" := ctx]
   dpr <- get (jsg "window") "devicePixelRatio"
   call_ renderer "setPixelRatio" [min 1.5 (dpr :: Double)]
