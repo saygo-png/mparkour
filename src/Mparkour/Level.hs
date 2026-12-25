@@ -78,6 +78,8 @@ data Orb = Orb
   { orbCentre :: Vec
   , orbRadius :: Double
   , orbKind :: OrbKind
+  , orbSection :: Int
+  -- ^ The checkpoint that the section it is in starts at.
   }
 
 data Level = Level

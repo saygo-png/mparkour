@@ -81,7 +81,7 @@ circle :: Double -> GaLimit -> Vec -> Checkpoint
 circle cpRadius cpGa cpCentre = Checkpoint{cpCentre, cpRadius, cpGa, cpHint = ""}
 
 orb :: OrbKind -> Double -> Vec -> Orb
-orb orbKind orbRadius orbCentre = Orb{orbCentre, orbRadius, orbKind}
+orb orbKind orbRadius orbCentre = Orb{orbCentre, orbRadius, orbKind, orbSection = 0}
 
 ground :: (Material, Poly)
 ground = (Ground, box (V3 0 (-1) (-50)) (V3 100 1 100))
@@ -162,7 +162,7 @@ mapTests =
               [ entity [("classname", "checkpoint"), ("number", "2"), ("ga", "unlimited"), ("hint", "Go")] [boxBrush "mparkour/checkpoint" (-128, -448, 0) (128, -192, 8)]
               , entity [("classname", "crystal"), ("origin", "32 -160 128"), ("checkpoint", "2"), ("orbs", "1")] []
               , entity [("classname", "orb_required"), ("checkpoint", "2")] [boxBrush "mparkour/orb" (-48, -208, 208) (48, -112, 304)]
-              , entity [("classname", "orb_refresh")] [boxBrush "mparkour/orb" (-16, -176, 240) (16, -144, 272)]
+              , entity [("classname", "orb_refresh"), ("checkpoint", "2")] [boxBrush "mparkour/orb" (-16, -176, 240) (16, -144, 272)]
               , entity [("classname", "trigger_kill")] [defaultBrush "mparkour/kill"]
               ]
           )
@@ -171,7 +171,7 @@ mapTests =
       assertEqual "checkpoints" [(V3 0 0 0, 1, Uses 1, ""), (V3 0 0 10, 4, Unlimited, "Go")] [(c.cpCentre, c.cpRadius, c.cpGa, c.cpHint) | c <- level.checkpoints]
       assertEqual "crystals" [(V3 1 4 5, Turn 1 1)] [(c.crystalPos, c.crystalTurn) | c <- level.crystals]
       -- An orb is the sphere in the middle of its brush.
-      assertEqual "orbs" [(RequiredFor 1, V3 0 8 5, 1.5), (Refresh, V3 0 8 5, 0.5)] [(o.orbKind, o.orbCentre, o.orbRadius) | o <- level.orbs]
+      assertEqual "orbs" [(RequiredFor 1, V3 0 8 5, 1.5, 0), (Refresh, V3 0 8 5, 0.5, 1)] [(o.orbKind, o.orbCentre, o.orbRadius, o.orbSection) | o <- level.orbs]
       assertEqual "kill zones" 1 (length level.killZones)
       assertEqual "name" "Test" level.levelName
   , testCase "valve_220_faces" $ do

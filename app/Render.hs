@@ -196,7 +196,7 @@ makePaints colour = do
   crystalShape <- new "OctahedronGeometry" [1 :: Double]
   call_ crystalShape "scale" (0.45 :: Double, 0.75 :: Double, 0.45 :: Double)
   yellowCrystal <- scattering (colour Yellow) []
-  grayCrystal <- basic (colour Gray) []
+  grayCrystal <- scattering (colour Gray) []
   refresh <- scattering (colour Blue) []
   required <- scattering (colour Purple) []
   let circlesOf = do
@@ -208,7 +208,7 @@ makePaints colour = do
   oddCircles <- circlesOf
   wallFade <- linearMask [(0, 0.1), (1, 1)]
   walls <- forM checkpointLooks $ \(_, role, more) -> scattering (colour role) (["alphaMap" := wallFade, "depthWrite" := False] ++ more)
-  mapM_ keep [ground, slippery, killZone, grayCrystal]
+  mapM_ keep [ground, slippery, killZone]
   keep crystalShape
   pure
     Paints
@@ -296,20 +296,22 @@ buildLevel paints before level = do
         mesh <- newMesh shape paint
         place mesh Nothing
         add group mesh
-        pure Dissolve{mesh, paint, middle, wanted, spread = 1.2, flying = 1, rate = 1, behind = Nothing}
+        pure Dissolve{mesh, paint, middle, wanted, spread = 1.2, flying = 1, rate = 1}
+      -- What is on the way to a checkpoint that is hidden is hidden too.
+      onTheWay f section = section <= f.checkpoint + 1
   forM_ [minBound .. maxBound] $ \m -> shapes (paints.solid m) [s.poly | s <- level.solids, s.material == m]
   shapes paints.killZone (map (.poly) level.killZones)
   orbs <- forM (zip [0 ..] level.orbs) $ \(i, o) -> do
     shape <- new "SphereGeometry" (o.orbRadius, 32 :: Int, 20 :: Int)
-    orb <- dissolving (paints.orbPaint o.orbKind) shape o.orbCentre $ \f _ -> if Set.member i f.collected then 0 else 1
+    orb <- dissolving (paints.orbPaint o.orbKind) shape o.orbCentre $ \f _ -> if onTheWay f o.orbSection && Set.notMember i f.collected then 1 else 0
     -- The player is inside it, and has to see where to go next.
     pure orb{flying = 0.3}
   crystals <- forM level.crystals $ \c -> do
-    gray <- newMesh paints.crystalShape paints.grayCrystal
-    place gray (Just still{at = c.crystalPos})
-    add group gray
-    crystal <- dissolving paints.yellowCrystal paints.crystalShape c.crystalPos $ \f _ -> if c.crystalPos `elem` f.crystals then 1 else 0
-    pure crystal{rate = 1.3, behind = Just gray}
+    let crystal like wanted = dissolving like paints.crystalShape c.crystalPos (\f _ -> if wanted f then 1 else 0)
+    -- The yellow one covers the gray one while it is there.
+    gray <- crystal paints.grayCrystal (\f -> onTheWay f c.crystalTurn.turnCheckpoint)
+    yellow <- crystal paints.yellowCrystal (\f -> c.crystalPos `elem` f.crystals)
+    pure [d{rate = 1.3} | d <- [gray, yellow]]
   checkpoints <- forM (zip [before ..] level.checkpoints) $ \(number, c) -> do
     let rim a = V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
     circle <- polygons [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]]
@@ -322,7 +324,7 @@ buildLevel paints before level = do
       forM [circleParts, wallParts] $ \d -> do
         when (kind == NextHidden) $ setField d.mesh "renderOrder" (1 :: Int) -- After what hides it.
         pure d{spread = 0, rate = checkpointSpeed}
-  pure (group, orbs ++ crystals ++ concat (concat checkpoints))
+  pure (group, orbs ++ concat crystals ++ concat (concat checkpoints))
 
 -- | The opacity of a checkpoint's circle and wall in one of the 'checkpointLooks', some
 -- seconds after the player reached the one they are at.
@@ -353,8 +355,6 @@ data Dissolve = Dissolve
   -- ^ The share of its grains that fly off when it goes.
   , rate :: Double
   -- ^ How many times faster than 'fadeTime' it comes and goes.
-  , behind :: Maybe Object
-  -- ^ Shows while not all of the mesh is there: the gray crystal.
   , wanted :: Frame -> Double -> Double
   -- ^ The opacity it should have, some seconds after the player reached their checkpoint.
   }
@@ -407,7 +407,6 @@ dissolve d was now = when (now /= was) $ do
       scale = 1 + d.spread * (1 - now.here * now.here)
       pose = still{at = d.middle, turn = now.spin}
   place d.mesh (pose{size = V3 scale scale scale} <$ guard (now.here > 0))
-  forM_ d.behind (`place` (pose <$ guard (now.here < 1)))
   setOpacity d.paint shown
   -- The second pass makes three.js look up the shader again, twice a frame. What is
   -- solid doesn't need it, nor what doesn't fly: it is flat or has no depth.
