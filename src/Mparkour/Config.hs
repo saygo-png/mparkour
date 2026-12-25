@@ -2,16 +2,10 @@
 -- Metres, seconds, m/s.
 module Mparkour.Config where
 
--- | Sim ticks per second.
-simRate :: Double
+-- | Sim ticks per second, and the seconds and milliseconds of one.
+simRate, tickDt, tickMs :: Double
 simRate = 62.5
-
--- | Seconds per tick.
-tickDt :: Double
 tickDt = 1 / simRate
-
--- | Milliseconds per tick.
-tickMs :: Double
 tickMs = 1000 / simRate
 
 -- * Player capsule
@@ -161,12 +155,9 @@ sightGrace = 1.5
 
 -- * Drawing
 
--- | Nothing further than this many metres in front of the camera is drawn. The fog is fully
--- thick there.
+-- | Nothing further than this in front of the camera is drawn. The fog is fully thick there.
 fogFar :: Double
 fogFar = 120
-
--- * HUD
 
 -- | How long the "Pick up the orb" notice stays up.
 orbNoticeTime :: Double

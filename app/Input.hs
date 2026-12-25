@@ -28,8 +28,7 @@ import Web
 
 data RawKind
   = RawEvent EventKind
-  | -- | Start the run again from the first checkpoint.
-    Restarted
+  | Restarted
   | LockChanged Bool
   | -- | The keys pressed after 'captureKeys'; none when cancelled with Escape.
     Captured Chord
@@ -85,15 +84,12 @@ push t kind s = s{queue = Raw t kind yaw pitch : s.queue}
 command :: Double -> Bool -> Command -> State -> State
 command t pressed = \case
   Act a -> push t (RawEvent ((if pressed then Press else Release) a))
-  BackToCheckpoint | pressed -> push t (RawEvent Respawn)
-  RestartRun | pressed -> push t Restarted
-  BackToCheckpoint -> id
-  RestartRun -> id
+  BackToCheckpoint -> if pressed then push t (RawEvent Respawn) else id
+  RestartRun -> if pressed then push t Restarted else id
 
 commands :: Double -> Bool -> [Command] -> State -> State
 commands t pressed cs s = foldl' (flip (command t pressed)) s cs
 
--- | Playing starts or stops.
 setPlaying :: Double -> Bool -> State -> State
 setPlaying t on s = push t (LockChanged on) s{mode = if on then Playing else InMenu, down = [], steering = []}
 
@@ -156,8 +152,7 @@ install :: IO Input
 install = do
   ref <- newIORef State{queue = [], look = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, down = [], touch = False, finger = (0, 0), steering = []}
   win <- jsg "window"
-  doc <- jsg "document"
-  let listen = listenWhen False
+  let listen = listenWhen False win
       listenWhen capture target name handler = do
         cb <- syncCallback1 handler
         keepForever cb
@@ -189,40 +184,41 @@ install = do
         at@(x, _) <- (,) <$> get e "clientX" <*> get e "clientY"
         width <- get win "innerWidth"
         when (x > width / 2) $ act at
-  listen win "keydown" (key True)
-  listen win "keyup" (key False)
-  listen win "mousedown" (button True)
-  listen win "mouseup" (button False)
+  listen "keydown" (key True)
+  listen "keyup" (key False)
+  listen "mousedown" (button True)
+  listen "mouseup" (button False)
   -- The right button can be bound.
-  listen win "contextmenu" $ \e -> call_ e "preventDefault" ()
+  listen "contextmenu" $ \e -> call_ e "preventDefault" ()
   -- Keys released in another window are never seen.
-  listen win "blur" $ \_ -> change (\s -> s{down = []})
-  listen win "mousemove" $ \e -> do
+  listen "blur" $ \_ -> change (\s -> s{down = []})
+  listen "mousemove" $ \e -> do
     s <- readIORef ref
     when (s.mode == Playing && not s.touch) $ do
       (dx, dy) <- movement e
       t <- eventTime e
       change (turn t dx dy)
-  listen win "pointerdown" $ \e -> do
+  listen "pointerdown" $ \e -> do
     device <- get e "pointerType"
     change (\s -> s{touch = device == ("touch" :: MisoString)})
     whenLooking e $ \at -> change (\s -> s{finger = at})
     touchButton True e
-  listen win "pointermove" $ \e -> do
+  listen "pointermove" $ \e -> do
     s <- readIORef ref
     when (byTouch s) $ do
       t <- eventTime e
       whenLooking e (change . drag t)
       name <- targetId e
       when (name == "joystick") $ touchButton True e
-  listen win "pointerup" (touchButton False)
-  listen win "pointercancel" (touchButton False)
+  listen "pointerup" (touchButton False)
+  listen "pointercancel" (touchButton False)
   -- Before miso handles the click, so that the menu opens in the same frame.
   listenWhen True win "click" $ \e -> do
     name <- targetId e
     t <- eventTime e
     when (name == "pause") $ change (setPlaying t False)
-  listen doc "pointerlockchange" $ \e -> do
+  doc <- jsg "document"
+  listenWhen False doc "pointerlockchange" $ \e -> do
     t <- eventTime e
     isLocked <- pointerLocked
     change (setPlaying t isLocked)
@@ -243,7 +239,7 @@ directions e = do
 -- pointer-locked moves a bogus ~-9.2e15).
 eventTime :: JSVal -> IO Double
 eventTime e = do
-  now <- Web.performanceNow
+  now <- performanceNow
   t <- timeStamp e
   pure (if not (isNaN t || isInfinite t) && t > 0 && t <= now + 1000 then t else now)
 
@@ -255,7 +251,6 @@ drain :: Input -> Double -> IO [Raw]
 drain (Input ref) t = atomicModifyIORef' ref $ \s ->
   let (later, ready) = partition ((> t) . (.rawTime)) s.queue in (s{queue = later}, reverse ready)
 
--- | Yaw and pitch.
 currentLook :: Input -> IO (Double, Double)
 currentLook (Input ref) = (.look) <$> readIORef ref
 
@@ -263,8 +258,7 @@ currentLook (Input ref) = (.look) <$> readIORef ref
 configure :: Input -> Double -> Bindings -> IO ()
 configure (Input ref) sensitivity bindings = modifyIORef' ref (\s -> s{sensitivity, bindings})
 
--- | Takes the next keys for a binding: every key held when the first one goes
--- up. 'Captured' tells which.
+-- | Takes the keys held when the first one goes up for a binding, as 'Captured'.
 captureKeys :: Input -> IO ()
 captureKeys (Input ref) = modifyIORef' ref (\s -> s{mode = Capturing, down = []})
 
@@ -273,15 +267,15 @@ captureKeys (Input ref) = modifyIORef' ref (\s -> s{mode = Capturing, down = []}
 requestLock :: Input -> IO ()
 requestLock (Input ref) = do
   s <- readIORef ref
-  if s.touch
-    then do
+  if not s.touch
+    then lockPointer (Input ref)
+    else do
       t <- performanceNow
       modifyIORef' ref (setPlaying t True)
       root <- jsg "document" ! "documentElement"
       canFullscreen <- not <$> isUndefined (root ! "requestFullscreen")
       when canFullscreen $
         (forget =<< call root "requestFullscreen" . (: []) =<< object ["navigationUI" := ("hide" :: MisoString)]) `orElse` pure ()
-    else lockPointer (Input ref)
 
 -- | Asks for raw movement where available. Linux browsers turn
 -- @unadjustedMovement@ down, and a retry comes too late, so Linux asks without it.
@@ -289,9 +283,9 @@ requestLock (Input ref) = do
 -- Without a lock in the end, playing stops before it started.
 lockPointer :: Input -> IO ()
 lockPointer (Input ref) = do
-  body <- jsg "document" ! "body"
+  page <- body
   linux <- onLinux
-  let request options = void . evaluate =<< await =<< call body "requestPointerLock" options
+  let request options = void . evaluate =<< await =<< call page "requestPointerLock" options
       raw = request . pure =<< object ["unadjustedMovement" := True]
       attempt = if linux then request [] else raw `orElse` request []
   void . forkIO $ do
@@ -303,6 +297,5 @@ lockPointer (Input ref) = do
 
 onLinux :: IO Bool
 onLinux = do
-  platform <- fromMisoString <$> get (jsg "navigator") "platform"
-  agent <- fromMisoString <$> get (jsg "navigator") "userAgent"
-  pure ("Linux" `isInfixOf` platform && not ("Android" `isInfixOf` (agent :: String)))
+  let has key name = isInfixOf name . fromMisoString <$> get (jsg "navigator") key
+  (&&) <$> has "platform" "Linux" <*> (not <$> has "userAgent" "Android")

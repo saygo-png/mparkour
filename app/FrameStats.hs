@@ -62,10 +62,10 @@ view :: FrameStats -> View a b model action
 view s =
   div_
     [class_ "frames"]
-    [ div_ [] [text (ms (printf "budget %.2f ms (%.0f Hz)" b (1000 / b) :: String))]
-    , div_ [] [text (ms (printf "worst in 1 s %.2f ms" worst :: String))]
-    , div_ [] [text (ms (printf "draw %.2f ms" s.drawMs :: String))]
-    , div_ [] [text (ms (show (length s.missed)) <> " missed in 10 s, " <> ms (show s.missedTotal) <> " in all")]
+    [ row (printf "budget %.2f ms (%.0f Hz)" b (1000 / b))
+    , row (printf "worst in 1 s %.2f ms" worst)
+    , row (printf "draw %.2f ms" s.drawMs)
+    , row (printf "%d missed in 10 s, %d in all" (length s.missed) s.missedTotal)
     , -- The gaps of the last 2 s, oldest on the left; the line is the budget.
       svg_
         [viewBox_ ("0 0 " <> ms (show width) <> " 30"), fill_ "none"]
@@ -74,6 +74,7 @@ view s =
         ]
     ]
   where
+    row content = div_ [] [text (ms (content :: String))]
     b = budget s
     worst = foldl' max 0 [g | (at, g) <- s.gaps, at > maybe 0 fst (listToMaybe s.gaps) - 1000]
     width = 300 :: Int

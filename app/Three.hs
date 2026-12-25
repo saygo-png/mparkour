@@ -1,297 +1,222 @@
 {-# LANGUAGE CPP #-}
-{-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RequiredTypeArguments #-}
+{-# OPTIONS_GHC -Wno-redundant-constraints #-}
 
 -- | Types for the parts of three.js the game uses, so a mesh can't go where a
 -- material belongs. Anything not here goes through miso's JS DSL.
 module Three (
-  -- * Making objects
+  -- * Objects
+  Obj,
+  Object3D,
+  Material,
+  Mesh,
+  Group,
+  Sprite,
+  Geometry,
+  Texture,
   new,
+  newGeometry,
   newMesh,
-  newPerspectiveCamera,
+  add,
   floats,
-  setVertex,
+  copyOf,
+  keep,
+  dispose,
 
   -- * Properties
-  Property,
-  (.=),
+  setVisible,
   setPosition,
   setQuaternion,
   setScale,
+  setOpacity,
+  setSinglePass,
   setRepeat,
   setOffset,
-  value,
-
-  -- * Rendering
-  setSize,
-  render,
-  dispose,
-  keep,
-  copyOf,
+  setUniform,
+  setVertex,
   setGrain,
 
-  -- * Classes
-  Object3D (..),
-  Material (..),
-
-  -- * Types
-  WebGLRenderer (..),
-  Scene (..),
-  PerspectiveCamera (..),
-  Group (..),
-  Mesh (..),
-  Points (..),
-  Sprite (..),
-  HemisphereLight (..),
-  DirectionalLight (..),
-  BufferGeometry (..),
-  MeshBasicMaterial (..),
-  MeshLambertMaterial (..),
-  SpriteMaterial (..),
-  PointsMaterial (..),
-  ShaderMaterial (..),
-  Uniform (..),
-  InstancedBufferAttribute (..),
-  CanvasTexture (..),
-  Color (..),
-  Fog (..),
+  -- * Rendering
+  render,
 ) where
 
 import Control.Monad (void)
-import Data.Coerce (Coercible, coerce)
+import Data.Coerce (coerce)
+import Data.Proxy (Proxy (..))
 import Foreign.Marshal.Array (withArrayLen)
 import Foreign.Ptr (Ptr)
-import Miso.DSL (JSVal, ToArgs, ToJSVal, ToObject, jsg, (!), (#))
+import GHC.TypeLits (KnownSymbol, Symbol, symbolVal)
+import Miso.DSL (JSVal, ToArgs, ToJSVal, ToObject, jsg, setField, (!))
 import Miso.DSL qualified as DSL
-import Miso.String (MisoString)
+import Miso.String (MisoString, ms)
 import Mparkour.Math (Quaternion (..), Vec (..))
 
--- | Things that can be placed in the scene.
-class (Coercible o JSVal, ToObject o, ToJSVal o) => Object3D o where
-  visible, frustumCulled :: Property o Bool
-  visible = Property jsVisible
-  frustumCulled = Property jsFrustumCulled
+-- | An object of the three.js class with this name.
+newtype Obj (name :: Symbol) = Obj JSVal
+  deriving newtype (ToObject, ToJSVal)
+
+type Mesh = Obj "Mesh"
+
+type Group = Obj "Group"
+
+type Sprite = Obj "Sprite"
+
+type Geometry = Obj "BufferGeometry"
+
+type Texture = Obj "CanvasTexture"
+
+-- | What can be placed in the scene.
+class Object3D (name :: Symbol)
+
+instance Object3D "Scene"
+
+instance Object3D "PerspectiveCamera"
+
+instance Object3D "Group"
+
+instance Object3D "Mesh"
+
+instance Object3D "Points"
+
+instance Object3D "Sprite"
+
+instance Object3D "HemisphereLight"
+
+instance Object3D "DirectionalLight"
 
 -- | What a mesh is painted with.
-class (Coercible m JSVal, ToObject m, ToJSVal m) => Material m where
-  opacity :: Property m Double
-  opacity = Property jsOpacity
-  depthWrite, forceSinglePass :: Property m Bool
-  depthWrite = Property jsDepthWrite
-  forceSinglePass = Property jsForceSinglePass
+class Material (name :: Symbol)
 
-newtype WebGLRenderer = WebGLRenderer JSVal
-  deriving newtype (ToObject, ToJSVal)
+instance Material "MeshBasicMaterial"
 
-newtype Scene = Scene JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Object3D)
+instance Material "MeshLambertMaterial"
 
-newtype PerspectiveCamera = PerspectiveCamera JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Object3D)
+instance Material "SpriteMaterial"
 
-newtype Group = Group JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Object3D)
+instance Material "PointsMaterial"
 
-newtype Mesh = Mesh JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Object3D)
+instance Material "ShaderMaterial"
 
-newtype Points = Points JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Object3D)
+-- | @new "Mesh" args@ is @new THREE.Mesh(...args)@.
+new :: forall name -> (KnownSymbol name, ToArgs args) => args -> IO (Obj name)
+new name args = do
+  constr <- jsg "THREE" ! (ms (symbolVal (Proxy @name)) :: MisoString)
+  Obj <$> DSL.new constr args
 
-newtype Sprite = Sprite JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Object3D)
+-- | An object of a subclass of three.js's @BufferGeometry@.
+newGeometry :: forall name -> (KnownSymbol name, ToArgs args) => args -> IO Geometry
+newGeometry name args = coerce <$> new name args
 
-newtype HemisphereLight = HemisphereLight JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Object3D)
+newMesh :: (Material m) => Geometry -> Obj m -> IO Mesh
+newMesh geometry material = new "Mesh" (geometry, material)
 
-newtype DirectionalLight = DirectionalLight JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Object3D)
-
--- | Any geometry: three.js's @SphereGeometry@ and the like are subclasses.
-newtype BufferGeometry = BufferGeometry JSVal
-  deriving newtype (ToObject, ToJSVal)
-
-newtype MeshBasicMaterial = MeshBasicMaterial JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Material)
-
-newtype MeshLambertMaterial = MeshLambertMaterial JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Material)
-
-newtype SpriteMaterial = SpriteMaterial JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Material)
-
-newtype PointsMaterial = PointsMaterial JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Material)
-
-newtype ShaderMaterial = ShaderMaterial JSVal
-  deriving newtype (ToObject, ToJSVal)
-  deriving anyclass (Material)
-
--- | A number that a 'ShaderMaterial' gets, the same for everything it paints.
-newtype Uniform = Uniform JSVal
-  deriving newtype (ToObject, ToJSVal)
-
--- | Four numbers for each copy of a mesh.
-newtype InstancedBufferAttribute = InstancedBufferAttribute JSVal
-  deriving newtype (ToObject, ToJSVal)
-
-newtype CanvasTexture = CanvasTexture JSVal
-  deriving newtype (ToObject, ToJSVal)
-
-newtype Color = Color JSVal
-  deriving newtype (ToObject, ToJSVal)
-
-newtype Fog = Fog JSVal
-  deriving newtype (ToObject, ToJSVal)
-
--- | @new THREE[name](...args)@, wrapped in its type:
--- @new BufferGeometry \"CircleGeometry\" (radius, segments)@. With 'id' it
--- stays a plain 'JSVal', for classes without a type here.
-new :: (ToArgs args) => (JSVal -> a) -> MisoString -> args -> IO a
-new wrap name args = do
-  constr <- jsg "THREE" ! name
-  wrap <$> DSL.new constr args
-
-newMesh :: (Material m) => BufferGeometry -> m -> IO Mesh
-newMesh geometry material = new Mesh "Mesh" (geometry, material)
-
--- | Vertical field of view (degrees), aspect ratio, and the near and far planes.
-newPerspectiveCamera :: Double -> Double -> Double -> Double -> IO PerspectiveCamera
-newPerspectiveCamera fov aspect near far = new PerspectiveCamera "PerspectiveCamera" (fov, aspect, near, far)
+add :: (Object3D parent, Object3D child) => Obj parent -> Obj child -> IO ()
+add parent child = void (parent DSL.# "add" $ [child])
 
 -- | A @Float32Array@ of these numbers, made in one call however many there are.
 floats :: [Double] -> IO JSVal
 floats xs = withArrayLen xs (flip jsFloats)
 
--- | Changes the numbers of one copy of a mesh.
-setVertex :: InstancedBufferAttribute -> Int -> Vec -> Double -> IO ()
-setVertex (InstancedBufferAttribute a) i (V3 x y z) = jsVertex a i x y z
+-- | A material with the same looks, with properties of its own. They share their defines.
+copyOf :: (Material m) => Obj m -> IO (Obj m)
+copyOf = jsCopy
 
--- | A property that objects of type @o@ have, holding an @a@: how to set it.
-newtype Property o a = Property (JSVal -> a -> IO ())
-
--- | Sets a property: @(opacity .= 0.5) material@.
-(.=) :: (Coercible o JSVal) => Property o a -> a -> o -> IO ()
-(Property set .= a) o = set (coerce o) a
-
-infixr 4 .=
-
-setPosition, setScale :: (Object3D o) => o -> Vec -> IO ()
-setPosition o (V3 x y z) = jsPosition (coerce o) x y z
-setScale o (V3 x y z) = jsScale (coerce o) x y z
-
-setQuaternion :: (Object3D o) => o -> Quaternion -> IO ()
-setQuaternion o (Quaternion w (V3 x y z)) = jsQuaternion (coerce o) x y z w
-
-value :: Property Uniform Double
-value = Property jsValue
-
--- | How often a texture repeats over a unit of its coordinates, and where it starts.
-setRepeat, setOffset :: CanvasTexture -> Double -> Double -> IO ()
-setRepeat (CanvasTexture t) = jsRepeat t
-setOffset (CanvasTexture t) = jsOffset t
-
--- | Width and height of the canvas, in CSS pixels.
-setSize :: WebGLRenderer -> Int -> Int -> IO ()
-setSize renderer width height = void (renderer # "setSize" $ (width, height, True))
-
-render :: WebGLRenderer -> Scene -> PerspectiveCamera -> IO ()
-render (WebGLRenderer renderer) (Scene scene) (PerspectiveCamera camera) = jsRender renderer scene camera
+-- | Marks a geometry, material or texture as used by more than one group.
+keep :: Obj a -> IO ()
+keep o = setField o "kept" True
 
 -- | Frees the GPU's memory of everything in a group (three.js doesn't), but not of what
 -- there is to 'keep'.
 dispose :: Group -> IO ()
-dispose (Group g) = jsDispose g
+dispose = jsDispose
 
--- | Marks a geometry, material or texture as used by more than one group.
-keep :: (Coercible o JSVal) => o -> IO ()
-keep = jsKeep . coerce
+setVisible :: (Object3D o) => Obj o -> Bool -> IO ()
+setVisible = jsVisible
 
--- | A material with the same looks, with properties of its own. They share their defines.
-copyOf :: (Material m) => m -> IO m
-copyOf m = coerce <$> jsCopy (coerce m)
+setPosition, setScale :: (Object3D o) => Obj o -> Vec -> IO ()
+setPosition o (V3 x y z) = jsPosition o x y z
+setScale o (V3 x y z) = jsScale o x y z
 
--- | Turns the noise ("Grain") of an object and everything in it on or off. Does nothing to
--- materials that never had it.
-setGrain :: (Object3D o) => Bool -> o -> IO ()
-setGrain on o = jsSetGrain (coerce o) on
+setQuaternion :: (Object3D o) => Obj o -> Quaternion -> IO ()
+setQuaternion o (Quaternion w (V3 x y z)) = jsQuaternion o x y z w
 
--- * What 'Render.draw' sets every frame
+setOpacity :: (Material m) => Obj m -> Double -> IO ()
+setOpacity = jsOpacity
 
--- Each is one call from wasm to JS. Miso's DSL makes ten or more for the same: one
--- for every string, number, argument list and lookup. Hundreds of those a frame cost
--- more time than everything else in it.
+setSinglePass :: (Material m) => Obj m -> Bool -> IO ()
+setSinglePass = jsSinglePass
+
+-- | How often a texture repeats over a unit of its coordinates, and where it starts.
+setRepeat, setOffset :: Texture -> Double -> Double -> IO ()
+setRepeat = jsRepeat
+setOffset = jsOffset
+
+setUniform :: Obj "Uniform" -> Double -> IO ()
+setUniform = jsValue
+
+-- | Changes the four numbers of one copy of a mesh.
+setVertex :: Obj "InstancedBufferAttribute" -> Int -> Vec -> Double -> IO ()
+setVertex o i (V3 x y z) = jsVertex o i x y z
+
+-- | Turns the noise ("Grain") of an object and everything in it on or off, where there is any.
+setGrain :: (Object3D o) => Obj o -> Bool -> IO ()
+setGrain = jsSetGrain
+
+render :: Obj "WebGLRenderer" -> Obj "Scene" -> Obj "PerspectiveCamera" -> IO ()
+render = jsRender
+
+-- Each is one call from wasm to JS. Miso's DSL makes ten or more for the same, too slow for
+-- what is set hundreds of times a frame.
 #ifdef wasm32_HOST_ARCH
-foreign import javascript unsafe "$1.visible = !!$2" jsVisible :: JSVal -> Bool -> IO ()
-foreign import javascript unsafe "$1.render($2, $3)" jsRender :: JSVal -> JSVal -> JSVal -> IO ()
-foreign import javascript unsafe "$1.frustumCulled = !!$2" jsFrustumCulled :: JSVal -> Bool -> IO ()
-foreign import javascript unsafe "$1.opacity = $2" jsOpacity :: JSVal -> Double -> IO ()
-foreign import javascript unsafe "$1.depthWrite = !!$2" jsDepthWrite :: JSVal -> Bool -> IO ()
-foreign import javascript unsafe "$1.forceSinglePass = !!$2" jsForceSinglePass :: JSVal -> Bool -> IO ()
-foreign import javascript unsafe "$1.position.set($2, $3, $4)" jsPosition :: JSVal -> Double -> Double -> Double -> IO ()
-foreign import javascript unsafe "$1.scale.set($2, $3, $4)" jsScale :: JSVal -> Double -> Double -> Double -> IO ()
-foreign import javascript unsafe "$1.quaternion.set($2, $3, $4, $5)" jsQuaternion :: JSVal -> Double -> Double -> Double -> Double -> IO ()
-foreign import javascript unsafe "$1.value = $2" jsValue :: JSVal -> Double -> IO ()
-foreign import javascript unsafe "$1.setXYZW($2, $3, $4, $5, $6); $1.addUpdateRange(4 * $2, 4); $1.needsUpdate = true" jsVertex :: JSVal -> Int -> Double -> Double -> Double -> Double -> IO ()
-foreign import javascript unsafe "$1.repeat.set($2, $3)" jsRepeat :: JSVal -> Double -> Double -> IO ()
-foreign import javascript unsafe "$1.offset.set($2, $3)" jsOffset :: JSVal -> Double -> Double -> IO ()
-foreign import javascript unsafe "$1.traverse(o => [o.geometry, o.material?.alphaMap, o.material].forEach(x => x?.kept || x?.dispose()))" jsDispose :: JSVal -> IO ()
-foreign import javascript unsafe "$1.kept = true" jsKeep :: JSVal -> IO ()
-foreign import javascript unsafe "Object.assign($1.clone(), { defines: $1.defines })" jsCopy :: JSVal -> IO JSVal
-foreign import javascript unsafe "$1.traverse(o => { const m = o.material; if (m?.defines && 'GRAIN' in m.defines) { m.defines.GRAIN = !!$2; m.needsUpdate = true; } })" jsSetGrain :: JSVal -> Bool -> IO ()
+foreign import javascript unsafe "$1.visible = !!$2" jsVisible :: Obj a -> Bool -> IO ()
+foreign import javascript unsafe "$1.render($2, $3)" jsRender :: Obj a -> Obj b -> Obj c -> IO ()
+foreign import javascript unsafe "$1.opacity = $2" jsOpacity :: Obj a -> Double -> IO ()
+foreign import javascript unsafe "$1.forceSinglePass = !!$2" jsSinglePass :: Obj a -> Bool -> IO ()
+foreign import javascript unsafe "$1.position.set($2, $3, $4)" jsPosition :: Obj a -> Double -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.scale.set($2, $3, $4)" jsScale :: Obj a -> Double -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.quaternion.set($2, $3, $4, $5)" jsQuaternion :: Obj a -> Double -> Double -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.value = $2" jsValue :: Obj a -> Double -> IO ()
+foreign import javascript unsafe "$1.setXYZW($2, $3, $4, $5, $6); $1.addUpdateRange(4 * $2, 4); $1.needsUpdate = true" jsVertex :: Obj a -> Int -> Double -> Double -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.repeat.set($2, $3)" jsRepeat :: Obj a -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.offset.set($2, $3)" jsOffset :: Obj a -> Double -> Double -> IO ()
+foreign import javascript unsafe "$1.traverse(o => [o.geometry, o.material?.alphaMap, o.material].forEach(x => x?.kept || x?.dispose()))" jsDispose :: Obj a -> IO ()
+foreign import javascript unsafe "Object.assign($1.clone(), { defines: $1.defines })" jsCopy :: Obj a -> IO (Obj a)
+foreign import javascript unsafe "$1.traverse(o => { const m = o.material; if (m?.defines && 'GRAIN' in m.defines) { m.defines.GRAIN = !!$2; m.needsUpdate = true; } })" jsSetGrain :: Obj a -> Bool -> IO ()
 foreign import javascript unsafe "new Float32Array(new Float64Array(__exports.memory.buffer, $1, $2))" jsFloats :: Ptr Double -> Int -> IO JSVal
 #else
 -- Native builds are only for the editor and the linters.
-jsVisible, jsFrustumCulled, jsDepthWrite, jsForceSinglePass :: JSVal -> Bool -> IO ()
-jsVisible _ _ = pure ()
-jsFrustumCulled _ _ = pure ()
-jsDepthWrite _ _ = pure ()
-jsForceSinglePass _ _ = pure ()
+jsVisible, jsSinglePass, jsSetGrain :: Obj a -> Bool -> IO ()
+jsVisible = mempty
+jsSinglePass = mempty
+jsSetGrain = mempty
 
-jsRender :: JSVal -> JSVal -> JSVal -> IO ()
-jsRender _ _ _ = pure ()
+jsRender :: Obj a -> Obj b -> Obj c -> IO ()
+jsRender = mempty
 
-jsOpacity, jsValue :: JSVal -> Double -> IO ()
-jsOpacity _ _ = pure ()
-jsValue _ _ = pure ()
+jsOpacity, jsValue :: Obj a -> Double -> IO ()
+jsOpacity = mempty
+jsValue = mempty
 
-jsVertex :: JSVal -> Int -> Double -> Double -> Double -> Double -> IO ()
-jsVertex _ _ _ _ _ _ = pure ()
+jsVertex :: Obj a -> Int -> Double -> Double -> Double -> Double -> IO ()
+jsVertex = mempty
 
-jsRepeat, jsOffset :: JSVal -> Double -> Double -> IO ()
-jsRepeat _ _ _ = pure ()
-jsOffset _ _ _ = pure ()
+jsRepeat, jsOffset :: Obj a -> Double -> Double -> IO ()
+jsRepeat = mempty
+jsOffset = mempty
 
-jsPosition, jsScale :: JSVal -> Double -> Double -> Double -> IO ()
-jsPosition _ _ _ _ = pure ()
-jsScale _ _ _ _ = pure ()
+jsPosition, jsScale :: Obj a -> Double -> Double -> Double -> IO ()
+jsPosition = mempty
+jsScale = mempty
 
-jsQuaternion :: JSVal -> Double -> Double -> Double -> Double -> IO ()
-jsQuaternion _ _ _ _ _ = pure ()
+jsQuaternion :: Obj a -> Double -> Double -> Double -> Double -> IO ()
+jsQuaternion = mempty
 
-jsDispose :: JSVal -> IO ()
-jsDispose _ = pure ()
+jsDispose :: Obj a -> IO ()
+jsDispose = mempty
 
-jsKeep :: JSVal -> IO ()
-jsKeep _ = pure ()
-
-jsCopy :: JSVal -> IO JSVal
+jsCopy :: Obj a -> IO (Obj a)
 jsCopy = pure
-
-jsSetGrain :: JSVal -> Bool -> IO ()
-jsSetGrain _ _ = pure ()
 
 jsFloats :: Ptr Double -> Int -> IO JSVal
 jsFloats _ _ = DSL.toJSVal ([] :: [Double])

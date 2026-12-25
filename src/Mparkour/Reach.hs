@@ -1,11 +1,7 @@
 -- | The passability checker: can a player get from one checkpoint to the next with one GA?
 --
--- It answers with formulas for whole flights, from the constants of "Mparkour.Config", so
--- it takes no sim ticks. A GA is a straight line, and a launch goes up, down, glides and
--- falls. "Mparkour.Clearance" says whether one of those touches a solid.
---
--- What it says can be done, can be done in the sim, which the tests play. It may miss a
--- way that needs steering, a bhop or a wall.
+-- It answers with formulas for whole flights instead of sim ticks. What it says can be done,
+-- can be done in the sim. It may miss a way that needs steering, a bhop or a wall.
 module Mparkour.Reach (
   Section (..),
   Launch (..),
@@ -36,7 +32,6 @@ data Section = Section
   , to :: Checkpoint
   }
 
--- | How a player launches out of GA.
 data Launch = Launch
   { after :: Double
   -- ^ Seconds since GA started.
@@ -151,8 +146,8 @@ script solids section launch = do
       -- The player moves for a tick before gravity slows them down.
       climb = flying.y + gravity * tickDt / 2
       rise = climb / gravity
-      -- The direction over the ground, how far the player is that way after some seconds,
-      -- and when they are above the checkpoint.
+      -- The direction over the ground, how far that way after some seconds, and when the
+      -- player is above the checkpoint.
       (ahead, over, arrival) = case launch.move of
         Sling _ -> let v = norm (horizontal flying) in (normalize (horizontal flying), fst . covered v, timeTo v away)
         Superjump -> (dirOf launch.yaw 0, \s -> runSpeed * max 0 (s - rise), rise + away / runSpeed)

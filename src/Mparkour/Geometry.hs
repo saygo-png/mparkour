@@ -1,6 +1,4 @@
--- | Exact geometry for the sim: convex polyhedra, signed distance, capsule
--- contacts and line-of-sight tests. The renderer draws the same polygons
--- ('polyFaces') that collide (AGENTS.md section 4).
+-- | Exact geometry of convex polyhedra. The renderer draws the same polygons that collide.
 module Mparkour.Geometry (
   -- * Polyhedra
   Poly,
@@ -50,7 +48,6 @@ data Poly = Poly
   }
   deriving stock (Show)
 
--- | The faces' corners, for the renderer.
 polyFaces :: Poly -> [[Vec]]
 polyFaces = map (toList . (.fVerts)) . toList . (.pFaces)
 
@@ -72,7 +69,9 @@ mkPoly faces =
        in Face{fNormal = n, fOffset = dot n c, fVerts = vs, fEdges = edges vs}
     newell vs =
       normalize (sum [V3 ((y1 - y2) * (z1 + z2)) ((z1 - z2) * (x1 + x2)) ((x1 - x2) * (y1 + y2)) | (V3 x1 y1 z1, V3 x2 y2 z2) <- toList (edges vs)])
-    mean vs = sum vs ^/ fromIntegral (length vs)
+
+mean :: NonEmpty Vec -> Vec
+mean vs = sum vs ^/ fromIntegral (length vs)
 
 edges :: NonEmpty a -> NonEmpty (a, a)
 edges vs = NE.zip vs (rotate1 vs)
@@ -111,7 +110,7 @@ brushPoly planes = do
     face (Plane n d) = do
       vs@(v0 :| _) <- nonEmpty [v | v <- corners, abs (dot n v - d) < eps]
       guard (length vs >= 3)
-      let c = sum vs ^/ fromIntegral (length vs)
+      let c = mean vs
           u = normalize (v0 - c)
           w = cross n u
           angle v = atan2 (dot (v - c) w) (dot (v - c) u)
