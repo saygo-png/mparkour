@@ -42,6 +42,16 @@ texture says what it is:
 
 Anything else counts as ground. Brushes in groups and layers are solids too.
 
+**Sections.** Each section of the course is a layer. It holds the checkpoint the section starts
+at, and the crystals and orbs on the way to the next one. The order of the layers in the
+*Map* inspector, from top to bottom, is the order of the checkpoints. Walls and platforms can go
+in any layer, but in their section's you can hide or isolate the whole section. A layer
+without a checkpoint is only scenery.
+
+To add a section, press `+` under the list of layers, and move the new layer to its place with the
+arrows. It is now the active layer, where new and pasted objects go. A duplicated object
+(`Ctrl+D`) stays in the layer of the original.
+
 **Entities.** Checkpoints and orbs are brushes, so what you see in the
 editor is their real size: the game takes their place and size from the box
 around the brush. A cylinder looks most like them (copy one from
@@ -49,10 +59,10 @@ around the brush. A cylinder looks most like them (copy one from
 
 | Entity | What it is | Keys |
 | --- | --- | --- |
-| `checkpoint` (brush) | A flat circle on the brush's bottom, as wide as the brush. Texture it `mparkour/checkpoint`. | `number`: 1 is the start, then 2, 3 and so on. `ga`: GAs allowed until the next checkpoint, a number or `unlimited` (1). `hint`: shown in the section. |
-| `orb_refresh` (brush) | A sphere in the middle of the brush, as wide as it. Gives a GA back and resets the cooldown. Texture it `mparkour/orb`. | `checkpoint`: the number of the checkpoint its section starts at (1). It is hidden until the player is one section away. |
-| `orb_required` (brush) | The same, but it must be collected before a checkpoint counts. | `checkpoint`: the number of the checkpoint it opens. |
-| `crystal` (point) | A place for the crystal, the GA target, with no collision. Its origin is its centre. | `checkpoint` (needed): the number of the checkpoint the section starts at. `orbs`: how many refresh orbs to pick up in that section first (0). |
+| `checkpoint` (brush) | A flat circle on the brush's bottom, as wide as the brush. Texture it `mparkour/checkpoint`. | `ga`: GAs allowed until the next checkpoint, a number or `unlimited` (1). `hint`: shown in the section. |
+| `orb_refresh` (brush) | A sphere in the middle of the brush, as wide as it. Gives a GA back and resets the cooldown. It is hidden until the player is one section away. Texture it `mparkour/orb`. | |
+| `orb_required` (brush) | The same, but it must be collected before the next checkpoint counts. | |
+| `crystal` (point) | A place for the crystal, the GA target, with no collision. Its origin is its centre. | `orbs`: how many refresh orbs to pick up in its section first (0). |
 | `trigger_kill` (brush) | A kill zone: touching it sends you back. Texture it `mparkour/kill`. | |
 | `worldspawn` | The map itself. | What the map selection shows. `name`: the course's name. `description`: a sentence about it. `difficulty`: a level of the [community's scale](https://mercyparkour.codes/extras), from Beginner to Super Expert. |
 
@@ -60,9 +70,8 @@ There is only one crystal. It moves to the place for the current checkpoint and
 the refresh orbs picked up since, or stays where it was if there is none; the
 other places show in gray and can't be used, and those more than one section
 ahead are hidden. In free mode, after the last
-checkpoint, all of them can be used; give a crystal the last checkpoint's
-number to have it only there. Two crystals can't have the same `checkpoint` and
-`orbs`.
+checkpoint, all of them can be used; put a crystal in the last checkpoint's
+layer to have it only there. Two crystals in a layer can't have the same `orbs`.
 
 **Preview.** The site build draws the picture that the map selection shows, from
 the start toward the second checkpoint. `nix run .#dev` draws it when it starts.

@@ -43,7 +43,7 @@ main = do
       , testGroup "bhops" bhopTests
       , testGroup "checkpoints and orbs" checkpointTests
       , testGroup "crystals and beams" crystalTests
-      , testGroup "course sections clear" [testCase ("section " <> show i) (sectionClears course i events) | (i, events) <- sectionRuns]
+      , testGroup "course sections clear" [testCase ("layer " <> show i) (sectionClears course i events) | (i, events) <- sectionRuns]
       , testGroup "infinite mode" infiniteTests
       ]
 
@@ -159,11 +159,13 @@ mapTests =
       level <-
         parsed
           ( testMap
-              [defaultBrush "mparkour/slippery"]
-              [ entity [("classname", "checkpoint"), ("number", "2"), ("ga", "unlimited"), ("hint", "Go")] [boxBrush "mparkour/checkpoint" (-128, -448, 0) (128, -192, 8)]
-              , entity [("classname", "crystal"), ("origin", "32 -160 128"), ("checkpoint", "2"), ("orbs", "1")] []
-              , entity [("classname", "orb_required"), ("checkpoint", "2")] [boxBrush "mparkour/orb" (-48, -208, 208) (48, -112, 304)]
-              , entity [("classname", "orb_refresh"), ("checkpoint", "2")] [boxBrush "mparkour/orb" (-16, -176, 240) (16, -144, 272)]
+              []
+              [ layer "2" "1" [defaultBrush "mparkour/slippery"]
+              , entity [("classname", "checkpoint"), ("ga", "unlimited"), ("hint", "Go"), ("_tb_layer", "2")] [boxBrush "mparkour/checkpoint" (-128, -448, 0) (128, -192, 8)]
+              , entity [("classname", "crystal"), ("origin", "32 -160 128"), ("orbs", "1"), ("_tb_group", "7")] []
+              , entity [("classname", "func_group"), ("_tb_type", "_tb_group"), ("_tb_id", "7"), ("_tb_layer", "2")] []
+              , entity [("classname", "orb_required"), ("_tb_layer", "1")] [boxBrush "mparkour/orb" (-48, -208, 208) (48, -112, 304)]
+              , entity [("classname", "orb_refresh"), ("_tb_layer", "2")] [boxBrush "mparkour/orb" (-16, -176, 240) (16, -144, 272)]
               , entity [("classname", "trigger_kill")] [defaultBrush "mparkour/kill"]
               ]
           )
@@ -175,6 +177,10 @@ mapTests =
       assertEqual "orbs" [(RequiredFor 1, V3 0 8 5, 1.5, 0), (Refresh, V3 0 8 5, 0.5, 1)] [(o.orbKind, o.orbCentre, o.orbRadius, o.orbSection) | o <- level.orbs]
       assertEqual "kill zones" 1 (length level.killZones)
       assertEqual "name" "Test" level.levelName
+  , testCase "layers_order_the_checkpoints" $ do
+      let named n = entity [("classname", "checkpoint"), ("hint", n), ("_tb_layer", n)] [defaultBrush "x"]
+      level <- parsed (testMap [] [layer "3" "2" [], named "3", layer "4" "5" [], layer "2" "1" [], named "2"])
+      map (.cpHint) level.checkpoints @?= ["", "2", "3"]
   , testCase "valve_220_faces" $ do
       let valve = map (\l -> if take 1 l == "(" then unwords (take 16 (words l)) <> " [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1" else l) (lines (defaultBrush "mparkour/ground"))
       level <- parsed (testMap [unlines valve] [])
@@ -183,13 +189,17 @@ mapTests =
       let fails what src want = case parseMap src of
             Left err -> assertBool (what <> ": " <> err) (want `isInfixOf` err)
             Right _ -> assertFailure (what <> " was accepted")
-      fails "a gap in the numbers" (testMap [] [entity [("classname", "checkpoint"), ("number", "3")] [defaultBrush "x"]]) "line 20: checkpoints must be numbered"
-      fails "a checkpoint without a brush" (testMap [] [entity [("classname", "checkpoint"), ("number", "2")] []]) "needs a brush"
+      let checkpointIn inLayer = entity ([("classname", "checkpoint")] <> inLayer) [defaultBrush "x"]
+          crystalIn inLayer = entity ([("classname", "crystal"), ("origin", "0 0 0")] <> inLayer) []
+          first = [("_tb_layer", "1")]
+      fails "a checkpoint in the default layer" (testMap [] [checkpointIn []]) "must be in a layer of its own"
+      fails "two checkpoints in a layer" (testMap [] [checkpointIn first]) "line 28: the checkpoint on line 14 is in the same layer"
+      fails "a checkpoint without a brush" (testMap [] [layer "2" "1" [], entity [("classname", "checkpoint"), ("_tb_layer", "2")] []]) "needs a brush"
       fails "an unknown entity" (testMap [] [entity [("classname", "monster_ogre"), ("origin", "0 0 0")] []]) "monster_ogre"
-      fails "a crystal without a checkpoint" (testMap [] [entity [("classname", "crystal"), ("origin", "0 0 0")] []]) "needs a checkpoint"
-      let crystalAt k = entity [("classname", "crystal"), ("origin", "0 0 0"), ("checkpoint", k)] []
-      fails "a crystal for a missing checkpoint" (testMap [] [crystalAt "2"]) "must be one of 1 to 1"
-      fails "two crystals at once" (testMap [] [crystalAt "1", crystalAt "1"]) "only one can be active"
+      fails "a crystal in the default layer" (testMap [] [crystalIn []]) "must be in a layer with a checkpoint"
+      fails "a crystal in a layer without a checkpoint" (testMap [] [layer "2" "1" [], crystalIn [("_tb_layer", "2")]]) "must be in a layer with a checkpoint"
+      fails "two crystals at once" (testMap [] [crystalIn first, crystalIn first]) "only one can be active"
+      fails "a required orb in the last section" (testMap [] [entity [("classname", "orb_required"), ("_tb_layer", "1")] [defaultBrush "x"]]) "no checkpoint for it to open"
       fails "an open brush" (testMap [unlines (take 4 (lines (defaultBrush "x"))) <> "}"] []) "line 5"
       fails "a missing brace" "{\n\"classname\" \"worldspawn\"\n" "doesn't end"
   ]
@@ -217,9 +227,13 @@ boxBrush tex (x0, y0, z0) (x1, y1, z1) =
 -- | A map with one checkpoint, more in its worldspawn, and more entities.
 testMap :: [String] -> [String] -> String
 testMap world more =
-  unlines (["// Game: mparkour", "{", "\"classname\" \"worldspawn\"", "\"name\" \"Test\""] ++ world ++ ["}", start] ++ more)
+  unlines (["// Game: mparkour", "{", "\"classname\" \"worldspawn\"", "\"name\" \"Test\""] ++ world ++ ["}", layer "1" "0" [], start] ++ more)
   where
-    start = entity [("classname", "checkpoint"), ("number", "1")] [boxBrush "mparkour/checkpoint" (-32, -32, 0) (32, 32, 8)]
+    start = entity [("classname", "checkpoint"), ("_tb_layer", "1")] [boxBrush "mparkour/checkpoint" (-32, -32, 0) (32, 32, 8)]
+
+-- | A layer with an id, a place in the order of layers, and brushes.
+layer :: String -> String -> [String] -> String
+layer n place = entity [("classname", "func_group"), ("_tb_type", "_tb_layer"), ("_tb_name", n), ("_tb_id", n), ("_tb_layer_sort_index", place)]
 
 defaultBrush :: String -> String
 defaultBrush tex = boxBrush tex (-64, -64, -16) (64, 64, 16)
@@ -673,7 +687,7 @@ infiniteCourse seed = mapM_ section [0 .. 24]
           solids = concatMap (\s -> s.platform <> s.blocks) course.latest
           start = (placed course.level stage.section.from){checkpoint = n}
           clears launch = flip any (script solids stage.section launch) $ \events -> any ((> n) . (.checkpoint)) (takeWhile ((== 0) . (.deaths)) (runFrom course.level start events 12))
-      assertBool ("section " <> show n <> ": " <> show stage.launch) (all clears (stage.launch : offBy stage.slack stage.launch))
+      assertBool ("layer " <> show n <> ": " <> show stage.launch) (all clears (stage.launch : offBy stage.slack stage.launch))
 
 -- | Goes along an infinite course and looks at what gets added to it. The corners of a
 -- 21:9 screen show 2.4 times as far as the fog reaches.
@@ -684,8 +698,8 @@ appearsInFog seed = go (0 :: Int) 0 (iterate (keepAhead 0) (inFront (newInfinite
     go n player i
       | norm (goal - player) < 1 = go (n + 1) goal i
       | otherwise = do
-          assertBool ("the next 4 sections are there, at section " <> show n) (length i.level.checkpoints > n + 5)
-          assertBool ("nothing appears in sight, at section " <> show n) (all (> 2.4 * fogFar) distances)
+          assertBool ("the next 4 sections are there, at layer " <> show n) (length i.level.checkpoints > n + 5)
+          assertBool ("nothing appears in sight, at layer " <> show n) (all (> 2.4 * fogFar) distances)
           go n next longer
       where
         goal = (i.level.checkpoints !! (n + 1)).cpCentre
