@@ -430,8 +430,10 @@ fly level g p
     pull
       | g.gaCoast = 0
       | otherwise = lerp (arrivalSpeed c.gcRelease (norm g.gaVel *^ dir)) c.gcSpeed (min 1 (norm left / easing))
-    -- It has arrived once its flight, without the motion it carries along, is past the stop.
-    coast = g.gaCoast || (g.gaPull > 0 && dot (left + V3 0 (g.gaCarry * tickDt) 0) g.gaDir <= 0)
+    -- It has arrived once its flight, without the motion it carries along, is past the stop,
+    -- or as close to it as solids let the player get.
+    coast = g.gaCoast || (g.gaPull > 0 && (dot (left + V3 0 (g.gaCarry * tickDt) 0) g.gaDir <= 0 || stalled))
+    stalled = norm left < gaStallRange && g.gaTime > gaBlend && dot p.vel g.gaDir < gaStall
 
 -- | The part of a velocity that GA lets the player keep when it arrives (6.1).
 arriving :: Double -> Vec -> Vec

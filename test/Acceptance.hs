@@ -389,6 +389,12 @@ gaTests =
           states = run (safeScene [] [crystal]) [Event 0 0 (atan2 height 20) (Press GA)] 3
       check "where Overwatch does" ((< 0.2) . norm . subtract (V3 0 0.5 short)) (centre (last (filter pulling states)) - crystal)
       check "then falls" (< 0.01) (last states).pos.y
+  , -- The stop is 0.5 m above the crystal, which would put the player's head in the roof.
+    testCase "ga_arrives_under_a_roof" $ do
+      let crystal = V3 0 4.5 (-20)
+          states = run (safeScene [(Ground, box (V3 0 6 (-20)) (V3 10 0.5 10))] [crystal]) [Event 0 0 (atan2 (crystal.y - standHeight) 20) (Press GA)] 4
+      check "touches the roof" (> 5.49) (maximum [(centre p).y + standHeight / 2 | p <- states])
+      check "then falls" (< 0.01) (last states).pos.y
   , testCase "ga_touching_ground_is_safe" $ do
       let states = run (scene [ground] [V3 0 0.2 (-20)] [0, V3 0 0 (-60)]) [at 0 (Press GA)] 0.6
           flight = filter flying states
