@@ -17,7 +17,6 @@ module Model (
   gliding,
 ) where
 
-import Data.Bifunctor (first)
 import Data.Function (on)
 import Data.List (partition, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -42,7 +41,6 @@ import System.Random (StdGen, splitGen)
 
 data Model = Model
   { playing :: Bool
-  , started :: Bool
   , prev :: PlayerState
   , cur :: PlayerState
   , simTick :: Int
@@ -50,8 +48,8 @@ data Model = Model
   -- ^ Run time in ms; stops while paused.
   , pending :: [Event]
   , lastFrame :: Maybe Double
-  , camYaw :: Double
-  , camPitch :: Double
+  , camera :: (Double, Double)
+  -- ^ The yaw and pitch of the look now.
   , alpha :: Double
   , fps :: Double
   , frames :: FrameStats
@@ -76,6 +74,8 @@ data Model = Model
   , bestScore :: Int
   , mapError :: Maybe MisoString
   -- ^ Why the latest map didn't load; the previous course stays.
+  , sounds :: [Sound]
+  -- ^ To play with the next frame.
   , planned :: [Model -> Model]
   -- ^ What the next frames do instead of moving and drawing the game.
   }
@@ -122,15 +122,13 @@ initialModel :: NonEmpty GameMap -> Bool -> Options -> StdGen -> Int -> Model
 initialModel (firstMap :| others) phone options seed bestScore =
   Model
     { playing = False
-    , started = False
     , prev = p0
     , cur = p0
     , simTick = 0
     , simClock = 0
     , pending = []
     , lastFrame = Nothing
-    , camYaw = 0
-    , camPitch = 0
+    , camera = (0, 0)
     , alpha = 0
     , fps = 0
     , frames = noFrames
@@ -148,6 +146,7 @@ initialModel (firstMap :| others) phone options seed bestScore =
     , lastScore = Nothing
     , bestScore
     , mapError = Nothing
+    , sounds = []
     , planned = []
     }
   where
@@ -203,23 +202,19 @@ respond t raws f m0 = m{planned = if null m.planned then [id] else m.planned}
   where
     m = takeInput t raws (f m0)
 
--- | The game at a frame's time and the sounds it makes on the way, from the input since the
--- last frame and the look now (yaw and pitch).
-nextFrame :: Double -> [Raw] -> (Double, Double) -> Model -> (Model, [Sound])
-nextFrame t raws camera m = case m.planned of
-  f : later -> (takeInput t raws (f m{planned = later}), [])
-  [] -> stepFrame t raws camera m
-
-stepFrame :: Double -> [Raw] -> (Double, Double) -> Model -> (Model, [Sound])
-stepFrame t raws (camYaw, camPitch) m0 =
-  runTicks
-    m1
-      { lastFrame = Just t
-      , camYaw
-      , camPitch
-      , fps = if frameMs > 0 then 0.95 * m0.fps + 0.05 * (1000 / frameMs) else m0.fps
-      , frames = if m0.options.showFrames then FrameStats.record t m0.drawMs m0.frames else noFrames
-      }
+-- | The game at a frame's time, from the input since the last frame and the look now.
+nextFrame :: Double -> [Raw] -> (Double, Double) -> Model -> Model
+nextFrame t raws camera m0 = case m0.planned of
+  f : later -> takeInput t raws (f m0{planned = later})
+  [] ->
+    runTicks
+      maxTicksPerFrame
+      m1
+        { lastFrame = Just t
+        , camera
+        , fps = if frameMs > 0 then 0.95 * m0.fps + 0.05 * (1000 / frameMs) else m0.fps
+        , frames = if m0.options.showFrames then FrameStats.record t m0.drawMs m0.frames else noFrames
+        }
   where
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
@@ -228,16 +223,18 @@ stepFrame t raws (camYaw, camPitch) m0 =
 takeInput :: Double -> [Raw] -> Model -> Model
 takeInput t raws m0 = foldl' handle m0 raws
   where
-    -- An event's time on the run clock; never in a tick that already ran.
-    runTime m r = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
+    pend kinds r m = m{pending = m.pending ++ map (Event runTime r.rawYaw r.rawPitch) kinds}
+      where
+        -- An event's time on the run clock; never in a tick that already ran.
+        runTime = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
     handle m r = case r.rawKind of
-      LockChanged True -> m{playing = True, started = True, page = MainMenu}
+      LockChanged True -> m{playing = True, page = MainMenu}
       LockChanged False ->
-        m{playing = False, page = if m.page == Starting then MainMenu else m.page, pending = m.pending ++ [Event (runTime m r) r.rawYaw r.rawPitch (Release a) | a <- Set.toList m.cur.held]}
+        pend (map Release (Set.toList m.cur.held)) r m{playing = False, page = if m.page == Starting then MainMenu else m.page}
       Restarted -> restart m
       Captured chord -> m{page = Settings, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
       RawEvent k
-        | m.playing -> m{pending = m.pending ++ map (Event (runTime m r) r.rawYaw r.rawPitch) (if m.options.toggleGa then toggled k else [k])}
+        | m.playing -> pend (if m.options.toggleGa then toggled k else [k]) r m
         | otherwise -> m
       where
         -- After a launch the sim still holds GA, so let go before pressing again.
@@ -246,32 +243,29 @@ takeInput t raws m0 = foldl' handle m0 raws
           Press GA -> Release GA : [Press GA | isNothing m.cur.ga]
           k -> [k]
 
-runTicks :: Model -> (Model, [Sound])
-runTicks m0 = first interpolated (go maxTicksPerFrame m0)
-  where
-    go n m
-      | tickEnd m > m.simClock = (m, [])
-      | n == 0 = (m{simClock = fromIntegral m.simTick * tickMs}, [])
-      | otherwise = let (m', sounds) = runTick m in (sounds <>) <$> go (n - 1) m'
-    interpolated m = m{alpha = clamp01 ((m.simClock - fromIntegral m.simTick * tickMs) / tickMs)}
+-- | The ticks up to the clock, but no more than so many.
+runTicks :: Int -> Model -> Model
+runTicks n m
+  | tickEnd m > m.simClock = m{alpha = m.simClock / tickMs - fromIntegral m.simTick}
+  | n == 0 = m{simClock = fromIntegral m.simTick * tickMs, alpha = 0}
+  | otherwise = runTicks (n - 1) (runTick m)
 
 tickEnd :: Model -> Double
 tickEnd m = fromIntegral (m.simTick + 1) * tickMs
 
-runTick :: Model -> (Model, [Sound])
+runTick :: Model -> Model
 runTick m =
-  ( afterTick m now $
-      m
-        { prev = m.cur
-        , cur = next
-        , simTick = m.simTick + 1
-        , pending = later
-        , walked
-        , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
-        , maps = if finished then Map.adjust (\g -> g{runs = runSeconds next : g.runs}) m.mapName m.maps else m.maps
-        }
-  , soundsOf m.cur next <> steps
-  )
+  afterTick m now $
+    m
+      { prev = m.cur
+      , cur = next
+      , simTick = m.simTick + 1
+      , pending = later
+      , walked
+      , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
+      , maps = if finished then Map.adjust (\g -> g{runs = runSeconds next : g.runs}) m.mapName m.maps else m.maps
+      , sounds = m.sounds <> soundsOf m.cur next <> steps
+      }
   where
     (now, later) = partition ((< tickEnd m) . (.evTime)) m.pending
     next = tickPlayer (levelOf m) now m.cur

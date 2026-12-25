@@ -2,21 +2,22 @@
 {-# LANGUAGE MagicHash #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | What the game remembers between visits.
+-- | The options, and what the game remembers between visits.
 module Storage (
   Options (..),
   defaultOptions,
   schemeOf,
+  Switch (..),
+  switches,
   same,
   loadOptions,
   saveOptions,
-  loadBest,
-  saveBest,
-  loadRuns,
-  saveRuns,
+  load,
+  save,
 ) where
 
-import Data.Maybe (fromMaybe, maybeToList)
+import Control.Monad (foldM, forM_)
+import Data.Maybe (fromMaybe)
 import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
 import Miso.DSL (fromJSValUnchecked, jsg)
 import Miso.String (MisoString, fromMisoString, ms)
@@ -68,75 +69,51 @@ defaultOptions phone =
 schemeOf :: Options -> Scheme
 schemeOf o = fromMaybe (concat (lookup defaultScheme builtIn)) (lookup o.scheme (builtIn ++ o.ownSchemes))
 
--- | The saved options, and the defaults for those that aren't.
-loadOptions :: Options -> IO Options
-loadOptions defaults = do
-  Settings{sensitivity, curve} <- fromMaybe (Settings defaults.sensitivity defaults.curve) <$> loadShown "mparkour.settings"
-  volume <- fromMaybe defaults.volume <$> loadShown "mparkour.volume"
-  showFrames <- loadFlag "frames" defaults.showFrames
-  noise <- loadFlag "noise" defaults.noise
-  rain <- loadFlag "rain" defaults.rain
-  toggleGa <- loadFlag "toggle-ga" defaults.toggleGa
-  bindings <- fromMaybe defaults.bindings <$> loadShown "mparkour.keys"
-  (scheme, ownSchemes) <- fromMaybe (defaults.scheme, defaults.ownSchemes) <$> loadShown "mparkour.schemes"
-  pure Options{sensitivity, curve, volume, showFrames, noise, rain, toggleGa, bindings, scheme, ownSchemes}
+-- | An on/off option: what it is saved as, what the settings call it, and how to get and set it.
+data Switch = Switch
+  { key :: MisoString
+  , label :: MisoString
+  , isOn :: Options -> Bool
+  , turn :: Bool -> Options -> Options
+  }
 
-saveOptions :: Options -> IO ()
-saveOptions o = do
-  saveShown "mparkour.settings" (Settings o.sensitivity o.curve)
-  saveShown "mparkour.volume" o.volume
-  saveFlag "frames" o.showFrames
-  saveFlag "noise" o.noise
-  saveFlag "rain" o.rain
-  saveFlag "toggle-ga" o.toggleGa
-  saveShown "mparkour.keys" o.bindings
-  saveShown "mparkour.schemes" (o.scheme, o.ownSchemes)
+switches :: [Switch]
+switches =
+  [ Switch "frames" "Show frame timing" (.showFrames) (\showFrames o -> o{showFrames})
+  , Switch "toggle-ga" "Toggle GA" (.toggleGa) (\toggleGa o -> o{toggleGa})
+  , Switch "noise" "Noise effects" (.noise) (\noise o -> o{noise})
+  , Switch "rain" "Rain" (.rain) (\rain o -> o{rain})
+  ]
+
+-- | What is saved under one key, and how to get and set it.
+data Saved = forall a. (Show a, Read a) => Saved MisoString (Options -> a) (a -> Options -> Options)
+
+saved :: [Saved]
+saved =
+  [ Saved "settings" (\o -> Settings o.sensitivity o.curve) (\(Settings sensitivity curve) o -> o{sensitivity, curve, volume = o.volume})
+  , Saved "volume" (.volume) (\volume o -> o{volume})
+  , Saved "keys" (.bindings) (\bindings o -> o{bindings})
+  , Saved "schemes" (\o -> (o.scheme, o.ownSchemes)) (\(scheme, ownSchemes) o -> o{scheme, ownSchemes})
+  ]
+    ++ [Saved s.key (fromEnum . s.isOn) (s.turn . (/= 0)) | s <- switches]
 
 -- | The options that are saved together, with these names.
-data Settings = Settings
-  { sensitivity :: Double
-  , curve :: GaCurve
-  }
+data Settings = Settings {sensitivity :: Double, curve :: GaCurve}
   deriving stock (Show, Read)
 
--- | The most checkpoints reached in an infinite run.
-loadBest :: IO (Maybe Int)
-loadBest = loadShown (bestKey "infinite")
+-- | The saved options, and the defaults for those that aren't.
+loadOptions :: Options -> IO Options
+loadOptions defaults = foldM (\o (Saved k _ set) -> maybe o (`set` o) <$> load k) defaults saved
 
-saveBest :: Int -> IO ()
-saveBest = saveShown (bestKey "infinite")
+saveOptions :: Options -> IO ()
+saveOptions o = forM_ saved $ \(Saved k get _) -> save k (get o)
 
--- | The times of a map's completed runs in seconds, newest first. Older versions of the
--- game saved only the best one.
-loadRuns :: MisoString -> IO [Double]
-loadRuns file = maybe (maybeToList <$> loadShown (bestKey file)) pure =<< loadShown (runsKey file)
+-- | What 'save' saved under a name, if it is there and readable. Local storage can be
+-- unavailable (private windows, files): then nothing is remembered.
+load :: (Read a) => MisoString -> IO (Maybe a)
+load k = do
+  found <- (fromJSValUnchecked =<< Web.call (jsg "localStorage") "getItem" ["mparkour." <> k]) `Web.orElse` pure Nothing
+  pure (readMaybe . fromMisoString =<< found)
 
-saveRuns :: MisoString -> [Double] -> IO ()
-saveRuns = saveShown . runsKey
-
--- | An on/off setting, by name, and what it is until it's saved.
-loadFlag :: MisoString -> Bool -> IO Bool
-loadFlag name unsaved = maybe unsaved (== "1") <$> getItem ("mparkour." <> name)
-
-saveFlag :: MisoString -> Bool -> IO ()
-saveFlag name on = setItem ("mparkour." <> name) (if on then "1" else "0")
-
-bestKey :: MisoString -> MisoString
-bestKey name = "mparkour.best." <> name
-
-runsKey :: MisoString -> MisoString
-runsKey file = "mparkour.runs." <> file
-
--- | What 'saveShown' saved, if it is there and readable.
-loadShown :: (Read a) => MisoString -> IO (Maybe a)
-loadShown k = (readMaybe . fromMisoString =<<) <$> getItem k
-
-saveShown :: (Show a) => MisoString -> a -> IO ()
-saveShown k = setItem k . ms . show
-
--- | Local storage can be unavailable (private windows, files): then nothing is remembered.
-getItem :: MisoString -> IO (Maybe MisoString)
-getItem k = (fromJSValUnchecked =<< Web.call (jsg "localStorage") "getItem" [k]) `Web.orElse` pure Nothing
-
-setItem :: MisoString -> MisoString -> IO ()
-setItem k v = Web.call_ (jsg "localStorage") "setItem" (k, v) `Web.orElse` pure ()
+save :: (Show a) => MisoString -> a -> IO ()
+save k v = Web.call_ (jsg "localStorage") "setItem" ("mparkour." <> k, ms (show v)) `Web.orElse` pure ()

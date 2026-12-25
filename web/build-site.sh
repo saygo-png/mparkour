@@ -20,8 +20,8 @@ cp "$(dirname "$0")"/models/*.glb "$out/models" || true
 # The courses (TrenchBroom maps, editor/README.md).
 mkdir -p "$out/maps"
 cp "$(dirname "$0")"/maps/*.map "$out/maps"
-# Lists what is there for the game, as asking for a missing file is a 404.
-for folder in models maps; do
+# Lists what there is for the game.
+for folder in sounds maps; do
   files=$(cd "$out/$folder" && printf ',"%s"' *)
   echo "[${files:1}]" >"$out/$folder/list.json"
 done

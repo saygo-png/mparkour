@@ -16,10 +16,11 @@ module Input (
 
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Exception (evaluate)
-import Control.Monad (unless, void, when)
+import Control.Monad (forM_, unless, void, when)
 import Data.IORef
 import Data.List (delete, isInfixOf, partition, (\\))
 import Miso.DSL hiding (call, new, (!!))
+import Miso.FFI (now)
 import Miso.String (MisoString, fromMisoString)
 import Mparkour.Bindings
 import Mparkour.Sim (Action (..), EventKind (..))
@@ -151,78 +152,78 @@ byTouch s = s.mode == Playing && s.touch
 install :: IO Input
 install = do
   ref <- newIORef State{queue = [], look = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, down = [], touch = False, finger = (0, 0), steering = []}
-  win <- jsg "window"
-  let listen = listenWhen False win
-      listenWhen capture target name handler = do
-        cb <- syncCallback1 handler
-        keepForever cb
-        call_ target "addEventListener" (name :: MisoString, cb, capture :: Bool)
-      change = modifyIORef' ref
-      keyEvent pressed isRepeat code e = do
-        s <- readIORef ref
-        when (claims s code) $ call_ e "preventDefault" ()
+  window <- jsg "window"
+  document <- jsg "document"
+  let
+    -- What an event does, from its time, itself and the state before.
+    listen target capture names handler = do
+      cb <- syncCallback1 $ \e -> do
         t <- eventTime e
-        change (keyChanged t pressed isRepeat code)
-      key pressed e = do
-        code <- fromMisoString <$> get e "code"
-        isRepeat <- get e "repeat"
-        keyEvent pressed isRepeat code e
-      button pressed e = do
-        s <- readIORef ref
-        b <- get e "button"
-        unless (byTouch s) $ keyEvent pressed False ("Mouse" <> show (b + 1 :: Int)) e
-      -- The touch buttons (View) have their command as id.
-      touchButton pressed e = do
-        name <- targetId e
-        t <- eventTime e
-        case name of
-          "joystick" -> change . steer t =<< if pressed then directions e else pure []
-          _ -> mapM_ (change . command t pressed) (readMaybe name)
-      targetId e = fromMisoString <$> get (e ! "target") "id" :: IO String
-      -- Fingers on the right half look around, also from a button.
-      whenLooking e act = do
-        at@(x, _) <- (,) <$> get e "clientX" <*> get e "clientY"
-        width <- get win "innerWidth"
-        when (x > width / 2) $ act at
-  listen "keydown" (key True)
-  listen "keyup" (key False)
-  listen "mousedown" (button True)
-  listen "mouseup" (button False)
-  -- The right button can be bound.
-  listen "contextmenu" $ \e -> call_ e "preventDefault" ()
-  -- Keys released in another window are never seen.
-  listen "blur" $ \_ -> change (\s -> s{down = []})
-  listen "mousemove" $ \e -> do
-    s <- readIORef ref
-    when (s.mode == Playing && not s.touch) $ do
-      (dx, dy) <- movement e
-      t <- eventTime e
-      change (turn t dx dy)
-  listen "pointerdown" $ \e -> do
-    device <- get e "pointerType"
-    change (\s -> s{touch = device == ("touch" :: MisoString)})
-    whenLooking e $ \at -> change (\s -> s{finger = at})
-    touchButton True e
-  listen "pointermove" $ \e -> do
-    s <- readIORef ref
-    when (byTouch s) $ do
-      t <- eventTime e
-      whenLooking e (change . drag t)
+        s <- handler t e =<< readIORef ref
+        writeIORef ref $! s
+      keepForever cb
+      forM_ names $ \name -> call_ target "addEventListener" (name :: MisoString, cb, capture :: Bool)
+    on = listen window False . pure
+    pressing pressed isRepeat code t e s = do
+      when (claims s code) $ call_ e "preventDefault" ()
+      pure (keyChanged t pressed isRepeat code s)
+    key pressed t e s = do
+      code <- fromMisoString <$> get e "code"
+      isRepeat <- get e "repeat"
+      pressing pressed isRepeat code t e s
+    button pressed t e s
+      | byTouch s = pure s
+      | otherwise = do
+          number <- get e "button"
+          pressing pressed False ("Mouse" <> show (number + 1 :: Int)) t e s
+    -- The touch buttons (View) have their command as id.
+    touchButton pressed t e s = do
       name <- targetId e
-      when (name == "joystick") $ touchButton True e
-  listen "pointerup" (touchButton False)
-  listen "pointercancel" (touchButton False)
+      case readMaybe name of
+        Just c -> pure (command t pressed c s)
+        Nothing | name == "joystick" -> do
+          going <- if pressed then directions e else pure []
+          pure (steer t going s)
+        Nothing -> pure s
+    -- Fingers on the right half look around, also from a button.
+    whenLooking act e s = do
+      x <- get e "clientX"
+      y <- get e "clientY"
+      (width, _) <- windowSize
+      pure (if x > fromIntegral width / 2 then act (x, y) s else s)
+  on "keydown" (key True)
+  on "keyup" (key False)
+  on "mousedown" (button True)
+  on "mouseup" (button False)
+  -- The right button can be bound.
+  on "contextmenu" $ \_ e s -> s <$ call_ e "preventDefault" ()
+  -- Keys released in another window are never seen.
+  on "blur" $ \_ _ s -> pure s{down = []}
+  on "mousemove" $ \t e s -> do
+    (dx, dy) <- movement e
+    pure (if s.mode == Playing && not s.touch then turn t dx dy s else s)
+  on "pointerdown" $ \t e s -> do
+    device <- get e "pointerType"
+    touched <- whenLooking (\at s' -> s'{finger = at}) e s{touch = device == ("touch" :: MisoString)}
+    touchButton True t e touched
+  on "pointermove" $ \t e s ->
+    if not (byTouch s)
+      then pure s
+      else do
+        name <- targetId e
+        (if name == "joystick" then touchButton True t e else whenLooking (drag t) e) s
+  listen window False ["pointerup", "pointercancel"] (touchButton False)
   -- Before miso handles the click, so that the menu opens in the same frame.
-  listenWhen True win "click" $ \e -> do
+  listen window True ["click"] $ \t e s -> do
     name <- targetId e
-    t <- eventTime e
-    when (name == "pause") $ change (setPlaying t False)
-  doc <- jsg "document"
-  listenWhen False doc "pointerlockchange" $ \e -> do
-    t <- eventTime e
+    pure (if name == "pause" then setPlaying t False s else s)
+  listen document False ["pointerlockchange"] $ \t _ s -> do
     isLocked <- pointerLocked
-    change (setPlaying t isLocked)
+    pure (setPlaying t isLocked s)
   pure (Input ref)
+
+targetId :: JSVal -> IO String
+targetId e = fromMisoString <$> get (e ! "target") "id"
 
 -- | The way from the joystick's centre to the finger, in eight directions like the keys.
 directions :: JSVal -> IO [Action]
@@ -239,9 +240,9 @@ directions e = do
 -- pointer-locked moves a bogus ~-9.2e15).
 eventTime :: JSVal -> IO Double
 eventTime e = do
-  now <- performanceNow
+  latest <- now
   t <- timeStamp e
-  pure (if not (isNaN t || isInfinite t) && t > 0 && t <= now + 1000 then t else now)
+  pure (if not (isNaN t || isInfinite t) && t > 0 && t <= latest + 1000 then t else latest)
 
 pointerLocked :: IO Bool
 pointerLocked = not <$> isNull (jsg "document" ! "pointerLockElement")
@@ -270,7 +271,7 @@ requestLock (Input ref) = do
   if not s.touch
     then lockPointer (Input ref)
     else do
-      t <- performanceNow
+      t <- now
       modifyIORef' ref (setPlaying t True)
       root <- jsg "document" ! "documentElement"
       canFullscreen <- not <$> isUndefined (root ! "requestFullscreen")
@@ -292,7 +293,7 @@ lockPointer (Input ref) = do
     (attempt `orElse` (threadDelay 1300000 >> attempt)) `orElse` pure ()
     threadDelay 200000
     isLocked <- pointerLocked
-    t <- performanceNow
+    t <- now
     unless isLocked $ modifyIORef' ref (setPlaying t False)
 
 onLinux :: IO Bool

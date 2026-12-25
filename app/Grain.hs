@@ -12,10 +12,7 @@
 module Grain (
   installGrain,
   grained,
-  grainedSprite,
-  scattering,
   shaded,
-  shadedAlong,
   twinkle,
   extendChunk,
   glslColour,
@@ -45,20 +42,13 @@ extendChunk name f = do
   chunks <- jsg "THREE" ! "ShaderChunk"
   setField chunks name . f . (<> "\n") =<< get chunks name
 
--- | Draws a material with the noise: its opacity and the fog become noise.
-grained :: Three.Obj m -> IO (Three.Obj m)
-grained = define []
+-- | Draws a material with the noise: its opacity and the fog become noise. With more
+-- @#define@s: @GRAIN_SPRITE@ is for a sprite's material, whose grain shimmers with 'twinkle',
+-- and @GRAIN_SCATTERS@ for a mesh that is scaled up, evenly, for its grains to fly apart.
+grained :: [Field] -> Three.Paint -> IO Three.Paint
+grained defines m = m <$ (setField m "defines" =<< object (("GRAIN" := True) : defines))
 
--- | 'grained', for the material of a sprite. Its grain shimmers with 'twinkle'.
-grainedSprite :: Three.Obj m -> IO (Three.Obj m)
-grainedSprite = define ["GRAIN_SPRITE" := True]
-
--- | 'grained', for a mesh that is scaled up to scatter: its grains fly apart with it.
--- Scale it evenly.
-scattering :: Three.Obj m -> IO (Three.Obj m)
-scattering = define ["GRAIN_SCATTERS" := True]
-
--- | The depth to scale a 'grainedSprite' by, at a time in seconds, for its grain to
+-- | The depth to scale a sprite by, at a time in seconds, for its grain to
 -- shimmer. Three.js ignores a sprite's depth, so it can carry the time to the
 -- shader: from 1 to 2 over 64 seconds, then again.
 twinkle :: Double -> Double
@@ -67,25 +57,18 @@ twinkle seconds = 1 + turns - fromIntegral (floor turns :: Int)
     turns = seconds / 64
 
 -- | Also draws its light and shade as noise: mixes of two colours of a palette
--- that come closest to the material's own colour at every brightness.
-shaded :: [Colour] -> Colour -> Three.Obj m -> IO (Three.Obj m)
-shaded = shadedWith []
-
--- | 'shaded', with a palette that goes evenly from dark to light. With the noise off,
--- its colours blend smoothly; other palettes would change hue from shade to shade.
-shadedAlong :: [Colour] -> Colour -> Three.Obj m -> IO (Three.Obj m)
-shadedAlong = shadedWith ["GRAIN_RAMP" := True]
-
-shadedWith :: [Field] -> [Colour] -> Colour -> Three.Obj m -> IO (Three.Obj m)
-shadedWith fields palette colour =
-  define $
-    [ "GRAIN_LEVELS" := length firsts
-    , "GRAIN_FIRST" := vectors firsts
-    , "GRAIN_SECOND" := vectors seconds
-    , "GRAIN_SHARE" := commas (map show shares)
-    ]
-      ++ fields
+-- that come closest to the material's own colour at every brightness. With @GRAIN_RAMP@ those
+-- blend smoothly when the noise is off. That needs a palette that goes evenly from dark to
+-- light: others would change hue from shade to shade.
+shaded :: [Field] -> [Colour] -> Colour -> Three.Paint -> IO Three.Paint
+shaded defines palette colour = grained (levels ++ defines)
   where
+    levels =
+      [ "GRAIN_LEVELS" := length firsts
+      , "GRAIN_FIRST" := vectors firsts
+      , "GRAIN_SECOND" := vectors seconds
+      , "GRAIN_SHARE" := commas (map show shares)
+      ]
     (firsts, seconds, shares) = unzip3 [mix (map rgb palette) (shadeOf (rgb colour) (level / 32)) | level <- [0 .. 32]]
     vectors = commas . map glslVector
     commas = intercalate ", "
@@ -115,10 +98,6 @@ mix palette wanted = fromMaybe (wanted, wanted, 0) (listToMaybe (sortOn miss [(a
   where
     share a b = let d = b - a in if dot d d == 0 then 0 else clamp01 (dot (wanted - a) d / dot d d)
     miss (a, b, t) = let off = a + t *^ (b - a) - wanted in dot off off + 0.1 * t * (1 - t) * dot (b - a) (b - a)
-
--- | Turns the noise on in a material's shaders, with more @#define@s.
-define :: [Field] -> Three.Obj m -> IO (Three.Obj m)
-define fields m = m <$ (setField m "defines" =<< object (("GRAIN" := True) : fields))
 
 vertexInputs :: MisoString
 vertexInputs =

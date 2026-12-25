@@ -1,11 +1,10 @@
 # Models
 
-Models made in Blender, loaded by the game at run time. Each one is optional:
-without its file the game draws its own.
+Models made in Blender, loaded by `web/index.html` before the game starts.
 
 | File | What it is |
 |---|---|
-| `wand.glb` | The wand in the bottom-right corner of the view. Without it, the built-in branchy stick. |
+| `wand.glb` | The wand in the bottom-right corner of the view. |
 
 ## Making the wand
 
@@ -13,8 +12,8 @@ without its file the game draws its own.
    the tip pointing up (+Z).
 2. Mark the tip, where the glow and the beam start (see below). Without a
    mark they start at the top of the model.
-3. Size doesn't matter: the game scales the model so the tip is as far from
-   the hand as the built-in stick's.
+3. Size doesn't matter: the game scales the model so the tip is always as
+   far from the hand.
 4. Colours don't matter either: the game paints the wand the colorscheme's
    wand colour. Keep it low-poly (a few hundred triangles is plenty).
 5. File > Export > glTF 2.0, Format: **glTF Binary (.glb)**. Keep
@@ -23,9 +22,7 @@ without its file the game draws its own.
 6. Save it here as `web/models/wand.glb`.
 
 Then `git add web/models/wand.glb` (Nix only sees files git knows about) and
-`nix run`. If the wand is still the stick, check that `wand.glb` is in
-`models/list.json` of the built site; if it is, the browser console says the
-model didn't load.
+`nix run`. If there is no wand, the browser console says why it didn't load.
 
 ### Marking the tip
 
