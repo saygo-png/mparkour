@@ -30,7 +30,7 @@ roles :: [(Role, String)]
 roles =
   zip
     [minBound ..]
-    ["Background", "Grid, buttons", "Grid, wide", "Borders", "Inactive", "Faint text", "Text, stars", "Kill zones", "GA charge", "Crystal, beam", "Next checkpoint", "Your checkpoint", "Refresh orb", "Required orb", "Slippery", "Wand"]
+    ["Background", "Grid, buttons", "Grid, wide", "Borders", "Inactive", "Faint text", "Text, stars", "Kill zones", "GA charge", "Crystal, beam", "Next checkpoint", "Checkpoint after next", "Refresh orb", "Required orb", "Slippery", "Wand"]
 
 -- | The schemes that come with the game, by name.
 builtIn :: [(String, Scheme)]
