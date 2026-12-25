@@ -274,6 +274,7 @@
 // entity 13
 {
 "classname" "orb_refresh"
+"checkpoint" "3"
 // brush 0
 {
 ( -35.476974 2897.304956 262.4 ) ( -38.4 2912 185.6 ) ( -38.4 2912 262.4 ) mparkour/orb 0 0 0 1 1

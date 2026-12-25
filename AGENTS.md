@@ -268,7 +268,8 @@ Still open:
   when you land on the ground inside it, not while passing above it. It is drawn as the circle plus a short
   cylinder wall whose colour fades upward to 10% opacity. [USER]
 - Checkpoint colours: the next one is green and the one after it aqua. The current and the completed ones are
-  gray, and of those only the current one has its wall. Any further ones are hidden. The rim (the cylinder wall)
+  gray, and of those only the current one has its wall. Any further ones are hidden, and so are the
+  crystals and orbs of the sections that lead to them. The rim (the cylinder wall)
   of the next one shows faintly through what is in front of it, so players know where to land. [USER]
 - Reaching a checkpoint resets the GA cooldown at once. A GA still active then ends without a cooldown. [USER]
 - GA limit per section: each checkpoint sets how many GAs the section after it allows: a number (1 by
@@ -278,7 +279,7 @@ Still open:
   checkpoint or picks up a refresh orb, stays where it is if no place matches, and goes back when a respawn
   puts the orbs back. An attached beam stays on it when it moves (range and line of sight then count from the
   new place, but the move doesn't restart the 1.5 s timer, 6.4). A GA in progress keeps flying to the place it
-  targeted. The other places are drawn as gray crystals and can't be targeted or beamed. [USER]
+  targeted. The other places are drawn as gray crystals (unless hidden, see above) and can't be targeted or beamed. [USER]
 - Refresh orbs give one GA use back and reset the GA cooldown mid-air. Required orbs must be collected
   before the next checkpoint counts: landing in it without them resets you, and the top half of the screen
   says "Pick up the orb. 0/1" (collected / needed) for 3 s. [USER]

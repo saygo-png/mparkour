@@ -102,15 +102,17 @@ toLevel es = do
     (centre, radius, lowest) <- extent e
     ga <- optional e "ga" $ \s -> if map toLower s == "unlimited" then Just Unlimited else Uses <$> readMaybe s
     pure (Checkpoint (withY lowest centre) radius (fromMaybe (Uses 1) ga) (textOf "hint" e))
-  let checkpointFrom first e = do
-        k <- required e "checkpoint" readMaybe
+  let checkpointFrom first e = required e "checkpoint" readMaybe >>= among first e
+      among first e k = do
         check e (k >= first && k <= length checkpoints) $
           textOf "classname" e <> "'s checkpoint must be one of " <> show first <> " to " <> show (length checkpoints) <> ", not " <> show k
         pure (k - 1)
 
   orbs <- forM (named ["orb_refresh", "orb_required"]) $ \e -> do
     (centre, radius, _) <- extent e
-    Orb centre radius <$> if textOf "classname" e == "orb_refresh" then pure Refresh else RequiredFor <$> checkpointFrom 2 e
+    if textOf "classname" e == "orb_refresh"
+      then Orb centre radius Refresh <$> (among 1 e . fromMaybe 1 =<< optional e "checkpoint" readMaybe)
+      else (\opened -> Orb centre radius (RequiredFor opened) (opened - 1)) <$> checkpointFrom 2 e
   crystals <- forM (named ["crystal"]) $ \e -> do
     pos <- required e "origin" (position . words)
     turn <- Turn <$> checkpointFrom 1 e <*> (fromMaybe 0 <$> optional e "orbs" readMaybe)
