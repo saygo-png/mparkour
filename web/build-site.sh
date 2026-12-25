@@ -12,8 +12,9 @@ out=$2
 
 mkdir -p "$out/vendor/three/addons/loaders" "$out/vendor/three/addons/utils" "$out/vendor/browser_wasi_shim"
 cp "$(dirname "$0")/index.html" "$out/index.html"
-# Sound files (credited in README.md).
+# Sounds and the font (credited in README.md).
 cp -r "$(dirname "$0")/sounds" "$out/sounds"
+cp -r "$(dirname "$0")/fonts" "$out/fonts"
 # Models made in Blender, like the wand (web/models/README.md).
 mkdir -p "$out/models"
 cp "$(dirname "$0")"/models/*.glb "$out/models" || true

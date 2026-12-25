@@ -46,7 +46,7 @@ main = do
   files <- embedded site
   let page =
         T.concat
-          [ before
+          [ Map.foldrWithKey inlineFont (T.unlines (filter (not . ("preload" `T.isInfixOf`)) (T.lines before))) files
           , "<script>"
           , inline (shim files)
           , "</script>\n    <script type=\"module\">"
@@ -61,6 +61,12 @@ main = do
     out
     (fromIntegral (BS.length bytes) / 1e6 :: Double)
     (intercalate ", " (Map.keys files))
+
+-- | Puts a font in the style that names it: CSS doesn't load through @fetch@.
+inlineFont :: FilePath -> File -> Text -> Text
+inlineFont path f
+  | f.mime == "font/woff2" = T.replace (T.pack path) ("data:font/woff2;base64," <> T.decodeUtf8 (Base64.encode f.bytes))
+  | otherwise = id
 
 -- | The text before the module script, the script, and the text after it.
 moduleScript :: Text -> Maybe (Text, Text, Text)
@@ -86,7 +92,7 @@ embedded site = Map.fromList <$> walk site
       here <- forM [(path, t) | path <- paths, path `notElem` dirs, Just t <- [lookup (takeExtension path) types]] $ \(path, t) ->
         (makeRelative site path,) . File t <$> BS.readFile path
       (here <>) . concat <$> mapM walk dirs
-    types = [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"), (".glb", "model/gltf-binary"), (".json", "application/json"), (".map", "text/plain"), (".webp", "image/webp")]
+    types = [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"), (".glb", "model/gltf-binary"), (".json", "application/json"), (".map", "text/plain"), (".webp", "image/webp"), (".woff2", "font/woff2")]
 
 shim :: Map.Map FilePath File -> Text
 shim files =

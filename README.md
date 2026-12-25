@@ -210,6 +210,9 @@ nix develop .#e2e --command node web/previews.mjs publish
 
 ## Credits
 
+- [Google Sans](https://github.com/googlefonts/googlesans) by The Google Sans Project Authors
+  ([OFL 1.1](web/fonts/OFL.txt)), the font: `web/fonts/google-sans.woff2`. Changed: only the
+  characters and weights the game needs.
 - [Crow Caw](https://opengameart.org/content/crow-caw) by zeroisnotnull
   (CC0), the orb pickup sound: `web/sounds/crow_caw.wav`.
 - [Lun.wav](https://freesound.org/people/HuntersCrossbow/sounds/156058/) by

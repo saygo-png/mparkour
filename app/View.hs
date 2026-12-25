@@ -11,9 +11,9 @@ module View (
 
 import Control.Monad (guard)
 import Data.List (delete, find, (!?))
-import Data.List.NonEmpty (nonEmpty)
+import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import FrameStats qualified
 import Input (Raw)
 import Miso (DOMRef, View, text)
@@ -22,8 +22,10 @@ import Miso.Html.Element hiding (label_)
 import Miso.Html.Element qualified as Html
 import Miso.Html.Event
 import Miso.Html.Property
+import Miso.Property (textProp)
 import Miso.String (MisoString, fromMisoString, ms)
-import Miso.String qualified
+import Miso.Svg.Element (path_, polyline_)
+import Miso.Svg.Property (d_, points_, strokeWidth_, stroke_, viewBox_)
 import Model
 import Mparkour.Bindings
 import Mparkour.Config (gaCooldown)
@@ -80,11 +82,11 @@ resetSettings m = m{page = Settings, options = (defaultOptions m.phone){ownSchem
   where
     o = m.options
 
--- | The page of the menu that is open, without what is open on it, and whether there is a run
--- to resume.
+-- | The page of the menu that is open, without what is open on it, and whether a map has been
+-- picked, so that there is a run to resume.
 shownPage :: Model -> Maybe (Page, Bool)
 shownPage m =
-  (,m.simClock > 0) <$> case m.page of
+  (,picked m) <$> case m.page of
     _ | m.playing -> Nothing
     Starting -> Nothing
     Controls -> Just Controls
@@ -98,7 +100,7 @@ viewPage :: Put c -> Maybe (Page, Bool) -> View c () m Msg
 viewPage put shown =
   box
     "game"
-    [ div_ [class_ "menu", hidden_ (isNothing shown)] $
+    [ div_ [class_ (if any snd shown then "menu" else "menu rainy"), hidden_ (isNothing shown)] $
         navigation shown : [div_ [class_ "page", hidden_ (fmap fst shown /= Just page)] [content] | (page, content) <- pages]
     , -- With a key, so that another scheme gets a new canvas with a new scene.
       put "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [canvas_ [id_ "view", Miso.key_ (ms (show scheme)), Miso.onCreatedWith (NewCanvas scheme)] []])
@@ -238,33 +240,52 @@ mapSelection :: Put c -> View c () m Msg
 mapSelection put =
   box
     "selection"
-    [ put "details" (\m -> Map.lookup (selectedMap m) m.maps) mapDetails
-    , put "maps" (\m -> (selectedMap m, mapsInOrder (Map.elems m.maps))) (\(selected, maps) -> box "maps" (map (mapTile selected) maps))
+    [ put "details" selectedMap mapDetails
+    , put "maps" (\m -> ((.file) <$> selectedMap m, mapsInOrder (Map.elems m.maps))) (\(selected, maps) -> box "maps" (map (mapTile selected) maps))
     ]
 
-mapTile :: MisoString -> GameMap -> View c () m Msg
+mapTile :: Maybe MisoString -> GameMap -> View c () m Msg
 mapTile selected g =
   box
     "map"
     [ button_ [class_ "start", onClick (Play (playMap g.file))] [img_ [src_ g.picture], h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g]
-    , button (if selected == g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"
+    , button (if selected == Just g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"
     ]
 
--- | The file name of the map whose details are shown: the one being played, until the player
--- asks for another.
-selectedMap :: Model -> MisoString
-selectedMap m = case m.page of
-  Maps (Just file) -> file
-  _other -> m.mapName
+-- | The map whose details are shown: the one the player asks for, else the one being played,
+-- else the first.
+selectedMap :: Model -> Maybe GameMap
+selectedMap m = listToMaybe (mapMaybe (`Map.lookup` m.maps) ([file | Maps (Just file) <- [m.page]] ++ [m.mapName]) ++ mapsInOrder (Map.elems m.maps))
 
 mapDetails :: Maybe GameMap -> View c () m Msg
 mapDetails selected =
   box "details" $
     concat
       [ [h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g, line (ms g.mapLevel.description)]
-          ++ concat [[line ("Best time " <> ms (clock (minimum runs))), box "past" [text (Miso.String.intercalate "   " (map (ms . clock) g.runs))]] | Just runs <- [nonEmpty g.runs]]
+          ++ [line ("Best time " <> ms (clock (minimum ((.seconds) <$> runs)))) | Just runs <- [nonEmpty g.runs]]
+          ++ [runsGraph runs | Just runs <- [nonEmpty (reverse (take 30 g.runs))], length runs > 1]
       | Just g <- [selected]
       ]
+
+-- | A line through the times of the latest runs, the best of them in yellow. The run under the
+-- pointer shows its time and date.
+runsGraph :: NonEmpty Run -> View c () m Msg
+runsGraph runs =
+  box "graph" $
+    svg_
+      [viewBox_ "0 0 220 60"]
+      [polyline_ [points_ (ms (unwords (map at points)))], dots points "var(--fg4)", dots (filter ((== bottom) . snd) points) "var(--yellow)"]
+      : [div_ [textProp "data-run" (ms (clock r.seconds <> concat [", " <> r.date | r.date /= ""]))] [] | r <- toList runs]
+  where
+    times = (.seconds) <$> runs
+    slowest = maximum times
+    best = minimum times
+    width = 220 / fromIntegral (length runs)
+    points = zip [width / 2, 3 / 2 * width ..] [bottom - (t - best) / max 0.01 (slowest - best) * 40 | t <- toList times]
+    bottom = 50
+    dots ps colour = path_ [d_ (ms (unwords ["M" <> at p <> "h0" | p <- ps])), stroke_ colour, strokeWidth_ "5"]
+    at :: (Double, Double) -> String
+    at (x, y) = show x <> "," <> show y
 
 -- | With a tick if the map has been completed.
 difficultyLine :: GameMap -> View c () m Msg
@@ -346,7 +367,7 @@ controls put =
 controlRows :: (Double, Bool, Bindings) -> View c () m Msg
 controlRows (sensitivity, toggleGa, bindings) =
   div_ [] $
-    [ sliderRow "Look sensitivity" (0.5, 6) 0.1 sensitivity (\x o -> o{sensitivity = x})
+    [ sliderRow "Mouse sensitivity" (0.5, 6) 0.1 sensitivity (\x o -> o{sensitivity = x})
     , switchRow gaSwitch toggleGa
     ]
       ++ [row name (map (key c) (chordsOf c bindings) ++ [add c]) | (c, name) <- commandNames]

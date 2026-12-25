@@ -20,6 +20,7 @@ module Web (
   -- * The page and the site
   body,
   showNumbers,
+  dateNow,
   fetch,
   contents,
   filesIn,
@@ -121,6 +122,13 @@ canvasTexture w h draw = do
   setField canvas "height" h
   runReaderT draw =<< call canvas "getContext" ("2d" :: MisoString)
   Three.new "CanvasTexture" [canvas]
+
+-- | The date and time here, like 2026-12-31 23:59.
+dateNow :: IO String
+dateNow = do
+  date <- new "Date" ()
+  -- Swedish dates are written like that, with the seconds after it.
+  take 16 <$> (fromJSValUnchecked =<< call date "toLocaleString" ["sv" :: MisoString])
 
 newCanvas :: IO JSVal
 newCanvas = call (jsg "document") "createElement" ("canvas" :: MisoString)

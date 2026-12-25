@@ -9,10 +9,8 @@ import Control.Concurrent (threadDelay)
 import Control.Monad (forM_, unless, void, when)
 import Data.Char (toLower)
 import Data.List (find)
-import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
-import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isNothing, maybeToList)
+import Data.Maybe (fromMaybe, isJust, isNothing, maybeToList)
 import Input (Input)
 import Input qualified
 import Miso (Component, Effect, Phase (BUBBLE), Sub, Topic, View, component, defaultEvents, getContext, modifyContext, publish, put, startAppWithContext, subscribe, sync, sync_, topic, (+>))
@@ -89,6 +87,7 @@ update devices name pick = \case
   where
     refresh w = do
       sync_ (remember devices w.told w.now >> publish inGame () >> unless w.now.playing (publish inMenu ()))
+      when (isNothing w.told.cur.finishedAt && isJust w.now.cur.finishedAt) $ sync (changed devices . addRun =<< Web.dateNow)
       modifyContext (\w' -> w'{told = w.now})
 
 -- | A change of the game, with the input until now.
@@ -153,6 +152,7 @@ frame m =
   Render.Frame
     { level = m.course.level
     , levelNumber = m.course.number
+    , picked = picked m
     , -- Respawns jump; the rest is interpolated.
       eye = if norm (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
     , view = if m.playing then uncurry look m.camera else look m.cur.yaw m.cur.pitch
@@ -183,7 +183,7 @@ preview :: MisoString -> IO ()
 preview file = do
   source <- maybe "" fst <$> fetchMap file
   forM_ (parseMap (fromMisoString source)) $ \mapLevel -> do
-    let m = initialModel (GameMap{file, mapLevel, picture = "", runs = []} :| []) False (Storage.defaultOptions False) (mkStdGen 0) 0
+    let m = playMap file (addMap GameMap{file, mapLevel, picture = "", runs = []} (initialModel False (Storage.defaultOptions False) (mkStdGen 0) 0))
         (eye, view) = overview mapLevel
     canvas <- Web.newCanvas
     scene <- Render.setup (colourOf (schemeOf m.options)) canvas
@@ -210,50 +210,40 @@ overview level = (from, look (atan2 (-d.x) (-d.z)) (asin d.y))
 
 play :: IO ()
 play = do
+  input <- Input.install
+  audio <- Sound.new
+  phone <- flip Web.get "matches" =<< Web.call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
+  options <- Storage.loadOptions (Storage.defaultOptions phone)
+  applyOptions input options
+  bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"
+  seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
+  let start = initialModel phone options seed bestScore
+      devices = Devices{input, audio}
+      page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
+  startAppWithContext
+    (Map.insert "input" BUBBLE defaultEvents)
+    World{now = start, told = start, scene = Nothing}
+    page{Miso.subs = [browserSub input, loadMaps]}
+
+-- | Sends the maps as they load. The menu is there before them, so that the page loads fast.
+loadMaps :: Sub a Msg
+loadMaps sink _ = do
   files <- Web.filesIn "maps"
-  loaded <- sequence <$> mapM loadMap (filter (".map" `Miso.String.isSuffixOf`) files)
-  case loaded of
-    Left err -> failure err
-    Right maps | Just gameMaps <- nonEmpty (mapsInOrder (map (.gameMap) maps)) -> do
-      input <- Input.install
-      audio <- Sound.new
-      phone <- flip Web.get "matches" =<< Web.call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
-      options <- Storage.loadOptions (Storage.defaultOptions phone)
-      applyOptions input options
-      bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"
-      seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
-      let start = initialModel gameMaps phone options seed bestScore
-      let devices = Devices{input, audio}
-          page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
-      startAppWithContext
-        (Map.insert "input" BUBBLE defaultEvents)
-        World{now = start, told = start, scene = Nothing}
-        page{Miso.subs = browserSub input : [watchMaps (Map.fromList [(l.gameMap.file, l.source) | l <- maps]) | any (.dev) maps]}
-    _none -> failure "The site has no maps."
-  where
-    failure (msg :: MisoString) = setField Web.body "textContent" msg
-
-data Loaded = Loaded
-  { gameMap :: GameMap
-  , source :: MisoString
-  , dev :: Bool
-  -- ^ Served for development.
-  }
-
-loadMap :: MisoString -> IO (Either MisoString Loaded)
-loadMap file = do
-  fetched <- fetchMap file
-  -- Fetched, because the single HTML file of the game has its files behind @fetch@.
-  blob <- (`Web.contents` "blob") =<< Web.fetch ("maps/" <> Miso.String.dropEnd 4 file <> ".webp") []
-  picture <- fromJSValUnchecked =<< Web.call (jsg "URL") "createObjectURL" [blob]
-  runs <- Storage.load ("runs." <> file)
-  -- Older versions of the game saved only the best one.
-  best <- Storage.load ("best." <> file)
-  pure $ case fetched of
-    Nothing -> Left ("Couldn't load " <> file <> ".")
-    Just (source, dev) -> case parseMap (fromMisoString source) of
-      Left err -> Left (file <> ": " <> ms err)
-      Right mapLevel -> Right Loaded{gameMap = GameMap{file, mapLevel, picture, runs = fromMaybe (maybeToList best) runs}, source, dev}
+  forM_ (filter (".map" `Miso.String.isSuffixOf`) files) $ \file -> Web.background $ do
+    fetched <- fetchMap file
+    -- Fetched, because the single HTML file of the game has its files behind @fetch@.
+    blob <- (`Web.contents` "blob") =<< Web.fetch ("maps/" <> Miso.String.dropEnd 4 file <> ".webp") []
+    picture <- fromJSValUnchecked =<< Web.call (jsg "URL") "createObjectURL" [blob]
+    runs <- Storage.load ("runs." <> file)
+    -- Older versions of the game saved only the times, or only the best one.
+    times <- Storage.load ("runs." <> file)
+    best <- Storage.load ("best." <> file)
+    let failed err m = m{mapError = Just (file <> ": " <> err)}
+    sink . Change $ case fmap (parseMap . fromMisoString . fst) fetched of
+      Nothing -> failed "not found"
+      Just (Left err) -> failed (ms err)
+      Just (Right mapLevel) -> addMap GameMap{file, mapLevel, picture, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs}
+    forM_ fetched $ \(source, dev) -> when dev (watchMap file source sink)
 
 -- | A map's text, and whether the server marked it as served for development.
 fetchMap :: MisoString -> IO (Maybe (MisoString, Bool))
@@ -265,15 +255,13 @@ fetchMap file = (`Web.orElse` pure Nothing) $ do
   source <- fromJSValUnchecked =<< Web.contents response "text"
   pure (if ok then Just (source, dev) else Nothing)
 
--- | In development, polls the maps, whose texts are these now, and sends those that change.
-watchMaps :: Map MisoString MisoString -> Sub a Msg
-watchMaps initial sink _ = go initial
-  where
-    go texts = threadDelay 250000 >> Map.traverseWithKey check texts >>= go
-    check file old =
-      fetchMap file >>= \case
-        Just (new, _) | new /= old -> new <$ sink (Change (changeMap file new))
-        _same -> pure old
+-- | In development, polls a map, whose text is this now, and sends its changes.
+watchMap :: MisoString -> MisoString -> (Msg -> IO ()) -> IO ()
+watchMap file old sink = do
+  threadDelay 250000
+  fetchMap file >>= \case
+    Just (new, _) | new /= old -> sink (Change (changeMap file new)) >> watchMap file new sink
+    _same -> watchMap file old sink
 
 #ifdef wasm32_HOST_ARCH
 -- | web/index.html calls this once the module is loaded.

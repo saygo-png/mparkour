@@ -50,18 +50,7 @@ data Stage = Stage
 newInfinite :: Double -> StdGen -> Infinite
 newInfinite ahead gen = pave 0 Infinite{level, latest = [], paved = Set.empty, ahead, gen}
   where
-    level =
-      Level
-        { levelName = "Infinite"
-        , description = ""
-        , difficulty = Nothing
-        , solids = []
-        , crystals = []
-        , checkpoints = [circle 0 0]
-        , orbs = []
-        , killZones = []
-        , gaCurve = defaultGaCurve
-        }
+    level = emptyLevel{levelName = "Infinite", checkpoints = [circle 0 0]}
 
 -- | Goes on with a new course until the rest is in the fog for a player who looks along it.
 inFront :: Infinite -> Infinite

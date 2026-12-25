@@ -5,11 +5,15 @@ module Model (
   Page (..),
   Course (..),
   GameMap (..),
+  Run (..),
   initialModel,
   restart,
   playMap,
   startInfinite,
   mapsInOrder,
+  picked,
+  addMap,
+  addRun,
   changeMap,
   respond,
   nextFrame,
@@ -19,7 +23,6 @@ module Model (
 
 import Data.Function (on)
 import Data.List (partition, sortOn)
-import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Maybe (isJust, isNothing)
@@ -58,9 +61,9 @@ data Model = Model
   , phone :: Bool
   , page :: Page
   , maps :: Map MisoString GameMap
-  -- ^ By file name.
+  -- ^ By file name. They load once the menu is there.
   , mapName :: MisoString
-  -- ^ The file being played, or before the infinite mode.
+  -- ^ The file being played, or before the infinite mode. Empty before the first.
   , walked :: Double
   -- ^ Since the last footstep, in metres.
   , bhop :: Maybe (Double, Int)
@@ -106,9 +109,13 @@ data GameMap = GameMap
   , mapLevel :: Level
   , picture :: MisoString
   -- ^ Its preview's URL.
-  , runs :: [Double]
-  -- ^ The times of the completed runs in seconds, newest first.
+  , runs :: [Run]
+  -- ^ The completed ones, newest first.
   }
+
+-- | A completed run: how long it took, and when it was finished ("" if that wasn't saved).
+data Run = Run {seconds :: Double, date :: String}
+  deriving stock (Eq, Show, Read)
 
 -- | Whether the menu shows them the same (levels can't be compared).
 instance Eq GameMap where
@@ -118,8 +125,8 @@ instance Eq GameMap where
 mapsInOrder :: [GameMap] -> [GameMap]
 mapsInOrder = sortOn (\g -> (g.mapLevel.levelName /= "Tutorial", g.mapLevel.difficulty, g.mapLevel.levelName))
 
-initialModel :: NonEmpty GameMap -> Bool -> Options -> StdGen -> Int -> Model
-initialModel (firstMap :| others) phone options seed bestScore =
+initialModel :: Bool -> Options -> StdGen -> Int -> Model
+initialModel phone options seed bestScore =
   Model
     { playing = False
     , prev = p0
@@ -136,11 +143,11 @@ initialModel (firstMap :| others) phone options seed bestScore =
     , options
     , phone
     , page = Controls
-    , maps = Map.fromList [(g.file, g) | g <- firstMap : others]
-    , mapName = firstMap.file
+    , maps = Map.empty
+    , mapName = mempty
     , walked = 0
     , bhop = Nothing
-    , course = Course 0 level
+    , course = Course 0 emptyLevel
     , infinite = Nothing
     , seed
     , lastScore = Nothing
@@ -150,8 +157,14 @@ initialModel (firstMap :| others) phone options seed bestScore =
     , planned = []
     }
   where
-    level = firstMap.mapLevel
-    p0 = newPlayer level
+    p0 = newPlayer emptyLevel
+
+-- | The run that was just finished, with the date.
+addRun :: String -> Model -> Model
+addRun date m = m{maps = Map.adjust (\g -> g{runs = Run{seconds = runSeconds m.cur, date} : g.runs}) m.mapName m.maps}
+
+addMap :: GameMap -> Model -> Model
+addMap g m = m{maps = Map.insert g.file g m.maps}
 
 restart :: Model -> Model
 restart m
@@ -175,6 +188,10 @@ newRun m = (setLevel infinite.level m){infinite = Just infinite, seed = later, l
     (now, later) = splitGen m.seed
     infinite = inFront (newInfinite m.cur.yaw now)
     p = (newPlayer infinite.level){yaw = m.cur.yaw, pitch = m.cur.pitch, held = m.cur.held}
+
+-- | Whether the player has picked a map or the infinite mode.
+picked :: Model -> Bool
+picked m = m.course.number > 0
 
 setLevel :: Level -> Model -> Model
 setLevel level m = m{course = Course (m.course.number + 1) level}
@@ -263,14 +280,12 @@ runTick m =
       , pending = later
       , walked
       , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
-      , maps = if finished then Map.adjust (\g -> g{runs = runSeconds next : g.runs}) m.mapName m.maps else m.maps
       , sounds = m.sounds <> soundsOf m.cur next <> steps
       }
   where
     (now, later) = partition ((< tickEnd m) . (.evTime)) m.pending
     next = tickPlayer (levelOf m) now m.cur
     (walked, steps) = walk m.walked next
-    finished = isNothing m.cur.finishedAt && isJust next.finishedAt
 
 -- | In infinite mode a reset ends the run, and the course grows where the player can't see
 -- it. Takes the game before the tick, the tick's events, and the game after it.
