@@ -14,7 +14,6 @@ module Mparkour.Level (
   Level (..),
   Difficulty (..),
   difficultyName,
-  crystalPoly,
 ) where
 
 import Data.Char (isUpper)
@@ -43,10 +42,6 @@ data Turn = Turn
   -- ^ Refresh orbs picked up since.
   }
   deriving stock (Show, Eq, Ord)
-
--- | What a crystal looks like, around its place.
-crystalPoly :: Poly
-crystalPoly = diamondPoly 0.45 0.75
 
 data Checkpoint = Checkpoint
   { cpCentre :: Vec

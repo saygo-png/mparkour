@@ -12,13 +12,14 @@ import Data.List (find)
 import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isNothing, maybeToList)
 import Input (Input)
 import Input qualified
 import Miso (Component, Effect, Phase (BUBBLE), Sub, Topic, View, component, defaultEvents, getContext, modifyContext, publish, put, startAppWithContext, subscribe, sync, sync_, topic, (+>))
 import Miso qualified
 import Miso.DSL (Function (..), asyncCallback1, fromJSValUnchecked, jsg, requestAnimationFrame, setField, (!))
 import Miso.FFI (addEventListener)
+import Miso.FFI qualified
 import Miso.String (MisoString, fromMisoString, ms)
 import Miso.String qualified
 import Model
@@ -43,8 +44,6 @@ data World = World
   { now :: Model
   , told :: Model
   -- ^ The game that the page and the browser were last told about.
-  , sounds :: [Sound.Sound]
-  -- ^ To play with the next frame.
   , scene :: Maybe Render.Scene3D
   -- ^ Once the canvas is there.
   }
@@ -64,17 +63,17 @@ update devices name pick = \case
   Mounted -> subscribe (if name `elem` ["page", "hud"] then inGame else inMenu) (\() -> Refresh) (const Refresh)
   Refresh -> getContext >>= put . pick . (.now)
   Frame t raws camera -> do
-    modifyContext $ \w -> let (m, new) = nextFrame t raws camera w.now in w{now = m, sounds = w.sounds <> new}
+    modifyContext (\w -> w{now = nextFrame t raws camera w.now})
     sync (pure (Draw t))
   Draw t -> do
     w <- getContext
     -- Not for a frame that only did what was planned, nor for one that already has a later one.
     if w.now.lastFrame == Just t
-      then sync (Drawn t <$> draw devices w) >> modifyContext (\w' -> w'{sounds = []})
+      then sync (Drawn t <$> draw devices w)
       else sync (pure Tell)
   Drawn t drawMs -> do
     w <- getContext
-    modifyContext (\w' -> w'{now = w'.now{drawMs}})
+    modifyContext (\w' -> w'{now = w'.now{drawMs, sounds = []}})
     when (w.now.lastFrame == Just t) (refresh w)
   Tell -> getContext >>= refresh
   NewCanvas scheme dom -> do
@@ -95,7 +94,7 @@ update devices name pick = \case
 -- | A change of the game, with the input until now.
 changed :: Devices -> (Model -> Model) -> IO Msg
 changed devices f = do
-  t <- Web.performanceNow
+  t <- Miso.FFI.now
   raws <- Input.drain devices.input t
   pure (Changed t raws f)
 
@@ -122,12 +121,12 @@ browserSub input sink _ = do
 -- | Shows and plays the game as it is now. How long the drawing took, in ms.
 draw :: Devices -> World -> IO Double
 draw devices w = do
-  mapM_ (Sound.play devices.audio) w.sounds
+  mapM_ (Sound.play devices.audio) m.sounds
   Sound.setGa devices.audio (if m.playing then chargeOf . (.gaTime) <$> m.cur.ga else Nothing)
   Sound.setGlide devices.audio (m.playing && gliding m.cur)
-  start <- Web.performanceNow
+  start <- Miso.FFI.now
   mapM_ (`Render.draw` frame m) w.scene
-  end <- Web.performanceNow
+  end <- Miso.FFI.now
   showLive m
   pure (end - start)
   where
@@ -136,8 +135,8 @@ draw devices w = do
 remember :: Devices -> Model -> Model -> IO ()
 remember devices before m = do
   unless (m.options `same` before.options) $ applyOptions devices.input m.options >> Sound.setVolume devices.audio m.options.volume >> Storage.saveOptions m.options
-  unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.saveRuns g.file g.runs
-  when (m.bestScore /= before.bestScore) $ Storage.saveBest m.bestScore
+  unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.save ("runs." <> g.file) g.runs
+  when (m.bestScore /= before.bestScore) $ Storage.save "best.infinite" m.bestScore
   when (m.page /= before.page) $ sequence_ [Input.captureKeys devices.input | Rebinding _ <- [m.page]]
 
 applyOptions :: Input -> Options -> IO ()
@@ -156,7 +155,7 @@ frame m =
     , levelNumber = m.course.number
     , -- Respawns jump; the rest is interpolated.
       eye = if norm (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
-    , view = if m.playing then look m.camYaw m.camPitch else look m.cur.yaw m.cur.pitch
+    , view = if m.playing then uncurry look m.camera else look m.cur.yaw m.cur.pitch
     , crystals = activeCrystals (levelOf m) m.cur
     , target = maybe (gaTarget (levelOf m) m.cur) (Just . (.gaGoal)) m.cur.ga
     , beamed = fst <$> m.cur.beam
@@ -221,14 +220,14 @@ play = do
       phone <- flip Web.get "matches" =<< Web.call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
       options <- Storage.loadOptions (Storage.defaultOptions phone)
       applyOptions input options
-      bestScore <- fromMaybe 0 <$> Storage.loadBest
+      bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"
       seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
       let start = initialModel gameMaps phone options seed bestScore
       let devices = Devices{input, audio}
           page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
       startAppWithContext
         (Map.insert "input" BUBBLE defaultEvents)
-        World{now = start, told = start, sounds = [], scene = Nothing}
+        World{now = start, told = start, scene = Nothing}
         page{Miso.subs = browserSub input : [watchMaps (Map.fromList [(l.gameMap.file, l.source) | l <- maps]) | any (.dev) maps]}
     _none -> failure "The site has no maps."
   where
@@ -247,12 +246,14 @@ loadMap file = do
   -- Fetched, because the single HTML file of the game has its files behind @fetch@.
   blob <- (`Web.contents` "blob") =<< Web.fetch ("maps/" <> Miso.String.dropEnd 4 file <> ".webp") []
   picture <- fromJSValUnchecked =<< Web.call (jsg "URL") "createObjectURL" [blob]
-  runs <- Storage.loadRuns file
+  runs <- Storage.load ("runs." <> file)
+  -- Older versions of the game saved only the best one.
+  best <- Storage.load ("best." <> file)
   pure $ case fetched of
     Nothing -> Left ("Couldn't load " <> file <> ".")
     Just (source, dev) -> case parseMap (fromMisoString source) of
       Left err -> Left (file <> ": " <> ms err)
-      Right mapLevel -> Right Loaded{gameMap = GameMap{file, mapLevel, picture, runs}, source, dev}
+      Right mapLevel -> Right Loaded{gameMap = GameMap{file, mapLevel, picture, runs = fromMaybe (maybeToList best) runs}, source, dev}
 
 -- | A map's text, and whether the server marked it as served for development.
 fetchMap :: MisoString -> IO (Maybe (MisoString, Bool))

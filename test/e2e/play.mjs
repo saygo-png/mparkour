@@ -183,10 +183,11 @@ async function tipHitsCrystal(page) {
       }
     });
     const middle = end.reduce((a, b) => a.add(b), new Vector3()).divideScalar(end.length);
-    // The targeted crystal is the one with a visible glow, a sprite.
+    // The targeted crystal is where a glow is, a sprite.
+    const glow = scene.children.find((o) => o.isSprite && o.visible);
     const crystal = [];
     scene.traverse((o) => {
-      if (o.isMesh && o.parent.children.some((c) => c.isSprite && c.visible)) crystal.push(o);
+      if (o.isMesh && glow?.position.equals(o.position)) crystal.push(o);
     });
     return new Raycaster(tip, tip.clone().sub(middle).normalize()).intersectObjects(crystal, false).length > 0;
   });

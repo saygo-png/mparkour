@@ -91,13 +91,19 @@
     <script type="module">
       // app/Three.hs (the game's three.js types) uses the global THREE.
       import * as THREE from "three";
-      // Loads the wand model, web/models/wand.glb (app/Render.hs).
       import { GLTFLoader } from "./vendor/three/addons/loaders/GLTFLoader.js";
       import { WASI, OpenFile, File, ConsoleStdout } from "./vendor/browser_wasi_shim/index.js";
       import jsffi from "./ghc_wasm_jsffi.js";
 
       globalThis.THREE = THREE;
-      globalThis.GLTFLoader = GLTFLoader;
+      // For app/Render.hs. A game without its wand still works.
+      const wand = new GLTFLoader()
+        .loadAsync("models/wand.glb")
+        .then((model) => model.scene)
+        .catch((e) => {
+          console.error(e);
+          return new THREE.Group();
+        });
 
       // Standard GHC wasm JSFFI loader; `start` is the game's `main`.
       const stdio = [new OpenFile(new File([])), ConsoleStdout.lineBuffered(console.log), ConsoleStdout.lineBuffered(console.error)];
@@ -109,6 +115,7 @@
       });
       Object.assign(exports, instance.exports);
       wasi.initialize(instance);
+      globalThis.wand = await wand;
       await instance.exports.start();
     </script>
   </body>

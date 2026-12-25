@@ -1,5 +1,6 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# OPTIONS_GHC -Wno-missing-signatures #-}
 
 -- | Helpers over miso's JS DSL for browser APIs.
 module Web (
@@ -11,7 +12,6 @@ module Web (
   call_,
   get,
   keepForever,
-  performanceNow,
   windowSize,
   currentTime,
   movement,
@@ -50,7 +50,7 @@ import Three qualified
 -- | One field of a JS object literal: @\"opacity\" := 0.8@.
 data Field = forall a. (ToJSVal a) => MisoString := a
 
-infix 0 :=
+infix 6 :=
 
 object :: [Field] -> IO Object
 object fields = do
@@ -137,7 +137,6 @@ showNumbers time fps flying cooling fill = toJSVal time >>= \t -> jsShowNumbers 
 
 -- What runs in every frame or mouse event is one call from wasm to JS each, as in "Three".
 #ifdef wasm32_HOST_ARCH
-foreign import javascript unsafe "performance.now()" performanceNow :: IO Double
 foreign import javascript unsafe "window.innerWidth" innerWidth :: IO Int
 foreign import javascript unsafe "window.innerHeight" innerHeight :: IO Int
 foreign import javascript unsafe "$1.currentTime" currentTime :: JSVal -> IO Double
@@ -147,19 +146,12 @@ foreign import javascript unsafe "$1.timeStamp" timeStamp :: JSVal -> IO Double
 foreign import javascript unsafe "const show = (id, key, now) => { const e = document.getElementById(id); if (e && e.shown !== now) { e.shown = now; e[key] = now; } }; show('time', 'textContent', $1); show('fps', 'textContent', $2 + ' fps'); show('gameter', 'className', $3 ? 'charge' : $4 ? 'cooldown' : 'ready'); show('gafill', 'style', 'height: ' + $5 + '%');" jsShowNumbers :: JSVal -> Int -> Bool -> Bool -> Int -> IO ()
 #else
 -- Native builds are only for the editor and the linters.
-performanceNow :: IO Double
-performanceNow = pure 0
-
-innerWidth, innerHeight :: IO Int
 innerWidth = pure 0
 innerHeight = pure 0
-
 currentTime, movementX, movementY, timeStamp :: JSVal -> IO Double
 currentTime _ = pure 0
 movementX _ = pure 0
 movementY _ = pure 0
 timeStamp _ = pure 0
-
-jsShowNumbers :: JSVal -> Int -> Bool -> Bool -> Int -> IO ()
-jsShowNumbers = mempty
+jsShowNumbers _ _ _ _ _ = pure ()
 #endif

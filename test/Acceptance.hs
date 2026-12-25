@@ -151,8 +151,8 @@ mapTests =
           assertBool ("max " <> show s.poly.polyMax) (near s.poly.polyMax (V3 2 0.5 2))
           assertEqual "faces" 6 (length (polyFaces s.poly))
           assertEqual "material" Ground s.material
-          assertBool "inside" (fst (signedDistance s.poly (V3 0 0 0)) < 0)
-          assertBool "above" (abs (fst (signedDistance s.poly (V3 0 1.5 0)) - 1) < 1e-9)
+          assertBool "inside" (distanceTo s.poly (V3 0 0 0) < 0)
+          assertBool "above" (abs (distanceTo s.poly (V3 0 1.5 0) - 1) < 1e-9)
         ss -> assertFailure (show (length ss) <> " solids")
   , testCase "map_entities" $ do
       level <-
@@ -252,7 +252,7 @@ geometryTests course =
           check "inside" (< 0) (distance (-0.01))
       | s <- course.solids
       , face@(a : b : c : _) <- polyFaces s.poly
-      , let distance out = fst (signedDistance s.poly (sum face ^/ fromIntegral (length face) + out *^ normalize (cross (b - a) (c - a))))
+      , let distance out = distanceTo s.poly (sum face ^/ fromIntegral (length face) + out *^ normalize (cross (b - a) (c - a)))
       ]
   , testGroup "no_invisible_walls" [testCaseInfo ("x = " <> show x) (noInvisibleWalls course x) | x <- [-10, -7.5 .. 10]]
   , testCase "rain lands on top" $ do
@@ -286,7 +286,7 @@ noInvisibleWalls course x = do
     points = [V3 x y z | y <- [0.5, 2 .. 24], z <- [-250, -246 .. 10]]
     wrong feet = or [if contact then distance > playerRadius + 1e-3 else distance < playerRadius - 1e-3 | s <- course.solids, let (contact, distance) = both s.poly]
       where
-        both poly = (isJust (capsuleContact (Capsule a b playerRadius) poly), minimum [fst (signedDistance poly (a + t *^ (b - a))) | t <- [0, 0.02 .. 1]])
+        both poly = (isJust (capsuleContact (Capsule a b playerRadius) poly), minimum [distanceTo poly (a + t *^ (b - a)) | t <- [0, 0.02 .. 1]])
         a = feet + V3 0 playerRadius 0
         b = feet + V3 0 (standHeight - playerRadius) 0
 
@@ -672,7 +672,7 @@ appearsInFog seed = go (0 :: Int) 0 (iterate (keepAhead 0) (inFront (newInfinite
         next = player + normalize (goal - player)
         longer = keepAhead next i
         distances =
-          [fst (signedDistance s.poly next) | s <- new (.solids)]
+          [distanceTo s.poly next | s <- new (.solids)]
             <> [norm (c.crystalPos - next) | c <- new (.crystals)]
             <> [norm (c.cpCentre - next) - c.cpRadius | c <- new (.checkpoints)]
         new :: (Level -> [a]) -> [a]

@@ -7,10 +7,9 @@ module Mparkour.Geometry (
   polyMax,
   Plane (..),
   brushPoly,
-  diamondPoly,
 
   -- * Queries
-  signedDistance,
+  distanceTo,
   Capsule (..),
   capsuleContact,
   capsuleOverlapsSphere,
@@ -18,103 +17,67 @@ module Mparkour.Geometry (
   topAt,
 ) where
 
-import Control.Monad (guard)
-import Data.Foldable (toList)
-import Data.Foldable1 (foldl1')
-import Data.List (nubBy, sortOn)
-import Data.List.NonEmpty (NonEmpty (..), nonEmpty)
-import Data.List.NonEmpty qualified as NE
-import Data.Maybe (mapMaybe)
-import Data.Semigroup (sconcat)
+import Data.List (nubBy, sortOn, tails)
 import Mparkour.Math
 
 -- | A plane bounding a brush: outward unit normal and offset (@n . p <= offset@ inside).
 data Plane = Plane Vec Double
-  deriving stock (Show, Eq)
 
 -- | One face: outward unit normal, plane offset, and corners (counter-clockwise from outside).
 data Face = Face
   { fNormal :: Vec
   , fOffset :: Double
-  , fVerts :: NonEmpty Vec
-  , fEdges :: NonEmpty (Vec, Vec)
+  , fVerts :: [Vec]
+  , fEdges :: [(Vec, Vec)]
   }
-  deriving stock (Show)
 
 data Poly = Poly
-  { pFaces :: NonEmpty Face
+  { pFaces :: [Face]
   , polyMin :: Vec
   , polyMax :: Vec
   }
-  deriving stock (Show)
 
 polyFaces :: Poly -> [[Vec]]
-polyFaces = map (toList . (.fVerts)) . toList . (.pFaces)
-
--- | Builds a convex polyhedron from its faces, in either winding.
-mkPoly :: NonEmpty (NonEmpty Vec) -> Poly
-mkPoly faces =
-  Poly
-    { pFaces = fmap face faces
-    , polyMin = foldl1' vmin allVerts
-    , polyMax = foldl1' vmax allVerts
-    }
-  where
-    allVerts = sconcat faces
-    centroid = mean allVerts
-    face vs0 =
-      let c = mean vs0
-          n0 = newell vs0
-          (vs, n) = if dot n0 (c - centroid) < 0 then (NE.reverse vs0, negate n0) else (vs0, n0)
-       in Face{fNormal = n, fOffset = dot n c, fVerts = vs, fEdges = edges vs}
-    newell vs =
-      normalize (sum [V3 ((y1 - y2) * (z1 + z2)) ((z1 - z2) * (x1 + x2)) ((x1 - x2) * (y1 + y2)) | (V3 x1 y1 z1, V3 x2 y2 z2) <- toList (edges vs)])
-
-mean :: NonEmpty Vec -> Vec
-mean vs = sum vs ^/ fromIntegral (length vs)
-
-edges :: NonEmpty a -> NonEmpty (a, a)
-edges vs = NE.zip vs (rotate1 vs)
-
-rotate1 :: NonEmpty a -> NonEmpty a
-rotate1 (x :| xs) = foldr NE.cons (x :| []) xs
-
--- | A diamond (octahedron) around the origin: horizontal radius, half height.
-diamondPoly :: Double -> Double -> Poly
-diamondPoly r hh = mkPoly (sides (V3 0 hh 0) <> sides (V3 0 (-hh) 0))
-  where
-    ring = V3 r 0 0 :| [V3 0 0 r, V3 (-r) 0 0, V3 0 0 (-r)]
-    sides tip = fmap (\(p, q) -> tip :| [p, q]) (edges ring)
+polyFaces = map (.fVerts) . (.pFaces)
 
 -- | The polyhedron inside the planes, if they close a solid. Redundant planes are dropped.
 brushPoly :: [Plane] -> Maybe Poly
-brushPoly planes = do
-  faces <- nonEmpty (mapMaybe face planes)
-  if length faces >= 4 then Just (mkPoly faces) else Nothing
+brushPoly planes
+  | length faces >= 4 =
+      Just
+        Poly
+          { pFaces = faces
+          , polyMin = foldl' vmin infinite corners
+          , polyMax = foldl' vmax (-infinite) corners
+          }
+  | otherwise = Nothing
   where
+    faces =
+      [ Face{fNormal = n, fOffset = d, fVerts = vs, fEdges = zip vs (drop 1 vs ++ vs)}
+      | Plane n d <- planes
+      , let vs = around n [v | v <- corners, abs (dot n v - d) < eps]
+      , length vs >= 3
+      ]
+    infinite = V3 (1 / 0) (1 / 0) (1 / 0)
     -- Map files store rounded numbers, so near corners are merged.
     eps = 1e-4
-    indexed = zip [0 :: Int ..] planes
     corners =
       nubBy
         (\a b -> norm (a - b) < eps)
         [ v
-        | (i, a) <- indexed
-        , (j, b) <- indexed
-        , i < j
-        , (k, c) <- indexed
-        , j < k
+        | a : others <- tails planes
+        , b : more <- tails others
+        , c <- more
         , Just v <- [meet a b c]
         , all (\(Plane n d) -> dot n v - d < eps) planes
         ]
-    face (Plane n d) = do
-      vs@(v0 :| _) <- nonEmpty [v | v <- corners, abs (dot n v - d) < eps]
-      guard (length vs >= 3)
-      let c = mean vs
-          u = normalize (v0 - c)
-          w = cross n u
-          angle v = atan2 (dot (v - c) w) (dot (v - c) u)
-      nonEmpty (sortOn angle (toList vs))
+
+-- | The corners of a face in order, counter-clockwise about its normal.
+around :: Vec -> [Vec] -> [Vec]
+around n vs = sortOn (\v -> atan2 (dot (v - middle) (cross n right)) (dot (v - middle) right)) vs
+  where
+    middle = sum vs ^/ fromIntegral (length vs)
+    right = normalize (sum (take 1 vs) - middle)
 
 meet :: Plane -> Plane -> Plane -> Maybe Vec
 meet (Plane n1 d1) (Plane n2 d2) (Plane n3 d3)
@@ -131,33 +94,32 @@ closestOnSegment a b p
     ab = b - a
     len2 = dot ab ab
 
--- | Signed distance from a point to the polyhedron (negative inside), and the outward direction.
-signedDistance :: Poly -> Vec -> (Double, Vec)
-signedDistance poly p = case nearestTo poly p of Near d normal -> (d, normal)
+-- | The signed distance from a point to the polyhedron (negative inside).
+distanceTo :: Poly -> Vec -> Double
+distanceTo poly p = case nearestTo poly p of Near d _ -> d
 
+-- | A signed distance, and the outward direction.
 data Near = Near Double Vec
 
--- | 'signedDistance' as loops that keep their numbers in registers. The sim spends most of
--- its time here.
+-- | The loops keep their numbers in registers: the sim spends most of its time here.
 nearestTo :: Poly -> Vec -> Near
 nearestTo poly p
   | outmost <= 0 = Near outmost facing
   | otherwise = let away = p - nearest in Near (norm away) (normOr facing away)
   where
-    first :| rest = poly.pFaces
     above face = dot face.fNormal p - face.fOffset
-    Near outmost facing = furthest (above first) first.fNormal rest
+    Near outmost facing = furthest (-(1 / 0)) up poly.pFaces
     furthest !d !n = \case
       [] -> Near d n
       f : fs -> let d' = above f in if d' > d then furthest d' f.fNormal fs else furthest d n fs
     -- The nearest point is on a face that is turned to p.
-    nearest = overFaces (1 / 0) p (toList poly.pFaces)
+    nearest = overFaces (1 / 0) p poly.pFaces
     overFaces !d !q = \case
       [] -> q
       f : fs
         | dist <= 0 -> overFaces d q fs
         | all (\(a, b) -> dot (cross (b - a) (q0 - a)) f.fNormal >= 0) f.fEdges -> closer d q q0 (\d' q' -> overFaces d' q' fs)
-        | otherwise -> overEdges d q fs (toList f.fEdges)
+        | otherwise -> overEdges d q fs f.fEdges
         where
           dist = above f
           q0 = p - dist *^ f.fNormal
@@ -217,7 +179,7 @@ capsuleOverlapsSphere (Capsule a b r) centre radius = norm (centre - closestOnSe
 segmentHitsPoly :: Vec -> Vec -> Poly -> Bool
 segmentHitsPoly a b poly
   | not (aabbOverlap (vmin a b) (vmax a b) poly.polyMin poly.polyMax) = False
-  | otherwise = go 0 1 (toList poly.pFaces)
+  | otherwise = go 0 1 poly.pFaces
   where
     go t0 t1 [] = t0 <= t1
     go t0 t1 (f : fs)
@@ -233,7 +195,7 @@ segmentHitsPoly a b poly
 topAt :: Double -> Double -> Poly -> Maybe (Double, Vec)
 topAt x z poly
   | x < poly.polyMin.x || x > poly.polyMax.x || z < poly.polyMin.z || z > poly.polyMax.z = Nothing
-  | otherwise = go (1 / 0) up (-(1 / 0)) (toList poly.pFaces)
+  | otherwise = go (1 / 0) up (-(1 / 0)) poly.pFaces
   where
     go top facing bottom [] = if bottom <= top then Just (top, facing) else Nothing
     go top facing bottom (f : fs)

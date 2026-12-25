@@ -63,8 +63,8 @@ copies the current one, with a picker for each colour. Reset keeps your colorsch
 | `test/proofs/ClearanceProofs.hs` | The Liquid Haskell proof that `Clearance.hs` is right. |
 | `test/e2e/play.mjs` | The end-to-end test: the built site in headless Chromium, from Play through the course runs of `test/CourseRuns.hs`. |
 | `web/previews.mjs` | Has the game draw the picture of each map that the map selection shows, in headless Chromium, when the site is built. |
-| `web/index.html` | Loads three.js and the wasm module, then calls `start` (the game's `main`). |
-| `web/models/` | Models made in Blender (glTF binary), like the wand, `wand.glb`. Optional; see its README for how to export one. |
+| `web/index.html` | Loads three.js, the wand and the wasm module, then calls `start` (the game's `main`). |
+| `web/models/` | The wand, a model made in Blender (glTF binary); see its README for how to export one. |
 
 **The sim** (`Mparkour.Sim`) is `tickPlayer :: Level -> [Event] -> PlayerState
 -> PlayerState` at a fixed 62.5 Hz, like Overwatch. It reads nothing but its arguments, so replaying
@@ -90,20 +90,22 @@ signed distance; the renderer draws `polyFaces` of the same polyhedron.
 without miso drawing anything. Each animation frame is a message with the
 input events that arrived (`Input.drain`); it moves the game on with `Model.nextFrame`.
 That is a pure function: it maps their browser timestamps onto the run clock,
-runs as many sim ticks as the clock has passed, keeps the last two states, and
-says which sounds to play. `Render.draw` draws the scene on the `<canvas>`,
+runs as many sim ticks as the clock has passed, and keeps the last two states and the
+sounds to play. `Render.draw` draws the scene on the `<canvas>`,
 interpolated between those states, with the latest mouse look, so turning never
 waits for a tick. The page (`app/View.hs`) is made of small components that each pick
 what they show from the game, and miso builds one again only when that changes. A redraw makes
 miso wait for the next animation frame, so `showLive` writes the GA meter and the
 clocks, which change all the time, straight to the page.
 
-**Drawing** (`app/Render.hs`). Everything that moves by itself (dissolves, the
-wand's sway, the leaf) is one value, `Motion`. The pure `advance` moves it on to
-the frame's time, and `draw` hands the result to three.js.
+**Drawing** (`app/Render.hs`). What moves by itself in every level (the wand's sway,
+the leaf) is one value, `Motion`, which the pure `advance` moves on to the frame's time.
+Crystals, orbs and checkpoints are each a `Dissolve`, which says from a frame whether it
+should be there; the pure `comeAndGo` moves all of them on. `draw` hands the results to
+three.js.
 
-**JS calls** are all Haskell. A three.js object's type has the name of its class
-(`Obj "Mesh"`, made with `new "Mesh"`), and `Three` has a function for each property that
+**JS calls** are all Haskell. A three.js object's type says what kind it is (`Object`,
+`Paint`, `Geometry` or `Texture`), and `Three` has a function for each property that
 the game sets often. Everything else goes through miso's DSL (`#` calls a method, `!` reads
 a property, `setField` writes one) and a few helpers in `Web`. The only JavaScript is the
 loader in `web/index.html`.

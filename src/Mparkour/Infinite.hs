@@ -135,7 +135,7 @@ fits i (section, platform, blocks) = do
     solids = platform ++ blocks ++ concatMap (\s -> s.platform ++ s.blocks) i.latest
     -- Too far to jump without GA.
     apart c = norm (horizontal (c.cpCentre - section.to.cpCentre)) > c.cpRadius + section.to.cpRadius + 8
-    clearOf c o = fst (signedDistance o.poly c.cpCentre) > c.cpRadius + 0.5
+    clearOf c o = distanceTo o.poly c.cpCentre > c.cpRadius + 0.5
 
 -- | How hard the next section is: 0 for the first one, toward 1 for ones far in.
 hardnessOf :: Infinite -> Double
