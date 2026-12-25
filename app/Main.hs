@@ -164,7 +164,6 @@ frame m =
     , sinceGa = (.gaTime) <$> m.cur.ga
     , bhop = (\(ground, at) -> (ground, (fromIntegral (m.simTick - at) - 1 + m.alpha) * tickDt)) <$> m.bhop
     , bhopStored = m.cur.bhopStored
-    , gaReady = isNothing m.cur.ga && m.cur.cooldown <= 0 && hasUse m.cur
     , noise = m.options.noise
     , rain = m.options.rain
     }

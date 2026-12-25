@@ -339,8 +339,7 @@ Still open:
 - HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. It is empty
   when no GA is left. A finish banner shows the time and that free mode is on.
 - Viewmodel: a branchy wooden wand coming from the bottom-right corner. The GA beam is
-  thick and comes from the wand tip. The tip glows yellow while GA is available (not in GA, off cooldown,
-  uses left).
+  thick and comes from the wand tip.
 - Target hover: the crystal under the crosshair gets a soft glow around it (a halo
   behind it: vertically stretched from the side, round from right above or below). While a crystal is
   targeted, the crooked wand's tip points straight at it: a ray out of the tip hits the crystal. When a GA
