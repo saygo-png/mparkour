@@ -267,6 +267,9 @@ Still open:
 - Checkpoint: a flat circle on the ground, radius per checkpoint (2.8 m on the main course). It counts only
   when you land on the ground inside it, not while passing above it. It is drawn as the circle plus a short
   cylinder wall whose colour fades upward to 10% opacity. [USER]
+- Checkpoint colours: the next one is green and the one after it aqua. The current and the completed ones are
+  gray, and of those only the current one has its wall. Any further ones are hidden. The rim (the cylinder wall)
+  of the next one shows faintly through what is in front of it, so players know where to land. [USER]
 - Reaching a checkpoint resets the GA cooldown at once. A GA still active then ends without a cooldown. [USER]
 - GA limit per section: each checkpoint sets how many GAs the section after it allows: a number (1 by
   default, which about 95% of levels use) or unlimited. Respawning refills it. [USER]
@@ -345,7 +348,7 @@ Still open:
   direction, and spins half a turn. Its centre stays in place, so it always shows where the GA is going.
 - Dissolves: orbs, crystals and checkpoints scatter into flying noise grains when they go and gather from
   them when they come (0.45 s, crystals 0.35 s, checkpoints 0.3 s). A reached checkpoint sends two waves of
-  noise out over the ground, a green one and an aqua one, 0.6 s in all. Its green grains turn aqua as the
+  noise out over the ground, a green one and a gray one, 0.6 s in all. Its green grains turn gray as the
   first passes. Only the look takes time: the rules change at once. With the noise effects off, everything
   fades smoothly.
 - Bhop: a green leaf on the wand shows that a bhop is stored. It grows from root to tip when one is

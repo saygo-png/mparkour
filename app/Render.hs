@@ -139,7 +139,7 @@ makeProps Scene3D{scene, camera, colour} = do
   setField beam "frustumCulled" False
   (halo, _) <- glowSprite (colour Yellow)
   bhopWave <- makeWave (colour Green)
-  checkpointWaves <- mapM (makeWave . colour) [Green, Aqua]
+  checkpointWaves <- mapM (makeWave . colour) [Green, Gray]
   leaf <- makeLeaf (colour Green)
   (sky, starPaint) <- makeStars (colour Fg)
   add camera wand.held
@@ -162,16 +162,32 @@ data Paints = Paints
   , grayCrystal :: Paint
   , orbPaint :: OrbKind -> Paint
   , circles :: Int -> (Texture, [Paint])
-  -- ^ By the checkpoint's number, for each of the 'checkpointRoles'. The texture is stretched
-  -- to spread the aqua over the circle. Checkpoints take turns with two, so that the last one
-  -- keeps its own while it fades.
+  -- ^ By the checkpoint's number, for each of the 'checkpointLooks'. The texture is a hole in
+  -- the green, which is stretched to clear the circle of it. Checkpoints take turns with two, as
+  -- the next one is still whole.
   , walls :: [Paint]
-  -- ^ For each of the 'checkpointRoles'.
+  -- ^ For each of the 'checkpointLooks'.
   }
 
--- | The colours a checkpoint can have.
-checkpointRoles :: [Role]
-checkpointRoles = [Green, Aqua, Gray]
+data CheckpointLook
+  = Reached
+  | Next
+  | -- | What is hidden of the next one's wall: it shows through, so that players know where to land.
+    NextHidden
+  | AfterNext
+  deriving stock (Eq)
+
+-- | The looks a checkpoint can have, each with its colour and more for its paints. The later
+-- ones are drawn over the earlier ones.
+checkpointLooks :: [(CheckpointLook, Role, [Field])]
+checkpointLooks =
+  [ (Reached, Gray, [])
+  , (Next, Green, [])
+  , -- Only where something is in front of it (GreaterDepth). It is blended, but drawn with what is
+    -- solid (CustomBlending), so that the wand can be drawn over it.
+    (NextHidden, Green, ["depthFunc" := (6 :: Int), "transparent" := False, "blending" := (5 :: Int)])
+  , (AfterNext, Aqua, [])
+  ]
 
 makePaints :: (Role -> Colour) -> IO Paints
 makePaints colour = do
@@ -185,14 +201,14 @@ makePaints colour = do
   refresh <- scattering (colour Blue) []
   required <- scattering (colour Purple) []
   let circlesOf = do
-        mask <- radialMask 256 [(0.7, 1), (0.95, 0)]
-        circles <- forM checkpointRoles $ \role ->
-          scattering (colour role) (["alphaMap" := mask | role == Aqua] ++ ["depthWrite" := False])
+        mask <- radialMask 256 [(0.7, 0), (0.95, 1)]
+        circles <- forM checkpointLooks $ \(kind, role, more) ->
+          scattering (colour role) (["alphaMap" := mask | kind == Next] ++ ["depthWrite" := False] ++ more)
         pure (mask, circles)
   evenCircles <- circlesOf
   oddCircles <- circlesOf
   wallFade <- linearMask [(0, 0.1), (1, 1)]
-  walls <- forM checkpointRoles $ \role -> scattering (colour role) ["alphaMap" := wallFade, "depthWrite" := False]
+  walls <- forM checkpointLooks $ \(_, role, more) -> scattering (colour role) (["alphaMap" := wallFade, "depthWrite" := False] ++ more)
   mapM_ keep [ground, slippery, killZone, grayCrystal]
   keep crystalShape
   pure
@@ -300,30 +316,29 @@ buildLevel paints before level = do
     circle <- polygons [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]]
     wall <- new "CylinderGeometry" (c.cpRadius, c.cpRadius, 0.49 :: Double, 64 :: Int, 1 :: Int, True)
     call_ wall "translate" (0 :: Double, 0.245 :: Double, 0 :: Double)
-    forM (zip3 checkpointRoles (snd (paints.circles number)) paints.walls) $ \(role, circlePaint, wallPaint) -> do
-      let opacity = checkpointOpacity number role
+    forM (zip3 checkpointLooks (snd (paints.circles number)) paints.walls) $ \((kind, _, _), circlePaint, wallPaint) -> do
+      let opacity = checkpointOpacity number kind
       circleParts <- dissolving circlePaint circle c.cpCentre (\f since -> fst (opacity f since))
       wallParts <- dissolving wallPaint wall c.cpCentre (\f since -> snd (opacity f since))
-      pure [d{spread = 0, rate = checkpointSpeed} | d <- [circleParts, wallParts]]
+      forM [circleParts, wallParts] $ \d -> do
+        when (kind == NextHidden) $ setField d.mesh "renderOrder" (1 :: Int) -- After what hides it.
+        pure d{spread = 0, rate = checkpointSpeed}
   pure (group, orbs ++ crystals ++ concat (concat checkpoints))
 
--- | The opacity of a checkpoint's circle and wall in one of the 'checkpointRoles', some
+-- | The opacity of a checkpoint's circle and wall in one of the 'checkpointLooks', some
 -- seconds after the player reached the one they are at.
-checkpointOpacity :: Int -> Role -> Frame -> Double -> (Double, Double)
-checkpointOpacity i role f sinceReached
-  | role == shown = (circle, wall)
-  | swapping && role == Aqua = (circle, 0)
+checkpointOpacity :: Int -> CheckpointLook -> Frame -> Double -> (Double, Double)
+checkpointOpacity i kind f sinceReached
+  | kind == Reached && ahead <= 0 = (0.25, if ahead == 0 && not swapping then 0.55 else 0)
+  | kind == Next && (ahead == 1 || swapping) = (0.85, 0.9)
+  | kind == NextHidden && ahead == 1 = (0, 0.5)
+  | kind == AfterNext && ahead == 2 = (0.5, 0.55)
   | otherwise = (0, 0)
   where
-    current = i == f.checkpoint
-    -- While the first wave crosses it, the green stays and the aqua spreads over
-    -- it. Both have the same grains, so each grain changes colour.
-    swapping = current && 0.7 * waveReach * waveAge (checkpointSpeed * sinceReached) < 1
-    (shown, circle, wall)
-      | i == f.checkpoint + 1 || swapping = (Green, 0.85, 0.9)
-      | current = (Aqua, 0.5, 0.55)
-      | i > f.checkpoint = (Green, 0.35, 0.4)
-      | otherwise = (Gray, 0.25, 0)
+    ahead = i - f.checkpoint
+    -- While the first wave crosses it, it clears the green off the gray. Both have the
+    -- same grains, so each grain changes colour.
+    swapping = ahead == 0 && 0.7 * waveReach * waveAge (checkpointSpeed * sinceReached) < 1
 
 -- * Dissolving
 
@@ -780,7 +795,9 @@ makeWand colour = do
   parts <- descendants model
   material <- new "MeshLambertMaterial" =<< object ["color" := colour Wood, "flatShading" := True]
   wood <- shaded [] (map (colour . fst) roles) (colour Wood) material
-  forM_ parts $ \o -> setField o "material" wood
+  forM_ parts $ \o -> do
+    setField o "material" wood
+    setField o "renderOrder" (2 :: Int) -- Over a checkpoint that shows through walls.
   names <- mapM (`get` "name") parts
   marked <- forM [o | (o, name) <- zip parts names, "tip" `isPrefixOf` map toLower (fromMisoString name)] $ \o ->
     vec3 =<< call o "getWorldPosition" [new "Vector3" () :: IO Object]
@@ -1050,8 +1067,11 @@ drawLevel s f time old now = do
     let age = waveAge (checkpointSpeed * (time - snd lv.reached))
         run behind wave = runWave wave c.cpCentre (c.cpRadius * waveReach * (age - behind)) (age - behind)
         -- 'polygons' has 10 m to a texture unit.
-        k = 5 / (c.cpRadius * waveReach * max 0.001 age)
-    setCoordinates (fst (p.paints.circles f.checkpoint)) k k 0.5 0.5
+        k = 5 / (c.cpRadius * waveReach * max 0.06 age)
+        hole = fst . p.paints.circles
+    setCoordinates (hole f.checkpoint) k k 0.5 0.5
+    -- All of the next one is at the texture's corner, outside the hole.
+    setCoordinates (hole (f.checkpoint + 1)) 0 0 0 0
     zipWithM_ run [0, 0.3] p.checkpointWaves
   -- It keeps up with the player, who would outrun it.
   let (ground, bhopAge) = maybe (0, 1) (fmap waveAge) f.bhop
