@@ -88,7 +88,8 @@ update devices name pick = \case
   where
     refresh w = do
       sync_ (remember devices w.told w.now >> publish inGame () >> unless w.now.playing (publish inMenu ()))
-      when (isNothing w.told.cur.finishedAt && isJust w.now.cur.finishedAt) $ sync (changed devices . addRun =<< Web.dateNow)
+      let counts = all (isNothing . (.cur.skippedFrom)) [w.told, w.now]
+      when (counts && isNothing w.told.cur.finishedAt && isJust w.now.cur.finishedAt) $ sync (changed devices . addRun =<< Web.dateNow)
       modifyContext (\w' -> w'{told = w.now})
 
 -- | A change of the game, with the input until now.
@@ -165,6 +166,7 @@ frame m =
     , sinceGa = (.gaTime) <$> m.cur.ga
     , bhop = (\(ground, at) -> (ground, (fromIntegral (m.simTick - at) - 1 + m.alpha) * tickDt)) <$> m.bhop
     , bhopStored = m.cur.bhopStored
+    , skipped = isJust m.cur.skippedFrom
     , noise = m.options.noise
     , rain = m.options.rain
     }

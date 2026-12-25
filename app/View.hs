@@ -174,7 +174,7 @@ data Hud = Hud
 -- | The numbers around the time.
 data Progress
   = Infinite {reached :: Int, best :: Int}
-  | OnMap {checkpoint :: Int, checkpoints :: Int, deaths :: Int}
+  | OnMap {checkpoint :: Int, skippedFrom :: Maybe Int, checkpoints :: Int, deaths :: Int}
   deriving stock (Eq)
 
 hudOf :: Model -> Hud
@@ -184,7 +184,7 @@ hudOf m =
     , progress =
         if isJust m.infinite
           then Infinite{reached = p.checkpoint, best = m.bestScore}
-          else OnMap{checkpoint = p.checkpoint + 1, checkpoints = length m.course.level.checkpoints, deaths = p.deaths}
+          else OnMap{checkpoint = p.checkpoint + 1, skippedFrom = (+ 1) . (.checkpoint) <$> p.skippedFrom, checkpoints = length m.course.level.checkpoints, deaths = p.deaths}
     , notices
     , hint = (hint, m.options.bindings) <$ guard m.playing
     , timing = m.frames <$ guard (m.playing && m.options.showFrames)
@@ -196,7 +196,7 @@ hudOf m =
       [("gaunlimited", "∞") | p.gaLeft == Unlimited]
         ++ [("orbnotice", "Pick up the " <> (if n.orbsNeed == 1 then "orb" else "orbs") <> ". " <> ms n.orbsHave <> "/" <> ms n.orbsNeed) | Just n <- [p.orbNotice]]
         ++ [("problem", e) | Just e <- [m.problem]]
-        ++ [("hint", "Finished in " <> ms (clock (runSeconds p)) <> ". " <> freeMode) | m.playing, isJust p.finishedAt]
+        ++ [("hint", (if isJust p.skippedFrom then "Finished, but with skipped checkpoints. " else "Finished in " <> ms (clock (runSeconds p)) <> ". ") <> freeMode) | m.playing, isJust p.finishedAt]
     freeMode = "Free mode: the ground is safe and GA is unlimited. " <> keysFor RestartRun m.options.bindings <> " to run again"
     hint
       | isJust m.infinite, p.checkpoint > 0 = ""
@@ -219,7 +219,7 @@ hud h =
     notice (class', content) = box class' [text content]
     (above, below) = case h.progress of
       Infinite{reached, best} -> (("score", ms reached), "Best " <> ms best)
-      OnMap{checkpoint, checkpoints, deaths} -> (("", "Checkpoint " <> ms checkpoint <> " / " <> ms checkpoints), "Deaths " <> ms deaths)
+      OnMap{checkpoint, skippedFrom, checkpoints, deaths} -> (("", "Checkpoint " <> ms checkpoint <> maybe "" (\n -> " (" <> ms n <> ")") skippedFrom <> " / " <> ms checkpoints), "Deaths " <> ms deaths)
     onKeys bindings = \case
       "Shift" -> shortNames (Act GA) bindings
       "Space" -> shortNames (Act Jump) bindings
@@ -396,6 +396,8 @@ commandNames =
   , (Act Beam, "Beam")
   , (BackToCheckpoint, "Reset to checkpoint")
   , (RestartRun, "Restart run")
+  , (SkipBack, "Previous checkpoint")
+  , (SkipForward, "Next checkpoint")
   ]
 
 -- | Sliders for the GA curve.

@@ -23,7 +23,7 @@ import Data.Maybe (fromMaybe)
 import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
 import Miso.DSL (fromJSValUnchecked, jsg)
 import Miso.String (MisoString, fromMisoString, ms)
-import Mparkour.Bindings (Bindings, defaultBindings)
+import Mparkour.Bindings (Bindings, defaultBindings, fromSaved, toSave)
 import Mparkour.Level (GaCurve, defaultGaCurve)
 import Mparkour.Scheme (Scheme, builtIn, defaultScheme)
 import Text.Read (readMaybe)
@@ -97,7 +97,7 @@ saved :: [Saved]
 saved =
   [ Saved "settings" (\o -> Settings o.sensitivity o.curve) (\(Settings sensitivity curve) o -> o{sensitivity, curve, volume = o.volume})
   , Saved "volume" (.volume) (\volume o -> o{volume})
-  , Saved "keys" (.bindings) (\bindings o -> o{bindings})
+  , Saved "keys" (toSave . (.bindings)) (\keys o -> o{bindings = fromSaved keys})
   , Saved "schemes" (\o -> (o.scheme, o.ownSchemes)) (\(scheme, ownSchemes) o -> o{scheme, ownSchemes})
   ]
     ++ [Saved s.key (fromEnum . s.isOn) (s.turn . (/= 0)) | s <- gaSwitch : switches]

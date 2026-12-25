@@ -90,6 +90,8 @@ data Frame = Frame
   , bhop :: Maybe (Double, Double)
   -- ^ The height of the ground at the last bhop, and the seconds since.
   , bhopStored :: Bool
+  , skipped :: Bool
+  -- ^ The run stands still, after skipping checkpoints.
   , noise :: Bool
   , rain :: Bool
   }
@@ -147,7 +149,7 @@ makeProps Scene3D{scene, camera, colour} = do
   checkpointWaves <- mapM (makeWave . colour) [Green, Gray]
   leaf <- makeLeaf (colour Green)
   (sky, starPaint) <- makeStars (colour Fg)
-  add camera wand.held
+  mapM_ (add camera) [wand.held, wand.gray]
   mapM_ (add scene) ([hemi, sun, beam, halo, leaf.blade, sky] ++ map fst (bhopWave : checkpointWaves))
   paints <- makePaints colour
   pure Props{paints, wand, beam, halo, bhopWave, checkpointWaves, leaf, sky, starPaint}
@@ -806,6 +808,8 @@ runWave (ring, paint) from radius age = do
 
 data Wand = Wand
   { held :: Object
+  , gray :: Object
+  -- ^ In its place while the run stands still.
   , tip :: Tip
   }
 
@@ -832,11 +836,6 @@ makeWand colour = do
   call_ model "removeFromParent" ()
   call_ model "updateMatrixWorld" [True]
   parts <- descendants model
-  material <- new "MeshLambertMaterial" =<< object ["color" := colour Wood, "flatShading" := True]
-  wood <- shaded [] (map (colour . fst) roles) (colour Wood) material
-  forM_ parts $ \o -> do
-    setField o "material" wood
-    setField o "renderOrder" (2 :: Int) -- Over a checkpoint that shows through walls.
   names <- mapM (`get` "name") parts
   marked <- forM [o | (o, name) <- zip parts names, "tip" `isPrefixOf` map toLower (fromMisoString name)] $ \o ->
     vec3 =<< call o "getWorldPosition" [new "Vector3" () :: IO Object]
@@ -849,9 +848,20 @@ makeWand colour = do
   modelScale <- model ! "scale"
   call_ modelScale "multiplyScalar" [scale]
 
-  held <- new "Group" ()
-  call_ held "add" [model]
-  pure Wand{held, tip = Tip{point = scale *^ top, along}}
+  let painted paintColour = do
+        material <- new "MeshLambertMaterial" =<< object ["color" := paintColour, "flatShading" := True]
+        paint <- shaded [] (map (colour . fst) roles) paintColour material
+        copy <- call model "clone" ()
+        copied <- descendants copy
+        forM_ copied $ \o -> do
+          setField o "material" paint
+          setField o "renderOrder" (2 :: Int) -- Over a checkpoint that shows through walls.
+        group <- new "Group" ()
+        group <$ call_ group "add" [copy]
+  held <- painted (colour Wood)
+  -- Bluish, or the cream light would turn it olive.
+  gray <- painted (blend 0.7 (colour Gray) 0x7d86a8)
+  pure Wand{held, gray, tip = Tip{point = scale *^ top, along}}
 
 -- | Where the vertices of a mesh are in the world. None for other objects.
 vertices :: JSVal -> IO [Vec]
@@ -1110,7 +1120,8 @@ drawLevel s f time old now = do
         where
           V3 x y z = normOr up (f.eye - crystal)
   place p.halo (glowAt <$> aimedAt f)
-  place p.wand.held (Just still{at = wandBase, turn = motion.hand})
+  forM_ [(p.wand.held, not f.skipped), (p.wand.gray, f.skipped)] $ \(wand, shows) ->
+    place wand (still{at = wandBase, turn = motion.hand} <$ guard shows)
   drawLeaf p.leaf f motion.leafNow
   let start = onWand f motion.hand p.wand.tip.point
       beamTo end = still{at = start + 0.5 *^ way, turn = fromUnitVectors up (normalize way), size = V3 0.035 (norm way) 0.035}

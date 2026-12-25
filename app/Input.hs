@@ -87,8 +87,12 @@ push t kind s = s{queue = Raw t kind yaw pitch : s.queue}
 command :: Double -> Bool -> Command -> State -> State
 command t pressed = \case
   Act a -> push t (RawEvent ((if pressed then Press else Release) a))
-  BackToCheckpoint -> if pressed then push t (RawEvent Respawn) else id
-  RestartRun -> if pressed then push t Restarted else id
+  BackToCheckpoint -> once (RawEvent Respawn)
+  RestartRun -> once Restarted
+  SkipBack -> once (RawEvent (Skip (-1)))
+  SkipForward -> once (RawEvent (Skip 1))
+  where
+    once kind = if pressed then push t kind else id
 
 commands :: Double -> Bool -> [Command] -> State -> State
 commands t pressed cs s = foldl' (flip (command t pressed)) s cs

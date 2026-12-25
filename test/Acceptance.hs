@@ -252,6 +252,10 @@ bindingTests =
       map (heldCommands defaultBindings) [["KeyE", "ShiftLeft", "KeyF"], ["KeyE", "KeyF"]] @?= [[Act GA, RestartRun], []]
   , testCase "shared keys are found" $
       map (isShared (bind (Act Crouch) ["Space"] defaultBindings)) [["Space"], ["KeyC"]] @?= [True, False]
+  , testCase "saves keep unbound commands and get the new ones" $ do
+      let unbound = filter ((/= Act Jump) . fst) defaultBindings
+      fromSaved (toSave unbound) @?= unbound
+      fromSaved unbound @?= unbound <> [(Act Jump, ["Space"])]
   , testCase "names" $ do
       map (`shortNames` defaultBindings) [Act GA, RestartRun, Act Beam, BackToCheckpoint] @?= ["Shift", "Shift + F + E", "Left click", "R"]
       map chordName [["ControlLeft", "ArrowUp"], ["Mouse4"], ["Digit1"]] @?= ["L Control + ArrowUp", "Mouse4", "1"]
@@ -597,6 +601,28 @@ checkpointTests =
       assertBool "walked far past the finish" (any (\p -> p.grounded && hdist p.pos (V3 0 0 (-6)) > 6) states)
       assertEqual "no deaths" 0 final.deaths
       assertEqual "unlimited GA, also after R" Unlimited final.gaLeft
+  , testCase "skipping_pauses_the_run" $ do
+      let states = run threeCircles [at 0 (Press Forward), at 800 (Release Forward), at 1000 (Skip 1), at 2000 (Skip (-1))] 2.5
+          (before, later) = break (isJust . (.skippedFrom)) states
+          (skipped, resumed) = span (isJust . (.skippedFrom)) later
+      assertEqual "checkpoints" [0, 1, 2, 1] (map head (group (map (.checkpoint) states)))
+      assertEqual "the timer stood still" [(last before).ticks] (map head (group (map (.ticks) skipped)))
+      assertEqual "and went on" ((last before).ticks + length resumed) (last resumed).ticks
+  , testCase "skipping_back_and_playing_on" $ do
+      let states = run threeCircles [at 0 (Press Forward), at 1000 (Skip (-1)), at 1000 (Skip (-1))] 2.2
+          final = last states
+      assertBool "skipped" (any (isJust . (.skippedFrom)) states)
+      assertEqual "back in the run" (1, True) (final.checkpoint, isNothing final.skippedFrom)
+  , testCase "skipped_runs_dont_count" $ do
+      let level = (scene [ground] [] []){checkpoints = map (circle 2 (Uses 1)) [0, V3 0 0 (-10), V3 0 0 (-13)]}
+          states = run level [at 0 (Press Forward), lookAt 1000 90 0 (Skip 1), at 1800 Look] 3
+          final = last states
+          died = (last (takeWhile (isNothing . (.skippedFrom)) states)).deaths
+          returned = last (runFrom level final [at 0 (Skip (-1)), at 0 (Skip (-1)), at 0 (Release Forward)] 0.1)
+      assertBool "died before and after skipping" (0 < died && died < final.deaths)
+      assertBool "in free mode at the end" (isJust final.finishedAt)
+      assertBool "still not in the run" (isJust final.skippedFrom)
+      assertEqual "back in the run" (0, died, True, True) (returned.checkpoint, returned.deaths, isNothing returned.finishedAt, isNothing returned.skippedFrom)
   ]
   where
     threeCircles = scene [ground] [] [0, V3 0 0 (-6), V3 0 0 (-40)]

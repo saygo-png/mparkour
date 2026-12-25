@@ -260,6 +260,7 @@ takeInput t raws m0 = foldl' handle m0 raws
         pend (map Release [minBound ..]) r m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
       Restarted -> restart m
       Captured chord -> m{page = Controls, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
+      RawEvent (Skip _) | isJust m.infinite -> m
       RawEvent k
         | m.playing -> pend (if m.options.toggleGa then toggled k else [k]) r m
         | otherwise -> m

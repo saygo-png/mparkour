@@ -5,6 +5,8 @@ module Mparkour.Bindings (
   Chord,
   Bindings,
   defaultBindings,
+  toSave,
+  fromSaved,
   chordsOf,
   bind,
   isShared,
@@ -19,7 +21,7 @@ import Data.List (intercalate, stripPrefix)
 import Data.Maybe (fromMaybe)
 import Mparkour.Sim (Action (..))
 
-data Command = Act Action | BackToCheckpoint | RestartRun
+data Command = Act Action | BackToCheckpoint | RestartRun | SkipBack | SkipForward
   deriving stock (Show, Read, Eq, Ord)
 
 -- | A key by its place on the keyboard, as in the browser's @event.code@, or
@@ -46,7 +48,19 @@ defaultBindings =
   , (BackToCheckpoint, ["KeyR"])
   , (RestartRun, ["ShiftLeft", "KeyF", "KeyE"])
   , (RestartRun, ["ShiftRight", "KeyF", "KeyE"])
+  , (SkipBack, ["KeyC", "KeyF", "Mouse1"])
+  , (SkipForward, ["KeyC", "KeyF", "Mouse3"])
   ]
+
+-- | A command without a binding is saved with no keys, because one that isn't saved at all is
+-- newer than the save and gets its default.
+toSave, fromSaved :: Bindings -> Bindings
+toSave b = b <> nubOrd [(c, []) | (c, _) <- b `missingIn` defaultBindings]
+fromSaved b = filter (not . null . snd) b <> b `missingIn` defaultBindings
+
+-- | The second bindings, but only of the commands that aren't in the first.
+missingIn :: Bindings -> Bindings -> Bindings
+missingIn b = filter ((`notElem` map fst b) . fst)
 
 chordsOf :: Command -> Bindings -> [Chord]
 chordsOf c b = [chord | (c', chord) <- b, c' == c]
