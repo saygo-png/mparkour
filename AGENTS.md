@@ -324,12 +324,11 @@ Still open:
   are there too. The controls and the settings each have a button that resets that page to its defaults. [USER]
 - Settings: volume, frame timing, noise effects (off by default), rain (on by default), the colorscheme and the
   GA curve.
-- Maps: Play opens the map selection, a grid that has room for many maps. Each shows a preview picture that
-  the build draws, its title, difficulty and whether it has been completed. Clicking a map plays it. The
-  tutorial is always the first one, then the easiest. [USER] Beside the
-  maps are the description, the best time and a small graph of the times of the latest completed runs of one
-  of them, which its Details button picks. Hovering over a run in
-  the graph shows its time and date. [USER]
+- Maps: the menu opens on the map selection [USER], a grid that has room for many maps. Each
+  shows a preview picture that the build draws, its title, difficulty and whether it has been completed. Clicking
+  a map plays it. The tutorial is always the first one, then the easiest. [USER] Beside the maps are the
+  description, the best time and a small graph of the times of the latest completed runs of one of them, which
+  its Details button picks. Hovering over a run in the graph shows its time and date. [USER]
   The difficulties are those of https://mercyparkour.codes/extras.
 - Look: a grid on the ground, all in the colours of one colorscheme. Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.

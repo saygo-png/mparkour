@@ -142,7 +142,7 @@ initialModel phone options seed bestScore =
     , drawMs = 0
     , options
     , phone
-    , page = Controls
+    , page = Maps Nothing
     , maps = Map.empty
     , mapName = mempty
     , walked = 0
@@ -245,9 +245,9 @@ takeInput t raws m0 = foldl' handle m0 raws
         -- An event's time on the run clock; never in a tick that already ran.
         runTime = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
     handle m r = case r.rawKind of
-      LockChanged True -> m{playing = True, page = Controls}
+      LockChanged True -> m{playing = True, page = Maps Nothing}
       LockChanged False ->
-        pend (map Release (Set.toList m.cur.held)) r m{playing = False, page = if m.page == Starting then Controls else m.page}
+        pend (map Release (Set.toList m.cur.held)) r m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
       Restarted -> restart m
       Captured chord -> m{page = Controls, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
       RawEvent k
