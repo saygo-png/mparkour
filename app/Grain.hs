@@ -264,7 +264,9 @@ fragmentMain =
     if ( grain.y >= gl_FragColor.a ) discard;
   #endif
   gl_FragColor.a = 1.0;
-  if ( grain.z < smoothstep( fogNear, fogFar, vFogDepth ) ) gl_FragColor.rgb = fogColor;
+  #ifdef USE_FOG
+    if ( grain.z < smoothstep( fogNear, fogFar, vFogDepth ) ) gl_FragColor.rgb = fogColor;
+  #endif
   """
 
 -- | For when the noise is off, before three.js's own fog.

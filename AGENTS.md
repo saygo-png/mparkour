@@ -357,7 +357,8 @@ Still open:
   keeps up with them, and the wand casts it: it strikes down and swings back.
 - Rain: thin streaks fall straight down around the player. Each lands on the highest surface below it with a
   small ripple and a few droplets that jump up, so it is dry under roofs. It swells and
-  calms down slowly by itself. Only a look, and meant to be calming.
+  calms down slowly by itself. Only a look, and meant to be calming. With the noise effects on, drops and ripples
+  are made of grains too, and the ripples are wide waves that run through the noise of the surface. [USER]
 - Wand sway: the wand is heavy and held in a hand. It lags a little when the player speeds up, stops, lands or
   turns, and settles slowly without swinging.
 - Sounds, a serene soundscape: footsteps while walking on the ground, as gentle as a god walking on clouds
