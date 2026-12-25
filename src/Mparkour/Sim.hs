@@ -37,7 +37,7 @@ module Mparkour.Sim (
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Monad (mfilter)
+import Control.Monad (guard, mfilter)
 import Data.List (sortOn, (!?))
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Ord (Down (..))
@@ -60,6 +60,8 @@ data EventKind
     LetGoGa
   | Look
   | Respawn
+  | -- | Goes on by so many checkpoints, or back.
+    Skip Int
   deriving stock (Show, Read, Eq)
 
 -- | A timestamped input command, carrying the look direction at its time.
@@ -130,6 +132,8 @@ data PlayerState = PlayerState
   , finishedAt :: Maybe Int
   , deaths :: Int
   , orbNotice :: Maybe OrbNotice
+  , skippedFrom :: Maybe PlayerState
+  -- ^ The player when they skipped. The run stands still until they are back at that checkpoint.
   }
   deriving stock (Show, Eq)
 
@@ -177,6 +181,7 @@ unplaced =
     , finishedAt = Nothing
     , deaths = 0
     , orbNotice = Nothing
+    , skippedFrom = Nothing
     }
 
 newGame :: Level -> Int -> GameState
@@ -196,11 +201,31 @@ respawn level p = case level.checkpoints !? p.checkpoint of
         held = Set.delete GA p.held
       , gaLeft = if isJust p.finishedAt then Unlimited else cp.cpGa
       , checkpoint = p.checkpoint
-      , ticks = if p.checkpoint == 0 && isNothing p.finishedAt then 0 else p.ticks
+      , ticks = if p.checkpoint == 0 && isNothing p.finishedAt && isNothing p.skippedFrom then 0 else p.ticks
       , finishedAt = p.finishedAt
       , deaths = p.deaths
       , orbNotice = p.orbNotice
+      , skippedFrom = p.skippedFrom
       }
+
+-- | To the checkpoint this many after the current one, if there is one.
+skip :: Level -> Int -> PlayerState -> PlayerState
+skip level by p
+  | isJust (level.checkpoints !? to) =
+      respawn level . resume $
+        p{checkpoint = to, finishedAt = p.ticks <$ guard (isLast level to), orbNotice = Nothing, skippedFrom = p.skippedFrom <|> Just p}
+  | otherwise = p
+  where
+    to = p.checkpoint + by
+
+-- | Goes on with the run if the player is back at the checkpoint that they skipped from.
+resume :: PlayerState -> PlayerState
+resume p = case p.skippedFrom of
+  Just was | was.checkpoint == p.checkpoint -> p{deaths = was.deaths, skippedFrom = Nothing}
+  _other -> p
+
+isLast :: Level -> Int -> Bool
+isLast level i = i + 1 == length level.checkpoints
 
 -- * Queries
 
@@ -343,6 +368,7 @@ applyEvent :: Level -> PlayerState -> Event -> PlayerState
 applyEvent level p0 e = case e.evKind of
   Look -> p
   Respawn -> respawn level p
+  Skip by -> skip level by p
   Press a
     | Set.member a p.held -> p
     | otherwise -> press level a p{held = Set.insert a p.held, boostKept = p.boostKept || a == GA}
@@ -579,15 +605,16 @@ triggers level cap onGround landing p
     required = orbsWhere (== RequiredFor next) level
     (have, need) = (length (Set.intersection required withOrbs.collected), length required)
     reached cp =
-      withOrbs
-        { checkpoint = next
-        , cooldown = 0
-        , gaLeft = if finishing then Unlimited else cp.cpGa
-        , collected = Set.intersection (orbsWhere (\case RequiredFor later -> later > next; Refresh -> False) level) withOrbs.collected
-        , finishedAt = if finishing then Just p.ticks else Nothing
-        , orbNotice = Nothing
-        }
-    finishing = next + 1 == length level.checkpoints
+      resume
+        withOrbs
+          { checkpoint = next
+          , cooldown = 0
+          , gaLeft = if finishing then Unlimited else cp.cpGa
+          , collected = Set.intersection (orbsWhere (\case RequiredFor later -> later > next; Refresh -> False) level) withOrbs.collected
+          , finishedAt = if finishing then Just p.ticks else Nothing
+          , orbNotice = Nothing
+          }
+    finishing = isLast level next
 
 -- | Whether the feet are in a checkpoint's circle, and not on a roof over it or below it.
 inCircle :: Vec -> Checkpoint -> Bool
@@ -612,7 +639,7 @@ bhopReady p = p.bhopStored && Set.member Jump p.held && maybe True (.gaCoast) p.
 timers :: PlayerState -> PlayerState
 timers p =
   p
-    { ticks = if isJust p.finishedAt then p.ticks else p.ticks + 1
+    { ticks = if isJust p.finishedAt || isJust p.skippedFrom then p.ticks else p.ticks + 1
     , cooldown = if isJust p.ga || p.boost > 0 then p.cooldown else max 0 (p.cooldown - tickDt)
     , boost = max 0 (p.boost - tickDt)
     , bhopStored = p.bhopStored || p.grounded || p.slipping

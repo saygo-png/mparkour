@@ -50,7 +50,8 @@ Definitions [SITE]:
 
 Default inputs (all rebindable): GA = Shift (hold to fly, release to cancel), jump/glide = Space,
 crouch = C, beam = left click, move = WASD, look = mouse, R = back to the last checkpoint, Shift+F+E =
-restart the whole run. Ctrl is avoided because it collides with browser shortcuts such as Ctrl+W. [USER]
+restart the whole run, C+F+left click = skip to the previous checkpoint, C+F+right click = skip to the next one.
+Ctrl is avoided because it collides with browser shortcuts such as Ctrl+W. [USER]
 A setting makes GA a toggle: one press starts or buffers it, the next cancels it. When GA
 ends, also with a launch, the toggle is off again, and the launch goes as far as with GA held. It is the default
 on phones. [USER]
@@ -289,6 +290,11 @@ Still open:
   says "Pick up the orb. 0/1" (collected / needed) for 3 s. [USER]
 - Free mode: after the last checkpoint, the ground no longer returns you, deaths stop counting and GA is
   unlimited until the run is restarted. All crystals are active: yellow, and usable for GA and beam. [USER]
+- Skipping goes to the checkpoint before or after the current one, with everything as after a respawn. The run
+  then stands still: its timer is paused, and the checkpoint the player skipped from is remembered. They can play on
+  from anywhere, also to the end, but neither the time nor the deaths count and the map isn't completed. The run goes
+  on once they are back at the checkpoint they skipped from, by skipping or by playing. Until then the wand is gray,
+  but not its leaf, and the HUD shows that checkpoint in brackets: "Checkpoint 5 (2) / 8". Infinite mode has no skipping. [USER]
 - Respawn is instant, with GA state, charge and cooldown reset.
 
 ### 10.1 Infinite mode
