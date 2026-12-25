@@ -48,7 +48,7 @@ data Model = Model
   , cur :: PlayerState
   , simTick :: Int
   , simClock :: Double
-  -- ^ Run time in ms; stops while paused.
+  -- ^ The sim's time in ms; stops while paused.
   , pending :: [Event]
   , lastFrame :: Maybe Double
   , camera :: (Double, Double)
@@ -167,11 +167,14 @@ addMap :: GameMap -> Model -> Model
 addMap g m = m{maps = Map.insert g.file g m.maps}
 
 restart :: Model -> Model
-restart m
-  | isJust m.infinite = newRun m
-  | otherwise = m{prev = p, cur = p, simTick = 0, simClock = 0, pending = [], bhop = Nothing}
+restart m = if isJust m.infinite then newRun m else startOver m
+
+-- | Back to the start of the course. The clock, the look and what the player holds go on, but
+-- a GA key still held doesn't start one there.
+startOver :: Model -> Model
+startOver m = m{prev = p, cur = p, bhop = Nothing}
   where
-    p = newPlayer m.course.level
+    p = (newPlayer m.course.level){yaw = m.cur.yaw, pitch = m.cur.pitch, held = Set.delete GA m.cur.held}
 
 -- | Starts a map, by its file name, from its first checkpoint.
 playMap :: MisoString -> Model -> Model
@@ -180,14 +183,12 @@ playMap file m = maybe m (\g -> restart (setLevel g.mapLevel m{mapName = file, i
 startInfinite :: Model -> Model
 startInfinite m = (newRun m){lastScore = Nothing}
 
--- | Another infinite course, which starts the way the player looks. The clock and what the
--- player holds go on.
+-- | Another infinite course, which starts the way the player looks.
 newRun :: Model -> Model
-newRun m = (setLevel infinite.level m){infinite = Just infinite, seed = later, lastScore = Just m.cur.checkpoint, prev = p, cur = p, bhop = Nothing}
+newRun m = startOver (setLevel infinite.level m){infinite = Just infinite, seed = later, lastScore = Just m.cur.checkpoint}
   where
     (now, later) = splitGen m.seed
     infinite = inFront (newInfinite m.cur.yaw now)
-    p = (newPlayer infinite.level){yaw = m.cur.yaw, pitch = m.cur.pitch, held = m.cur.held}
 
 -- | Whether the player has picked a map or the infinite mode.
 picked :: Model -> Bool
@@ -196,17 +197,18 @@ picked m = m.course.number > 0
 setLevel :: Level -> Model -> Model
 setLevel level m = m{course = Course (m.course.number + 1) level}
 
--- | Swaps in a new version of a map, by its file name. If it is being played, the place in
--- the run stays unless its checkpoint is gone. If it doesn't load, the course stays.
-changeMap :: MisoString -> MisoString -> Model -> Model
-changeMap file src m = case parseMap (fromMisoString src) of
-  Left err -> m{mapError = Just (ms err)}
+-- | Swaps in a new version of a map, or adds it if no version of it loaded before. If it is
+-- being played, the place in the run stays unless its checkpoint is gone. If it doesn't load,
+-- the course stays.
+changeMap :: GameMap -> MisoString -> Model -> Model
+changeMap g src m = case parseMap (fromMisoString src) of
+  Left err -> m{mapError = Just (g.file <> ms (": " <> err))}
   Right level
-    | isJust m.infinite || file /= m.mapName -> loaded
+    | isJust m.infinite || g.file /= m.mapName -> loaded
     | m.cur.checkpoint < length level.checkpoints -> setLevel level loaded
     | otherwise -> restart (setLevel level loaded)
     where
-      loaded = m{maps = Map.adjust (\g -> g{mapLevel = level}) file m.maps, mapError = Nothing}
+      loaded = m{maps = Map.insertWith (\_ old -> old{mapLevel = level}) g.file g{mapLevel = level} m.maps, mapError = Nothing}
 
 -- | The most ticks run in one frame; after a longer stall the run time skips ahead.
 maxTicksPerFrame :: Int
@@ -247,17 +249,16 @@ takeInput t raws m0 = foldl' handle m0 raws
     handle m r = case r.rawKind of
       LockChanged True -> m{playing = True, page = Maps Nothing}
       LockChanged False ->
-        pend (map Release (Set.toList m.cur.held)) r m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
+        pend (map Release [minBound ..]) r m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
       Restarted -> restart m
       Captured chord -> m{page = Controls, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
       RawEvent k
         | m.playing -> pend (if m.options.toggleGa then toggled k else [k]) r m
         | otherwise -> m
       where
-        -- After a launch the sim still holds GA, so let go before pressing again.
         toggled = \case
           Release GA -> []
-          Press GA -> Release GA : [Press GA | isNothing m.cur.ga]
+          Press GA | Set.member GA m.cur.held -> [LetGoGa]
           k -> [k]
 
 -- | The ticks up to the clock, but no more than so many.
@@ -277,7 +278,8 @@ runTick m =
       { prev = m.cur
       , cur = next
       , simTick = m.simTick + 1
-      , pending = later
+      , -- A toggled GA is let go when it ends, so that the next press starts another.
+        pending = [Event (tickEnd m) next.yaw next.pitch LetGoGa | m.options.toggleGa, isJust m.cur.ga, isNothing next.ga] <> later
       , walked
       , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
       , sounds = m.sounds <> soundsOf m.cur next <> steps

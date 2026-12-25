@@ -51,9 +51,15 @@ import Mparkour.Math
 -- * Input
 
 data Action = Forward | Back | StrafeLeft | StrafeRight | Jump | Crouch | GA | Beam
-  deriving stock (Show, Read, Eq, Ord)
+  deriving stock (Show, Read, Eq, Ord, Enum, Bounded)
 
-data EventKind = Press Action | Release Action | Look | Respawn
+data EventKind
+  = Press Action
+  | Release Action
+  | -- | Releases GA, but a launch keeps its speed as if it was held: for toggling GA.
+    LetGoGa
+  | Look
+  | Respawn
   deriving stock (Show, Read, Eq)
 
 -- | A timestamped input command, carrying the look direction at its time.
@@ -111,7 +117,9 @@ data PlayerState = PlayerState
   , cooldown :: Double
   -- ^ Time until the next GA (s). It stands still while GA is active and during a boost.
   , boost :: Double
-  -- ^ Time left of the boost after a launch (s): no air drain while GA is held (6.3).
+  -- ^ Time left of the boost after a launch (s).
+  , boostKept :: Bool
+  -- ^ No air drain during the boost, as GA wasn't released (6.3).
   , bhopStored :: Bool
   , beam :: Maybe (Vec, Double)
   -- ^ The beamed crystal, and how long it has been out of sight or range.
@@ -159,6 +167,7 @@ unplaced =
     , ga = Nothing
     , cooldown = 0
     , boost = 0
+    , boostKept = False
     , bhopStored = False
     , beam = Nothing
     , gaLeft = Unlimited
@@ -336,10 +345,13 @@ applyEvent level p0 e = case e.evKind of
   Respawn -> respawn level p
   Press a
     | Set.member a p.held -> p
-    | otherwise -> press level a p{held = Set.insert a p.held}
-  Release a -> (if a == GA then endGa else id) p{held = Set.delete a p.held}
+    | otherwise -> press level a p{held = Set.insert a p.held, boostKept = p.boostKept || a == GA}
+  Release GA -> letGo{boostKept = False}
+  Release a -> p{held = Set.delete a p.held}
+  LetGoGa -> letGo
   where
     p = p0{yaw = e.evYaw, pitch = e.evPitch}
+    letGo = endGa p{held = Set.delete GA p.held}
 
 -- | Ends GA with a slingshot, or straight up with a superjump (6.3).
 launch :: Ga -> Vec -> PlayerState -> PlayerState
@@ -503,7 +515,7 @@ integrate level p = case p.ga of
       where
         top = if Set.member Jump p.held then glideFallSpeed else fallSpeed
     drained
-      | p.boost > 0 && Set.member GA p.held || norm h <= runSpeed = h
+      | p.boost > 0 && p.boostKept || norm h <= runSpeed = h
       | otherwise = h - (airDrain * tickDt * (norm h - runSpeed)) *^ normalize h
     -- The keys pull the velocity toward their direction. That only slows the player down
     -- in turns of more than 90 degrees; in others all of it speeds them up.
@@ -528,7 +540,7 @@ moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
     go k p =
       let moved = p{pos = p.pos + (tickDt / fromIntegral n) *^ motion p}
           (resolved, onGround) = resolve (4 :: Int) moved False
-          (triggered, dead) = triggers level (capsule resolved) onGround resolved
+          (triggered, dead) = triggers level (capsule resolved) onGround (not p0.grounded) resolved
        in if dead then (triggered, True) else go (k - 1) triggered
     resolve 0 p onGround = (p, onGround)
     resolve iters p onGround = case sortOn (\(d, _, _) -> Down d) [(d, nrm, s.material) | s <- level.solids, Just (d, nrm) <- [capsuleContact (capsule p) s.poly]] of
@@ -543,15 +555,16 @@ moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
           bounce = if not walkable && -vn > bounceThreshold then 1 + restitution else 1
           pushed by v = p{pos = p.pos + by, vel = if vn >= 0 then p.vel else v}
 
--- | Checkpoints, orbs and kill zones (9). After the finish nothing kills.
-triggers :: Level -> Capsule -> Bool -> PlayerState -> (PlayerState, Bool)
-triggers level cap onGround p
+-- | Checkpoints, orbs and kill zones (9), for whether the player is on the ground and was in
+-- the air before this tick. After the finish nothing kills.
+triggers :: Level -> Capsule -> Bool -> Bool -> PlayerState -> (PlayerState, Bool)
+triggers level cap onGround landing p
   | isJust p.finishedAt = (withOrbs, False)
   | any (isJust . capsuleContact cap . (.poly)) level.killZones = (p, True)
   | not onGround = (withOrbs, False)
   | Just cp <- level.checkpoints !? next, inCircle p.pos cp = if have == need then (reached cp, False) else (withOrbs{orbNotice = Just (OrbNotice have need orbNoticeTime)}, True)
   -- Outside the circles the ground kills, but not during a GA or on a landing jump.
-  | otherwise = (withOrbs, not (any (inCircle p.pos) (drop p.checkpoint level.checkpoints) || isJust p.ga || bhopReady p))
+  | otherwise = (withOrbs, not (any (inCircle p.pos) (drop p.checkpoint level.checkpoints) || isJust p.ga || landing && bhopReady p))
   where
     withOrbs = foldl' takeOrb p (zip [0 ..] level.orbs)
     takeOrb q (i, o)

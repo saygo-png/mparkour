@@ -5,6 +5,7 @@ import Control.Monad (forM_, void)
 import CourseRuns (sectionRuns)
 import Data.List (group, isInfixOf, isSuffixOf)
 import Data.Maybe (fromJust, isJust, isNothing, listToMaybe)
+import Data.Set qualified as Set
 import Mparkour.Bindings
 import Mparkour.Config
 import Mparkour.Geometry
@@ -297,6 +298,9 @@ groundTests =
       assertBool "safe inside the circle" (all (\p -> p.deaths == 0) (take (round (0.5 * simRate)) states))
       assertBool "died" ((last states).deaths >= 1)
       assertBool "never stood outside the circle" (all (\p -> not p.grounded || hdist p.pos 0 <= 3.5) states)
+  , -- A stored bhop makes a landing safe, not walking on.
+    testCase "holding_jump_does_not_make_walking_safe" $
+      check "died" (>= 1) (last (run (scene [ground] [] [0]) [at 0 (Press Jump), at 500 (Press Forward)] 3)).deaths
   , testCase "old_checkpoints_are_ground" $ do
       let states = run (scene [ground] [] [0, V3 0 0 (-6), V3 0 0 (-40)]) [at 0 (Press Forward), at 1100 (Release Forward), at 1200 (Press Back)] 2.5
           back = dropWhile (\p -> p.checkpoint == 0) (takeWhile (\p -> p.deaths == 0) states)
@@ -455,6 +459,10 @@ launchTests =
   , testCase "hold_after_launch" $ do
       let reach events = maximum [hdist p.pos 0 | p <- run (safeScene [] [V3 0 12 (-10)]) ([lookAt 0 0 45 (Press GA), at 500 (Press Jump)] ++ events) 3, p.pos.y > 0.01 || p.vel.y /= 0]
       check "holding goes clearly farther" (> 1.15 * reach [at (500 + 2 * tickMs) (Release GA)]) (reach [])
+  , testCase "a_toggled_ga_launches_as_far" $ do
+      let states let' = run (safeScene [] [V3 0 12 (-10)]) ([lookAt 0 0 45 (Press GA), at 500 (Press Jump)] <> [at (500 + 2 * tickMs) LetGoGa | let']) 5
+      assertEqual "same flight" (map (.pos) (take 150 (states False))) (map (.pos) (take 150 (states True)))
+      assertBool "GA isn't held" (Set.notMember GA (last (states True)).held)
   , testCase "late_sling_gain" $ do
       let speed t = norm (head [p.vel | p <- run (safeScene [] [V3 0 8 (-25)]) [lookAt 0 0 15 (Press GA), lookAt t 0 15 (Press Jump)] 3, p.boost > 0])
       check "later launches are stronger" (all (uncurry (<=)) . steps) (map speed [300, 500 .. 1100])
