@@ -235,7 +235,8 @@ async function runRemembered(page) {
   await page.locator(".map", { hasText: "Tutorial" }).locator(".info").click();
   await page.clock.runFor(100);
   const shown = await page.locator(".details").textContent();
-  return /^Tutorial.*✓.*Best time (\d+:[\d.]+)\1$/.test(shown);
+  const saved = await page.evaluate(() => localStorage["mparkour.runs.test-course.map"]);
+  return /date = "\d{4}-\d\d-\d\d \d\d:\d\d"/.test(saved) && /^Tutorial.*✓.*Best time \d+:[\d.]+$/.test(shown);
 }
 
 /* Starts infinite mode from the menu and walks out of the checkpoint; true if that

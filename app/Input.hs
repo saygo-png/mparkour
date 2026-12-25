@@ -255,7 +255,7 @@ drain (Input ref) t = atomicModifyIORef' ref $ \s ->
 currentLook :: Input -> IO (Double, Double)
 currentLook (Input ref) = (.look) <$> readIORef ref
 
--- | Sets the look sensitivity (radians per pixel) and the bindings.
+-- | Sets the mouse sensitivity (radians per pixel) and the bindings.
 configure :: Input -> Double -> Bindings -> IO ()
 configure (Input ref) sensitivity bindings = modifyIORef' ref (\s -> s{sensitivity, bindings})
 

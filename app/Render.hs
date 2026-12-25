@@ -12,11 +12,12 @@ module Render (
   picture,
 ) where
 
+import Control.Exception (evaluate)
 import Control.Monad (forM, forM_, guard, mfilter, unless, when, zipWithM_)
 import Data.Char (toLower)
 import Data.IORef
 import Data.List (isPrefixOf, sortOn)
-import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Grain (extendChunk, glslColour, grained, installGrain, shaded, twinkle)
@@ -38,7 +39,14 @@ data Scene3D = Scene3D
   { renderer :: JSVal
   , scene :: Object
   , camera :: Object
-  , paints :: Paints
+  , colour :: Role -> Colour
+  , rainfall :: Rain
+  , drawn :: IORef Drawn
+  }
+
+-- | What there is with every map. It is made for the first one, so that the page loads fast.
+data Props = Props
+  { paints :: Paints
   , wand :: Wand
   , beam :: Object
   , halo :: Object
@@ -49,14 +57,14 @@ data Scene3D = Scene3D
   , sky :: Object
   -- ^ The stars. They stay around the eye, so they seem endlessly far.
   , starPaint :: Paint
-  , rainfall :: Rain
-  , drawn :: IORef Drawn
   }
 
 -- | What the last frame drew.
 data Drawn = Drawn
   { window :: (Int, Int)
   , noisy :: Maybe Bool
+  , props :: Maybe Props
+  -- ^ Once a map has been picked.
   , levelView :: Maybe LevelView
   , motion :: Motion
   }
@@ -66,6 +74,8 @@ data Frame = Frame
   , levelNumber :: Int
   -- ^ Changes when a new level replaces the old one, but not when solids, crystals and
   -- checkpoints are added to the ends of the level's lists.
+  , picked :: Bool
+  -- ^ Whether the player has picked a map. Until then, only the rain shows.
   , eye :: Vec
   , view :: Quaternion
   , crystals :: [Vec]
@@ -108,12 +118,20 @@ setup colour canvas = do
   scene <- new "Scene" ()
   setField scene "background" =<< new "Color" [colour Bg]
   setField scene "fog" =<< new "Fog" (colour Bg, fogNear, fogFar)
+  camera <- new "PerspectiveCamera" (80 :: Double, 1 :: Double, 0.05 :: Double, fogFar)
+  rainfall <- makeRain (blend 0.5 (colour Blue) (colour Fg))
+  mapM_ (add scene) [camera, rainfall.drops]
+  time <- Miso.FFI.now
+  drawn <- newIORef Drawn{window = (0, 0), noisy = Nothing, props = Nothing, levelView = Nothing, motion = motionless (time / 1000)}
+  pure Scene3D{renderer, scene, camera, colour, rainfall, drawn}
+
+makeProps :: Scene3D -> IO Props
+makeProps Scene3D{scene, camera, colour} = do
   -- The ground of a light scheme would be brighter than white.
   let light = if colour Bg > colour Fg then 0.8 else 1 :: Double
   hemi <- new "HemisphereLight" (0xfbf1c7 :: Int, 0xa89984 :: Int, 2.6 * light)
   sun <- new "DirectionalLight" (0xfbf1c7 :: Int, 1.4 * light)
   place sun (Just still{at = V3 0.4 1 0.25})
-  camera <- new "PerspectiveCamera" (80 :: Double, 1 :: Double, 0.05 :: Double, fogFar)
   wand <- makeWand colour
   -- A unit open cylinder, stretched each frame.
   cylinder <- new "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
@@ -124,14 +142,10 @@ setup colour canvas = do
   checkpointWaves <- mapM (makeWave . colour) [Green, Aqua]
   leaf <- makeLeaf (colour Green)
   (sky, starPaint) <- makeStars (colour Fg)
-  rainfall <- makeRain (blend 0.5 (colour Blue) (colour Fg))
   add camera wand.held
-  mapM_ (add scene) ([hemi, sun, camera, beam, halo, rainfall.drops, leaf.blade, sky] ++ map fst (bhopWave : checkpointWaves))
-
+  mapM_ (add scene) ([hemi, sun, beam, halo, leaf.blade, sky] ++ map fst (bhopWave : checkpointWaves))
   paints <- makePaints colour
-  time <- Miso.FFI.now
-  drawn <- newIORef Drawn{window = (0, 0), noisy = Nothing, levelView = Nothing, motion = motionless (time / 1000)}
-  pure Scene3D{renderer, scene, camera, paints, wand, beam, halo, bhopWave, checkpointWaves, leaf, sky, starPaint, rainfall, drawn}
+  pure Props{paints, wand, beam, halo, bhopWave, checkpointWaves, leaf, sky, starPaint}
 
 -- | Frees the GPU's memory when the canvas is gone.
 close :: Scene3D -> IO ()
@@ -211,8 +225,8 @@ data LevelView = LevelView
 
 -- | The view of the frame's level: the one there is, with more for what was added to the
 -- level, or a new one for a new level.
-levelFor :: Scene3D -> Frame -> Maybe LevelView -> IO LevelView
-levelFor s f = \case
+levelFor :: Object -> Paints -> Frame -> Maybe LevelView -> IO LevelView
+levelFor scene paints f = \case
   Just v | v.shown == f.levelNumber -> do
     let added :: (Level -> [a]) -> [a]
         added things = drop (length (things v.built)) (things f.level)
@@ -227,7 +241,7 @@ levelFor s f = \case
     if null extra.solids && null extra.checkpoints
       then pure v
       else do
-        (group, more) <- buildLevel s.paints (length v.built.checkpoints) extra
+        (group, more) <- buildLevel paints (length v.built.checkpoints) extra
         add v.meshes group
         setGrain group f.noise
         pure
@@ -238,11 +252,11 @@ levelFor s f = \case
             , settled = Nothing
             }
   old -> do
-    (meshes, dissolves) <- buildLevel s.paints 0 f.level
-    add s.scene meshes
+    (meshes, dissolves) <- buildLevel paints 0 f.level
+    add scene meshes
     setGrain meshes f.noise
     -- Only now, so that three.js keeps the shaders that both use.
-    forM_ old $ \o -> call_ s.scene "remove" [o.meshes] >> dispose o.meshes
+    forM_ old $ \o -> call_ scene "remove" [o.meshes] >> dispose o.meshes
     pure
       LevelView
         { shown = f.levelNumber
@@ -667,29 +681,31 @@ rainFragment =
 
 -- | Sends the drops to the GPU that started to fall since the last frame, or all of them
 -- when that was in another level, somewhere else or without rain.
-drawRain :: Rain -> Bool -> Frame -> Motion -> Motion -> IO ()
-drawRain r newLevel f was now = do
+drawRain :: Rain -> Bool -> Frame -> Motion -> Double -> IO ()
+drawRain r newLevel f was time = do
   place r.drops (still <$ guard f.rain)
   when f.rain $ do
-    setField r.clock "value" now.time
+    setField r.clock "value" time
     forM_ [max (lastDrop + 1) (newest - dropCount + 1) .. newest] $ \i -> do
-      let (at, time, facing, random) = raindrop f.eye.y centre below i
+      let (at, hitTime, facing, random) = raindrop f.eye.y lowest centre below i
           slot = i `mod` dropCount
-      setVertex r.hits slot at time
+      setVertex r.hits slot at hitTime
       setVertex r.surfaces slot facing random
   where
     elsewhere = newLevel || not was.raining || norm (f.eye - was.lastEye) > 3
-    dropsAt time = floor (time * fromIntegral dropsPerSecond) :: Int
-    newest = dropsAt now.time
+    dropsAt t = floor (t * fromIntegral dropsPerSecond) :: Int
+    newest = dropsAt time
     lastDrop = if elsewhere then newest - dropCount else dropsAt was.time
     -- It takes about a second to come down to the player, who will be further by then.
-    centre = if elsewhere then f.eye else f.eye + horizontal (speedOf (now.time - was.time) was.lastEye f.eye)
-    below = [s.poly | s <- f.level.solids, near (.x) s.poly, near (.z) s.poly]
+    centre = if elsewhere then f.eye else f.eye + horizontal (speedOf (time - was.time) was.lastEye f.eye)
+    -- Without a map, it falls on a ground that doesn't show.
+    lowest = f.eye.y - (if f.picked then 40 else 1.6)
+    below = [s.poly | f.picked, s <- f.level.solids, near (.x) s.poly, near (.z) s.poly]
     near axis p = axis p.polyMin < axis centre + rainReach && axis p.polyMax > axis centre - rainReach
 
 -- | Where and when a drop hits, the way the surface faces there, and a random number.
-raindrop :: Double -> Vec -> [Poly] -> Int -> (Vec, Double, Vec, Double)
-raindrop eyeHeight centre below i = (V3 x ground z, started + (max ground eyeHeight + 10 - ground) / dropSpeed, facing, w)
+raindrop :: Double -> Double -> Vec -> [Poly] -> Int -> (Vec, Double, Vec, Double)
+raindrop eyeHeight lowest centre below i = (V3 x ground z, started + (max ground eyeHeight + 10 - ground) / dropSpeed, facing, w)
   where
     (u, g1) = uniformR (0, 1) (mkStdGen i)
     (v, g2) = uniformR (0, 2 * pi) g1
@@ -698,7 +714,7 @@ raindrop eyeHeight centre below i = (V3 x ground z, started + (max ground eyeHei
     away = rainReach * u ** 0.7 :: Double
     V3 x _ z = centre + away *^ V3 (cos v) 0 (sin v)
     started = fromIntegral i / fromIntegral dropsPerSecond
-    (ground, facing) = foldl' higher (eyeHeight - 40, up) (mapMaybe (topAt x z) below)
+    (ground, facing) = foldl' higher (lowest, up) (mapMaybe (topAt x z) below)
     higher a b = if fst b > fst a then b else a
 
 -- * Waves
@@ -757,7 +773,8 @@ wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
 -- 'wandLength'. The glow and the beam start at its @Tip@.
 makeWand :: (Role -> Colour) -> IO Wand
 makeWand colour = do
-  model <- jsg "wand"
+  -- 'await' is lazy.
+  model <- evaluate =<< await =<< jsg "wand"
   call_ model "removeFromParent" ()
   call_ model "updateMatrixWorld" [True]
   parts <- descendants model
@@ -1005,51 +1022,64 @@ draw s f = do
   window <- windowSize
   when (old.window /= window) $ resize s window
   when (old.noisy /= Just f.noise) $ setGrain s.scene f.noise
-  before <- levelFor s f old.levelView
   time <- (/ 1000) <$> Miso.FFI.now
-  let was = old.motion
-      motion = advance s.wand.tip time f was
-      lv = comeAndGo time (time - was.time) f before
-  writeIORef s.drawn Drawn{window, noisy = Just f.noise, levelView = Just lv, motion}
-
   place s.camera (Just still{at = f.eye, turn = f.view})
+  drawRain s.rainfall (f.picked && Just f.levelNumber /= ((.shown) <$> old.levelView)) f old.motion time
+  let now = old{window, noisy = Just f.noise}
+  writeIORef s.drawn
+    =<< if f.picked
+      then drawLevel s f time old now
+      else pure now{motion = old.motion{time, lastEye = f.eye, raining = f.rain}}
+  render s.renderer s.scene s.camera
+
+-- | Moves everything but the rain. Takes what the last frame drew, and that with this frame's
+-- window and noise.
+drawLevel :: Scene3D -> Frame -> Double -> Drawn -> Drawn -> IO Drawn
+drawLevel s f time old now = do
+  p <- maybe (makeProps s <* setGrain s.scene f.noise) pure old.props
+  before <- levelFor s.scene p.paints f old.levelView
+  let was = old.motion
+      motion = advance p.wand.tip time f was
+      lv = comeAndGo time (time - was.time) f before
+  when (isNothing old.props || old.window /= now.window) $ setField p.starPaint "size" (fromIntegral (snd now.window) / 500 :: Double)
   -- In the fog, so what is almost lost in it doesn't hide them.
-  place s.sky (Just still{at = f.eye, size = 95})
-  setOpacity s.starPaint time
+  place p.sky (Just still{at = f.eye, size = 95})
+  setOpacity p.starPaint time
   unless (isJust before.settled && before.settled == lv.settled) $ sequence_ (zipWith3 dissolve lv.dissolves before.presences lv.presences)
-  drawRain s.rainfall (Just f.levelNumber /= ((.shown) <$> old.levelView)) f was motion
   forM_ (listToMaybe (drop f.checkpoint f.level.checkpoints)) $ \c -> do
     let age = waveAge (checkpointSpeed * (time - snd lv.reached))
         run behind wave = runWave wave c.cpCentre (c.cpRadius * waveReach * (age - behind)) (age - behind)
         -- 'polygons' has 10 m to a texture unit.
         k = 5 / (c.cpRadius * waveReach * max 0.001 age)
-    setCoordinates (fst (s.paints.circles f.checkpoint)) k k 0.5 0.5
-    zipWithM_ run [0, 0.3] s.checkpointWaves
+    setCoordinates (fst (p.paints.circles f.checkpoint)) k k 0.5 0.5
+    zipWithM_ run [0, 0.3] p.checkpointWaves
   -- It keeps up with the player, who would outrun it.
   let (ground, bhopAge) = maybe (0, 1) (fmap waveAge) f.bhop
-  runWave s.bhopWave (withY ground f.eye) (6 * (1 - (1 - bhopAge) ^ (2 :: Int))) bhopAge
+  runWave p.bhopWave (withY ground f.eye) (6 * (1 - (1 - bhopAge) ^ (2 :: Int))) bhopAge
   -- The outline of an ellipsoid: tall from the side, round from above and below.
   let glowAt crystal = still{at = crystal, size = V3 1.9 (norm (V3 (2.5 * x) (1.9 * y) (2.5 * z))) (twinkle time)}
         where
           V3 x y z = normOr up (f.eye - crystal)
-  place s.halo (glowAt <$> aimedAt f)
-  place s.wand.held (Just still{at = wandBase, turn = motion.hand})
-  forM_ s.wand.glows $ \(sprite, paint, share) -> do
-    place sprite (still{at = s.wand.tip.point, size = V3 0.2 0.2 (twinkle time)} <$ guard (motion.glow > 0.01))
+  place p.halo (glowAt <$> aimedAt f)
+  place p.wand.held (Just still{at = wandBase, turn = motion.hand})
+  forM_ p.wand.glows $ \(sprite, paint, share) -> do
+    place sprite (still{at = p.wand.tip.point, size = V3 0.2 0.2 (twinkle time)} <$ guard (motion.glow > 0.01))
     setOpacity paint (share * motion.glow)
-  drawLeaf s.leaf f motion.leafNow
-  let start = onWand f motion.hand s.wand.tip.point
+  drawLeaf p.leaf f motion.leafNow
+  let start = onWand f motion.hand p.wand.tip.point
       beamTo end = still{at = start + 0.5 *^ way, turn = fromUnitVectors up (normalize way), size = V3 0.035 (norm way) 0.035}
         where
           way = end - start
-  place s.beam (beamTo <$> f.beamed)
-  render s.renderer s.scene s.camera
+  place p.beam (beamTo <$> f.beamed)
+  pure now{props = Just p, levelView = Just lv, motion}
 
 -- | Draws the first frame, without the wand and zoomed in, as the data URL of a WebP image.
 picture :: Scene3D -> Frame -> IO MisoString
 picture s f = do
-  call_ s.camera "clear" ()
   setField s.camera "zoom" (2 :: Double)
+  -- This makes the wand.
+  draw s f
+  call_ s.camera "clear" ()
   draw s f
   fromJSValUnchecked =<< call (s.renderer ! "domElement") "toDataURL" ("image/webp" :: MisoString, 0.9 :: Double)
 
@@ -1058,4 +1088,3 @@ resize s (w, h) = do
   call_ s.renderer "setSize" (w, h)
   setField s.camera "aspect" (fromIntegral w / fromIntegral h :: Double)
   call_ s.camera "updateProjectionMatrix" ()
-  setField s.starPaint "size" (fromIntegral h / 500 :: Double)

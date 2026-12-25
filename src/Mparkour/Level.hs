@@ -9,6 +9,7 @@ module Mparkour.Level (
   addUses,
   GaCurve (..),
   defaultGaCurve,
+  emptyLevel,
   OrbKind (..),
   Orb (..),
   Level (..),
@@ -90,6 +91,21 @@ data Level = Level
   , killZones :: [Solid]
   , gaCurve :: GaCurve
   }
+
+-- | One with nothing in it.
+emptyLevel :: Level
+emptyLevel =
+  Level
+    { levelName = ""
+    , description = ""
+    , difficulty = Nothing
+    , solids = []
+    , crystals = []
+    , checkpoints = []
+    , orbs = []
+    , killZones = []
+    , gaCurve = defaultGaCurve
+    }
 
 -- | The Mercy parkour community's scale (https://mercyparkour.codes/extras).
 data Difficulty

@@ -4,10 +4,20 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>mparkour</title>
+    <!-- What the menu needs, all at once instead of one after another. -->
+    <link rel="preload" href="mparkour.wasm" as="fetch" type="application/wasm" crossorigin />
+    <link rel="preload" href="fonts/google-sans.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="modulepreload" href="vendor/three/three.module.js" />
+    <link rel="modulepreload" href="vendor/three/three.core.js" />
+    <link rel="modulepreload" href="vendor/browser_wasi_shim/index.js" />
+    <link rel="modulepreload" href="ghc_wasm_jsffi.js" />
     <style>
       /* Until the game sets the colours of the colorscheme (src/Mparkour/Scheme.hs). */
       :root { --bg: #2d353b; --fg: #d3c6aa; }
-      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); font: 15px/1.4 ui-monospace, "JetBrains Mono", monospace; color: var(--fg); -webkit-user-select: none; user-select: none; }
+      /* The menu's unit, so that it fills a big window like a small one. */
+      :root { font-size: max(10px, min(100vw / 144, 100vh / 81)); }
+      @font-face { font-family: "Google Sans"; src: url("fonts/google-sans.woff2"); font-weight: 400 700; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); font: 15px/1.4 "Google Sans", sans-serif; font-variant-numeric: tabular-nums; color: var(--fg); -webkit-user-select: none; user-select: none; }
       #view { touch-action: none; position: fixed; inset: 0; display: block; }
       [hidden] { display: none !important; }
       .hud > div, .menu { position: fixed; text-shadow: 0 1px 2px var(--bg); }
@@ -25,51 +35,56 @@
       .hint { bottom: 18px; left: 50%; transform: translateX(-50%); max-width: 64ch; text-align: center; background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 6px 12px; }
       .orbnotice { top: 25%; left: 50%; transform: translate(-50%, -50%); font-size: 26px; font-weight: 700; color: var(--purple); background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 8px 18px; }
       .maperror { top: 64px; left: 50%; transform: translateX(-50%); max-width: 80ch; background: color-mix(in srgb, var(--bg) 91%, transparent); border: 1px solid var(--red); color: var(--red); padding: 6px 12px; white-space: pre-wrap; z-index: 2; }
-      .menu { inset: 0; z-index: 1; --side: max(24px, (100vw - 1160px) / 2); --top: clamp(24px, 14vh, 140px); display: grid; grid-template: 100% / 150px 1fr; padding-left: var(--side); background: color-mix(in srgb, var(--bg) 93%, transparent); color: var(--fg4); text-shadow: none !important; }
+      .menu { inset: 0; z-index: 1; --side: max(2.4rem, (100vw - 116rem) / 2); --top: clamp(2.4rem, 14vh, 14rem); display: grid; grid-template: 100% / 15rem 1fr; padding-left: var(--side); background: color-mix(in srgb, var(--bg) 93%, transparent); color: var(--fg4); font-size: 1.5rem; text-shadow: none !important; -webkit-user-select: text; user-select: text; }
+      /* With only the rain behind it. */
+      .menu.rainy { background: color-mix(in srgb, var(--bg) 60%, transparent); }
       .menu:not([hidden]) ~ .hud > :not(.maperror) { display: none; }
       /* The pages scroll, each on its own. Nothing in them moves when what they show changes. */
-      .page { overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--bg3) transparent; padding: var(--top) var(--side) 24px 0; }
+      .page { overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--bg3) transparent; padding: var(--top) var(--side) 2.4rem 0; }
       .menu button { font: inherit; text-align: left; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
       .menu button:is(:hover, :focus-visible), .menu .picked { color: var(--yellow); outline: none; }
       .menu h2 { margin: 0; font-size: inherit; color: var(--fg); }
-      .nav { display: flex; flex-direction: column; align-items: start; gap: 14px; padding-top: var(--top); font-size: 18px; line-height: 21px; }
+      .nav { display: flex; flex-direction: column; align-items: start; gap: 1.4rem; padding-top: var(--top); font-size: 1.8rem; line-height: 2.1rem; }
       .nav button:where(:first-child) { color: var(--fg); }
-      .selection { display: grid; grid-template-columns: 1fr 220px; gap: 32px; align-items: start; }
-      .maps { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 24px; }
+      .selection { display: grid; grid-template-columns: 1fr 22rem; gap: 3.2rem; align-items: start; }
+      .maps { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 2.4rem; }
       .map { position: relative; }
       .map .start { width: 100%; }
       .map .info { position: absolute; right: 0; bottom: 0; }
-      .map img { display: block; width: 100%; aspect-ratio: 16 / 9; margin-bottom: 8px; }
+      .map img { display: block; width: 100%; aspect-ratio: 16 / 9; margin-bottom: 0.8rem; }
       .map .start:is(:hover, :focus-visible) img { filter: brightness(1.2); }
       .completed { color: var(--green); }
-      .details { grid-area: 1 / 2; position: sticky; top: 0; display: grid; gap: 10px; }
-      .details .past { max-height: 40vh; overflow-y: auto; scrollbar-width: thin; font-size: 13px; white-space: pre-wrap; }
-      .row { display: grid; align-items: start; grid-template-columns: 26ch 1fr; padding-bottom: 10px; }
-      .controls { display: flex; min-height: 21px; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--fg); }
-      .controls :is(button, .fixed) { padding: 0 8px; background: var(--bg1); }
+      .details { grid-area: 1 / 2; position: sticky; top: 0; display: grid; gap: 1rem; }
+      .graph { position: relative; display: flex; aspect-ratio: 220 / 60; max-width: 22rem; margin-bottom: 2.6rem; background: var(--bg1); }
+      .graph svg { position: absolute; pointer-events: none; fill: none; stroke: var(--fg4); stroke-width: 1.5; stroke-linecap: round; }
+      .graph div { flex: 1; }
+      .graph div:hover { background: var(--bg2); }
+      .graph div:hover::after { content: attr(data-run); position: absolute; top: calc(100% + 0.5rem); left: 0; white-space: nowrap; }
+      .row { display: grid; align-items: start; grid-template-columns: 26ch 1fr; padding-bottom: 1rem; }
+      .controls { display: flex; min-height: 2.1rem; flex-wrap: wrap; align-items: center; gap: 0.8rem; color: var(--fg); }
+      .controls :is(button, .fixed) { padding: 0 0.8rem; background: var(--bg1); }
       .controls .add { background: none; color: var(--fg4); }
       .controls .shared, .note { color: var(--orange); }
-      .head { display: flex; gap: 24px; padding: 18px 0 10px; }
-      .foot { display: flex; gap: 24px; padding-top: 18px; }
+      .head { display: flex; gap: 2.4rem; padding: 1.8rem 0 1rem; }
+      .foot { display: flex; gap: 2.4rem; padding-top: 1.8rem; }
       .menu .key:hover, .menu .reset:hover, .menu .danger { color: var(--red); }
-      .controls label { flex: 0 0 20ch; display: flex; align-items: center; gap: 8px; }
-      .capture { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: var(--bg); font-size: 22px; }
-      .menu input { appearance: none; margin: 0; background: var(--bg3); }
-      .menu input[type="range"] { width: 160px; height: 4px; }
-      .menu input::-webkit-slider-thumb { appearance: none; width: 8px; height: 18px; background: var(--yellow); }
-      .menu input::-moz-range-thumb { width: 8px; height: 18px; border: none; border-radius: 0; background: var(--yellow); }
-      .menu input[type="checkbox"] { width: 16px; height: 16px; }
+      .controls label { flex: 0 0 20ch; display: flex; align-items: center; gap: 0.8rem; }
+      .capture { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: var(--bg); font-size: 2.2rem; }
+      .menu input { appearance: none; margin: 0; background: var(--bg3); cursor: pointer; }
+      .menu input[type="range"] { width: 16rem; height: 1.8rem; background: linear-gradient(var(--bg3), var(--bg3)) center / 100% 0.4rem no-repeat; }
+      .menu input::-webkit-slider-thumb { appearance: none; width: 0.8rem; height: 1.8rem; background: var(--yellow); }
+      .menu input::-moz-range-thumb { width: 0.8rem; height: 1.8rem; border: none; border-radius: 0; background: var(--yellow); }
+      .menu input[type="checkbox"] { width: 1.6rem; height: 1.6rem; }
       .menu input[type="checkbox"]:checked { background: var(--yellow); }
-      .menu input[type="color"] { width: 28px; height: 18px; padding: 0; border: none; cursor: pointer; }
+      .menu input[type="color"] { width: 2.8rem; height: 1.8rem; padding: 0; border: none; }
       .menu input::-webkit-color-swatch-wrapper { padding: 0; } .menu input::-webkit-color-swatch { border: none; border-radius: 0; } .menu input::-moz-color-swatch { border: none; border-radius: 0; }
-      @media (max-width: 900px) { .menu { --top: 24px; grid-template-columns: 120px 1fr; } .row { grid-template-columns: 20ch 1fr; } }
+      @media (max-width: 900px) { .menu { --top: 2.4rem; grid-template-columns: 12rem 1fr; } .row { grid-template-columns: 20ch 1fr; } }
       /* An upright phone has the page below the buttons, and the details above the maps. */
       @media (max-width: 600px) {
         .menu { grid-template: auto minmax(0, 1fr) / 1fr; }
-        .nav { flex-flow: wrap; gap: 8px 14px; }
+        .nav { flex-flow: wrap; gap: 0.8rem 1.4rem; }
         .selection { grid-template-columns: 1fr; }
-        .details { grid-area: auto; height: min(150px, 25vh); overflow-y: auto; background: var(--bg); z-index: 1; }
-        .details .past { max-height: none; }
+        .details { grid-area: auto; align-content: start; height: min(26rem, 34vh); overflow-y: auto; background: var(--bg); z-index: 1; }
         .row { grid-template-columns: 14ch 1fr; }
       }
       .touch { display: grid; inset: auto 12px 12px; grid: repeat(2, 64px) / 136px 1fr repeat(3, 64px); gap: 8px; pointer-events: none; }
@@ -86,19 +101,15 @@
     <script type="module">
       // app/Three.hs (the game's three.js types) uses the global THREE.
       import * as THREE from "three";
-      import { GLTFLoader } from "./vendor/three/addons/loaders/GLTFLoader.js";
       import { WASI, OpenFile, File, ConsoleStdout } from "./vendor/browser_wasi_shim/index.js";
       import jsffi from "./ghc_wasm_jsffi.js";
 
       globalThis.THREE = THREE;
-      // For app/Render.hs. A game without its wand still works.
-      const wand = new GLTFLoader()
-        .loadAsync("models/wand.glb")
-        .then((model) => model.scene)
-        .catch((e) => {
-          console.error(e);
-          return new THREE.Group();
-        });
+      // For app/Render.hs, which needs it for the first map. A game without its wand still works.
+      const loadWand = async () => {
+        const { GLTFLoader } = await import("./vendor/three/addons/loaders/GLTFLoader.js");
+        return (await new GLTFLoader().loadAsync("models/wand.glb")).scene;
+      };
 
       // Standard GHC wasm JSFFI loader; `start` is the game's `main`.
       const stdio = [new OpenFile(new File([])), ConsoleStdout.lineBuffered(console.log), ConsoleStdout.lineBuffered(console.error)];
@@ -110,7 +121,10 @@
       });
       Object.assign(exports, instance.exports);
       wasi.initialize(instance);
-      globalThis.wand = await wand;
+      globalThis.wand = loadWand().catch((e) => {
+        console.error(e);
+        return new THREE.Group();
+      });
       await instance.exports.start();
     </script>
   </body>
