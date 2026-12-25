@@ -313,13 +313,18 @@ Still open:
 
 ### 11.1 Presentation [USER]
 
-- Settings: a page of the menu, with mouse sensitivity, frame timing, volume, noise effects
-  (off by default), rain (on by default), the colorscheme and the key bindings. Every action takes any
-  number of bindings, each a key, a mouse button, or several held together.
+- Menu: clean and minimal, without a title or outlines. Its buttons (play, infinite mode, controls and settings)
+  stay in a column beside the page they open, and nothing moves or changes size when a page shows something else.
+- Controls: one page lists every action with its keys, and changes them. [USER] Every action takes
+  any number of bindings, each a key, a mouse button, or several held together. Look sensitivity and toggling GA
+  are there too. The controls and the settings each have a button that resets that page to its defaults. [USER]
+- Settings: volume, frame timing, noise effects (off by default), rain (on by default), the colorscheme and the
+  GA curve.
 - Maps: Play opens the map selection, a grid that has room for many maps. Each shows a preview picture that
-  the build draws, its title, difficulty and whether it has been completed. Clicking a map plays it. Its
-  Details button opens a sidebar beside the maps with the description, the best time and the times of past
-  completed runs. The difficulties are those of https://mercyparkour.codes/extras.
+  the build draws, its title, difficulty and whether it has been completed. Clicking a map plays it. The
+  tutorial is always the first one, then the easiest. [USER] Beside the
+  maps are the description, the best time and the times of past completed runs of one of them, which its Details
+  button picks. The difficulties are those of https://mercyparkour.codes/extras.
 - Look: a grid on the ground, all in the colours of one colorscheme. Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
