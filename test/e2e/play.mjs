@@ -123,7 +123,7 @@ async function bindGa(page) {
   await page.keyboard.press("KeyG");
   await page.waitForSelector(".capture", { state: "detached" });
   await page.reload();
-  await row.waitFor({ timeout: 30_000 });
+  await page.click("button:text-is('Controls')", { timeout: 30_000 });
   const keys = await row.locator(".key").allTextContents();
   // The rain has been drawn behind the menu until here. It takes software WebGL too long
   // to draw it in every frame of the runs.
@@ -272,11 +272,13 @@ async function main() {
 
     await page.clock.install();
     await page.goto(url);
+    await page.locator(".map").first().waitFor({ timeout: 30_000 });
+    console.log("ok: the menu opens on the map selection");
     if (await bindGa(page)) console.log("ok: the controls bind a key and remember it");
     else fail("binding a key in the controls doesn't stick");
     await page.click("button:text-is('Play')", { timeout: 30_000 });
     const card = page.locator(".map").first();
-    if (/^TutorialEasy/.test(await card.textContent())) console.log("ok: Play opens the map selection");
+    if (/^TutorialEasy/.test(await card.textContent())) console.log("ok: the map selection shows the tutorial first");
     else fail("the map selection doesn't show the tutorial first, as easy and not completed");
     await card.locator(".start").click();
     const started = await page
