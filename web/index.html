@@ -18,10 +18,6 @@
       .cooldown #gafill { background: var(--fg4); }
       .charge #gafill { background: var(--orange); }
       .gaunlimited { left: calc(50% + 40px); top: 50%; margin-top: -11px; font-size: 18px; color: var(--yellow); }
-      .tuning { max-width: 560px; color: var(--fg4); }
-      .tuning summary { cursor: pointer; color: var(--fg); }
-      .tuning .settings { margin: 8px 0; }
-      .tuning pre { background: var(--bg1); border: 1px solid var(--bg2); padding: 6px 10px; user-select: text; color: var(--fg); }
       .status { top: 12px; right: 16px; text-align: right; color: var(--fg4); }
       .score { font-size: 40px; line-height: 1; font-weight: 700; color: var(--yellow); }
       .frames { margin-top: 6px; font-size: 12px; }
@@ -29,54 +25,53 @@
       .hint { bottom: 18px; left: 50%; transform: translateX(-50%); max-width: 64ch; text-align: center; background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 6px 12px; }
       .orbnotice { top: 25%; left: 50%; transform: translate(-50%, -50%); font-size: 26px; font-weight: 700; color: var(--purple); background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 8px 18px; }
       .maperror { top: 64px; left: 50%; transform: translateX(-50%); max-width: 80ch; background: color-mix(in srgb, var(--bg) 91%, transparent); border: 1px solid var(--red); color: var(--red); padding: 6px 12px; white-space: pre-wrap; z-index: 2; }
-      .menu { inset: 0; z-index: 1; overflow-y: auto; background: color-mix(in srgb, var(--bg) 91%, transparent); display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 16px 0; box-sizing: border-box; text-shadow: none !important; }
-      .buttons { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-      .menu h1 { margin: 0; font-size: 48px; letter-spacing: 2px; color: var(--yellow); }
-      .menu button { font: inherit; color: var(--fg); background: var(--bg1); border: 1px solid var(--bg3); padding: 6px 14px; cursor: pointer; }
-      .menu button:hover { background: var(--bg2); }
-      .menu button.play { font-size: 22px; padding: 10px 28px; background: var(--green); color: var(--bg); border: none; font-weight: 700; }
-      .menu td { padding: 2px 10px; } .menu td:first-child { text-align: right; font-weight: 700; color: var(--aqua); }
-      .panel { width: min(560px, calc(100% - 32px)); padding: 16px 24px; box-sizing: border-box; background: var(--bg); border: 1px solid var(--bg2); }
-      .panel h1 { font-size: 24px; letter-spacing: 0; } .panel h2 { margin: 0; font-size: 18px; color: var(--yellow); }
-      .panel p, .panel .note { margin: 0; font-size: 13px; color: var(--fg4); }
-      .panel button { padding: 3px 12px; }
-      .panel .head, .panel .foot { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
-      .panel .keys .head { margin-top: 12px; }
-      .panel .head button { margin-left: auto; } .panel .foot { justify-content: flex-end; }
-      .panel .row { display: grid; grid-template-columns: 19ch 1fr; padding: 5px 0; border-top: 1px solid var(--bg1); }
-      .panel .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-      .panel .row button { padding: 1px 8px; font-size: 13px; }
-      .panel .add { background: none; color: var(--fg4); }
-      .panel .shared, .panel p { border-color: var(--orange); color: var(--orange); }
-      .panel .reset, .panel .key:hover { background: none; border-color: var(--red); color: var(--red); }
-      .menu button.picked { background: var(--yellow); color: var(--bg); }
-      .panel label { flex: 0 0 20ch; display: flex; align-items: center; gap: 6px; font-size: 13px; }
-      .panel .danger { background: var(--red); color: var(--bg); font-weight: 700; }
-      .wide { width: min(1100px, calc(100% - 32px)); }
-      .selection { display: flex; flex-direction: row-reverse; gap: 20px; align-items: start; padding: 8px 0; }
-      .maps { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
+      .menu { inset: 0; z-index: 1; --side: max(24px, (100vw - 1160px) / 2); --top: clamp(24px, 14vh, 140px); display: grid; grid-template: 100% / 150px 1fr; padding-left: var(--side); background: color-mix(in srgb, var(--bg) 93%, transparent); color: var(--fg4); text-shadow: none !important; }
+      .menu:not([hidden]) ~ .hud > :not(.maperror) { display: none; }
+      /* The pages scroll, each on its own. Nothing in them moves when what they show changes. */
+      .page { overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--bg3) transparent; padding: var(--top) var(--side) 24px 0; }
+      .menu button { font: inherit; text-align: left; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
+      .menu button:is(:hover, :focus-visible), .menu .picked { color: var(--yellow); outline: none; }
+      .menu h2 { margin: 0; font-size: inherit; color: var(--fg); }
+      .nav { display: flex; flex-direction: column; align-items: start; gap: 14px; padding-top: var(--top); font-size: 18px; line-height: 21px; }
+      .nav button:where(:first-child) { color: var(--fg); }
+      .selection { display: grid; grid-template-columns: 1fr 220px; gap: 32px; align-items: start; }
+      .maps { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 24px; }
       .map { position: relative; }
-      .map .start { width: 100%; height: 100%; padding: 0 0 6px; text-align: left; }
-      .map .info { position: absolute; top: 6px; right: 6px; padding: 1px 8px; font-size: 13px; }
-      .map h2, .map .difficulty { margin: 4px 10px 0; font-size: 15px; }
-      .map img { display: block; width: 100%; aspect-ratio: 16 / 9; }
-      .difficulty { display: flex; flex-wrap: wrap; justify-content: space-between; color: var(--aqua); }
+      .map .start { width: 100%; }
+      .map .info { position: absolute; right: 0; bottom: 0; }
+      .map img { display: block; width: 100%; aspect-ratio: 16 / 9; margin-bottom: 8px; }
+      .map .start:is(:hover, :focus-visible) img { filter: brightness(1.2); }
       .completed { color: var(--green); }
-      .details:empty { display: none; }
-      .details { flex: 0 0 max(200px, 28%); position: sticky; top: 0; display: grid; gap: 8px; }
-      .details .past { max-height: 40vh; overflow-y: auto; font-size: 13px; color: var(--fg4); }
-      /* On an upright phone the details are above the maps, and stay there. */
-      @media (max-width: 600px) { .selection { flex-direction: column; align-items: stretch; } .details { padding-bottom: 8px; background: var(--bg); } .details .past { max-height: 3em; } }
-      .capture { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: color-mix(in srgb, var(--bg) 94%, transparent); font-size: 22px; }
-      .settings { display: grid; grid-template-columns: auto auto; gap: 8px 12px; align-items: center; }
+      .details { grid-area: 1 / 2; position: sticky; top: 0; display: grid; gap: 10px; }
+      .details .past { max-height: 40vh; overflow-y: auto; scrollbar-width: thin; font-size: 13px; white-space: pre-wrap; }
+      .row { display: grid; align-items: start; grid-template-columns: 26ch 1fr; padding-bottom: 10px; }
+      .controls { display: flex; min-height: 21px; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--fg); }
+      .controls :is(button, .fixed) { padding: 0 8px; background: var(--bg1); }
+      .controls .add { background: none; color: var(--fg4); }
+      .controls .shared, .note { color: var(--orange); }
+      .head { display: flex; gap: 24px; padding: 18px 0 10px; }
+      .foot { display: flex; gap: 24px; padding-top: 18px; }
+      .menu .key:hover, .menu .reset:hover, .menu .danger { color: var(--red); }
+      .controls label { flex: 0 0 20ch; display: flex; align-items: center; gap: 8px; }
+      .capture { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: var(--bg); font-size: 22px; }
       .menu input { appearance: none; margin: 0; background: var(--bg3); }
       .menu input[type="range"] { width: 160px; height: 4px; }
       .menu input::-webkit-slider-thumb { appearance: none; width: 8px; height: 18px; background: var(--yellow); }
       .menu input::-moz-range-thumb { width: 8px; height: 18px; border: none; border-radius: 0; background: var(--yellow); }
-      .menu input[type="checkbox"] { width: 16px; height: 16px; border: 1px solid var(--fg4); background: none; }
-      .menu input[type="checkbox"]:checked { background: var(--yellow); box-shadow: inset 0 0 0 2px var(--bg); }
-      .menu input[type="color"] { width: 28px; height: 18px; padding: 0; border: 1px solid var(--fg4); cursor: pointer; }
+      .menu input[type="checkbox"] { width: 16px; height: 16px; }
+      .menu input[type="checkbox"]:checked { background: var(--yellow); }
+      .menu input[type="color"] { width: 28px; height: 18px; padding: 0; border: none; cursor: pointer; }
       .menu input::-webkit-color-swatch-wrapper { padding: 0; } .menu input::-webkit-color-swatch { border: none; border-radius: 0; } .menu input::-moz-color-swatch { border: none; border-radius: 0; }
+      @media (max-width: 900px) { .menu { --top: 24px; grid-template-columns: 120px 1fr; } .row { grid-template-columns: 20ch 1fr; } }
+      /* An upright phone has the page below the buttons, and the details above the maps. */
+      @media (max-width: 600px) {
+        .menu { grid-template: auto minmax(0, 1fr) / 1fr; }
+        .nav { flex-flow: wrap; gap: 8px 14px; }
+        .selection { grid-template-columns: 1fr; }
+        .details { grid-area: auto; height: min(150px, 25vh); overflow-y: auto; background: var(--bg); z-index: 1; }
+        .details .past { max-height: none; }
+        .row { grid-template-columns: 14ch 1fr; }
+      }
       .touch { display: grid; inset: auto 12px 12px; grid: repeat(2, 64px) / 136px 1fr repeat(3, 64px); gap: 8px; pointer-events: none; }
       .touch button { touch-action: none; pointer-events: auto; font: inherit; font-size: 13px; padding: 0; color: var(--fg); background: color-mix(in srgb, var(--bg) 56%, transparent); border: 1px solid var(--fg4); }
       #pause { position: fixed; top: 12px; left: 12px; width: 40px; height: 40px; font-size: 20px; }

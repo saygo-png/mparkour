@@ -13,7 +13,7 @@ import Control.Monad (guard)
 import Data.List (delete, find, (!?))
 import Data.List.NonEmpty (nonEmpty)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import FrameStats qualified
 import Input (Raw)
 import Miso (DOMRef, View, text)
@@ -32,7 +32,7 @@ import Mparkour.Math
 import Mparkour.Scheme
 import Mparkour.Sim
 import Render (Scene3D)
-import Storage (Options (..), Switch (..), defaultOptions, schemeOf, switches)
+import Storage (Options (..), Switch (..), defaultOptions, gaSwitch, schemeOf, switches)
 import Text.Read (readMaybe)
 import Web qualified
 
@@ -68,34 +68,57 @@ open page = Change (\m -> m{page})
 setOption :: (Options -> Options) -> Msg
 setOption f = Change (\m -> m{options = f m.options})
 
+-- | Everything on the controls page back to its default.
+resetControls :: Model -> Model
+resetControls m = m{page = Controls, options = m.options{sensitivity = d.sensitivity, toggleGa = d.toggleGa, bindings = d.bindings}}
+  where
+    d = defaultOptions m.phone
+
 -- | Everything on the settings page back to its default, but for the player's own schemes.
 resetSettings :: Model -> Model
-resetSettings m = m{page = Settings, options = (defaultOptions m.phone){curve = m.options.curve, ownSchemes = m.options.ownSchemes}}
+resetSettings m = m{page = Settings, options = (defaultOptions m.phone){ownSchemes = o.ownSchemes, sensitivity = o.sensitivity, toggleGa = o.toggleGa, bindings = o.bindings}}
+  where
+    o = m.options
 
--- | The page of the menu that is open, without what is open on it.
-shownPage :: Model -> Maybe Page
-shownPage m = case m.page of
-  _ | m.playing -> Nothing
-  Starting -> Nothing
-  MainMenu -> Just MainMenu
-  Maps _ -> Just (Maps Nothing)
-  _settings -> Just Settings
+-- | The page of the menu that is open, without what is open on it, and whether there is a run
+-- to resume.
+shownPage :: Model -> Maybe (Page, Bool)
+shownPage m =
+  (,m.simClock > 0) <$> case m.page of
+    _ | m.playing -> Nothing
+    Starting -> Nothing
+    Controls -> Just Controls
+    Maps _ -> Just (Maps Nothing)
+    Rebinding _ -> Just Controls
+    ConfirmReset page -> Just page
+    Settings -> Just Settings
 
 -- | Everything. The menu's pages stay, hidden, so that opening one is fast.
-viewPage :: Put c -> Maybe Page -> View c () m Msg
+viewPage :: Put c -> Maybe (Page, Bool) -> View c () m Msg
 viewPage put shown =
-  box "game" $
-    [div_ [hidden_ (shown /= Just page)] [content] | (page, content) <- pages]
-      ++ [ -- With a key, so that another scheme gets a new canvas with a new scene.
-           put "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [canvas_ [id_ "view", Miso.key_ (ms (show scheme)), Miso.onCreatedWith (NewCanvas scheme)] []])
-         , put "hud" hudOf hud
-         ]
+  box
+    "game"
+    [ div_ [class_ "menu", hidden_ (isNothing shown)] $
+        navigation shown : [div_ [class_ "page", hidden_ (fmap fst shown /= Just page)] [content] | (page, content) <- pages]
+    , -- With a key, so that another scheme gets a new canvas with a new scene.
+      put "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [canvas_ [id_ "view", Miso.key_ (ms (show scheme)), Miso.onCreatedWith (NewCanvas scheme)] []])
+    , put "hud" hudOf hud
+    ]
   where
     pages =
       [ (Maps Nothing, mapSelection put)
-      , (Settings, put "settings" (.page) (settings put))
-      , (MainMenu, put "menu" (\m -> (m.simClock > 0, isJust m.infinite, m.bestScore, m.options.toggleGa, m.options.bindings)) (menu put))
+      , (Settings, settings put)
+      , (Controls, controls put)
       ]
+
+-- | The menu's buttons, beside each of its pages.
+navigation :: Maybe (Page, Bool) -> View c () m Msg
+navigation shown =
+  box "nav" $
+    (if any snd shown then [button "" (Play id) "Resume", to (Maps Nothing) "Maps"] else [to (Maps Nothing) "Play"])
+      ++ [button "" (Play startInfinite) "Infinite", to Controls "Controls", to Settings "Settings"]
+  where
+    to page = button (if fmap fst shown == Just page then "picked" else "") (open page)
 
 -- | Shows what changes in almost every frame, without miso: 'hud' leaves these empty.
 showLive :: Model -> IO ()
@@ -114,10 +137,6 @@ box class' = div_ [class_ class']
 
 line :: MisoString -> View c () m Msg
 line content = div_ [] [text content]
-
--- | A page of the menu in a panel, with a way back.
-panel :: MisoString -> MisoString -> [View c () m Msg] -> View c () m Msg
-panel class' title content = box "menu" [box class' (box "head" [h1_ [] [text title], button "back" (open MainMenu) "Back"] : content)]
 
 -- | Only for touch screens. "Input" reads the commands from the ids.
 touchButtons :: View c () m Msg
@@ -214,127 +233,75 @@ clock s = show minutes <> ":" <> twoDigits seconds <> "." <> twoDigits hundredth
     (minutes, seconds) = wholeSeconds `quotRem` 60
     twoDigits n = [c | n < 10, c <- "0"] <> show n
 
--- | Takes whether a map or the infinite mode was started, the best infinite run, and two options.
-menu :: Put c -> (Bool, Bool, Int, Bool, Bindings) -> View c () m Msg
-menu put (started, infinite, bestScore, toggleGa, bindings) =
-  box
-    "menu"
-    [ h1_ [] [text "mparkour"]
-    , p_ [] [text "Reach every checkpoint. Touching the ground outside a checkpoint will reset you."]
-    , box "buttons" $
-        (if started then [button "play" (Play id) "Resume", button "" maps "Maps"] else [button "play" maps "Play"])
-          ++ [button "" (Play startInfinite) "Infinite mode" | not infinite]
-          ++ [button "" (open Settings) "Settings"]
-    , box
-        "controls"
-        [ table_
-            []
-            [ tr_ [] [td_ [] [text k], td_ [] [text v]]
-            | (k, v) <-
-                [ ("Mouse", "Look")
-                , (Miso.String.unwords (map ((`keysFor` bindings) . Act) [Forward, StrafeLeft, Back, StrafeRight]), "Move")
-                , (keysFor (Act GA) bindings <> (if toggleGa then "" else " (hold)"), "fly to the crystal. This is called GA")
-                , (keysFor (Act Jump) bindings, "Jump. Hold in the air to glide. in GA: slingshot where you are looking. ")
-                , (keysFor (Act Crouch) bindings, "Crouch. in GA: superjump")
-                , (keysFor (Act Beam) bindings, "Beam the crystal to keep it targeted without sight for 1.5s")
-                , (keysFor BackToCheckpoint bindings, "Reset to the last checkpoint")
-                , (keysFor RestartRun bindings, "Restart the whole run")
-                , ("Esc", "Pause")
-                ]
-            ]
-        ]
-    , p_ [] [text ("Best infinite run: " <> ms (checkpointCount bestScore) <> ".") | bestScore > 0]
-    , put "tuning" (.options.curve) tuning
-    ]
-  where
-    maps = open (Maps Nothing)
-
--- | The maps to choose from, and beside them the details of one: another page of the menu.
+-- | The maps to choose from, and beside them the details of one.
 mapSelection :: Put c -> View c () m Msg
 mapSelection put =
-  panel
-    "panel wide"
-    "Maps"
-    [ box
-        "selection"
-        [ put "details" (\m -> (`Map.lookup` m.maps) =<< details m) mapDetails
-        , put "maps" (\m -> (details m, mapsInOrder m)) (\(selected, maps) -> box "maps" (map (mapTile selected) maps))
-        ]
+  box
+    "selection"
+    [ put "details" (\m -> Map.lookup (selectedMap m) m.maps) mapDetails
+    , put "maps" (\m -> (selectedMap m, mapsInOrder (Map.elems m.maps))) (\(selected, maps) -> box "maps" (map (mapTile selected) maps))
     ]
 
-mapTile :: Maybe MisoString -> GameMap -> View c () m Msg
+mapTile :: MisoString -> GameMap -> View c () m Msg
 mapTile selected g =
   box
     "map"
-    [ button_ [class_ "start", onClick (Play (playMap g.file))] [img_ [src_ g.picture], h2_ [] [text (ms g.mapLevel.levelName)], difficultyRow g]
-    , button (if isOpen then "info picked" else "info") (open (Maps (if isOpen then Nothing else Just g.file))) "Details"
+    [ button_ [class_ "start", onClick (Play (playMap g.file))] [img_ [src_ g.picture], h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g]
+    , button (if selected == g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"
     ]
-  where
-    isOpen = selected == Just g.file
 
--- | The file name of the map whose details are open.
-details :: Model -> Maybe MisoString
-details m = case m.page of
-  Maps selected -> selected
-  _other -> Nothing
+-- | The file name of the map whose details are shown: the one being played, until the player
+-- asks for another.
+selectedMap :: Model -> MisoString
+selectedMap m = case m.page of
+  Maps (Just file) -> file
+  _other -> m.mapName
 
 mapDetails :: Maybe GameMap -> View c () m Msg
 mapDetails selected =
   box "details" $
     concat
-      [ [ h2_ [] [text (ms g.mapLevel.levelName)]
-        , difficultyRow g
-        , line (ms g.mapLevel.description)
-        ]
-          ++ [line ("Best time: " <> ms (clock (minimum runs))) | Just runs <- [nonEmpty g.runs]]
-          ++ [box "past" [text ("Past runs: " <> Miso.String.intercalate ", " (map (ms . clock) g.runs))] | not (null g.runs)]
+      [ [h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g, line (ms g.mapLevel.description)]
+          ++ concat [[line ("Best time " <> ms (clock (minimum runs))), box "past" [text (Miso.String.intercalate "   " (map (ms . clock) g.runs))]] | Just runs <- [nonEmpty g.runs]]
       | Just g <- [selected]
       ]
 
-difficultyRow :: GameMap -> View c () m Msg
-difficultyRow g =
-  box "difficulty" $
-    span_ [] [text (maybe "" (ms . difficultyName) g.mapLevel.difficulty)]
-      : [span_ [class_ "completed"] [text "✓ Completed"] | not (null g.runs)]
+-- | With a tick if the map has been completed.
+difficultyLine :: GameMap -> View c () m Msg
+difficultyLine g = div_ [] (text (maybe "" (ms . difficultyName) g.mapLevel.difficulty) : [span_ [class_ "completed"] [text " ✓"] | not (null g.runs)])
 
--- | The settings: another page of the menu.
-settings :: Put c -> Page -> View c () m Msg
-settings put page =
-  panel "panel" "Settings" $
-    [ put "options" (\Model{options = o} -> (o.sensitivity, o.volume, map (`isOn` o) switches)) optionRows
+settings :: Put c -> View c () m Msg
+settings put =
+  div_
+    []
+    [ put "options" (\Model{options = o} -> (o.volume, map (`isOn` o) switches)) optionRows
     , put "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows
-    , put "keys" (.options.bindings) keyRows
-    , box "foot" $
-        if page == ConfirmReset
-          then -- Cancel is where Reset was, so that a double click resets nothing.
-            [ span_ [] [text "Reset all settings and keys?"]
-            , button "danger" (Change resetSettings) "Yes, reset"
-            , button "" (open Settings) "Cancel"
-            ]
-          else [button "reset" (open ConfirmReset) "Reset"]
+    , put "tuning" (.options.curve) curveRows
+    , put "reset settings" ((== ConfirmReset Settings) . (.page)) (resetRow Settings resetSettings)
     ]
-      ++ [ -- Over the whole menu, so that a mouse button being bound clicks nothing.
-         box
-           "capture"
-           [ line ("Press a key or mouse button for \"" <> name <> "\".")
-           , line "Hold several to bind them together. Esc cancels."
-           ]
-         | Rebinding c <- [page]
-         , Just name <- [lookup c commandNames]
-         ]
+
+-- | Resets a page, once the player has confirmed it.
+resetRow :: Page -> (Model -> Model) -> Bool -> View c () m Msg
+resetRow page reset confirming =
+  box "foot" $
+    if confirming
+      then -- Cancel is where Reset was, so that a double click resets nothing.
+        [button "" (open page) "Cancel", button "danger" (Change reset) "Yes, reset"]
+      else [button "reset" (open (ConfirmReset page)) "Reset to defaults"]
+
+-- | The title of a part of the settings, with something beside it.
+heading :: MisoString -> View c () m Msg -> View c () m Msg
+heading title beside = box "head" [h2_ [] [text title], beside]
 
 row :: MisoString -> [View c () m Msg] -> View c () m Msg
-row name controls = box "row" [span_ [] [text name], box "controls" controls]
+row name content = box "row" [span_ [] [text name], box "controls" content]
 
-optionRows :: (Double, Double, [Bool]) -> View c () m Msg
-optionRows (sensitivity, volume, areOn) =
-  div_ [] $
-    [ row "Look sensitivity" [slider (0.5, 6) 0.1 sensitivity (\x o -> o{sensitivity = x}), span_ [] [text (ms sensitivity)]]
-    , row "Volume" [slider (0, 100) 5 volume (\x o -> o{volume = x})]
-    ]
-      ++ [row s.label [checkbox on (setOption . s.turn)] | (s, on) <- zip switches areOn]
-  where
-    checkbox on set = input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> set new)]
+optionRows :: (Double, [Bool]) -> View c () m Msg
+optionRows (volume, areOn) =
+  div_ [] (sliderRow "Volume" (0, 100) 5 volume (\x o -> o{volume = x}) : zipWith switchRow switches areOn)
+
+switchRow :: Switch -> Bool -> View c () m Msg
+switchRow s on = row s.label [input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> setOption (s.turn new))]]
 
 schemeRows :: (String, [(String, Scheme)]) -> View c () m Msg
 schemeRows (chosen, own) =
@@ -356,18 +323,41 @@ schemeRows (chosen, own) =
       where
         colour = fromMaybe 0 (readMaybe ("0x" <> drop 1 (fromMisoString hex)))
 
-keyRows :: Bindings -> View c () m Msg
-keyRows bindings =
-  box "keys" $
-    box "head" [h2_ [] [text "Keys"], span_ [class_ "note"] [text "Click a key to remove it"]]
-      : [row name (map (key c) (chordsOf c bindings) ++ [add c]) | (c, name) <- commandNames]
-      ++ [p_ [] [text "Orange keys do more than one thing."] | any (isShared bindings . snd) bindings]
+-- | The controls: another page of the menu.
+controls :: Put c -> View c () m Msg
+controls put =
+  div_
+    []
+    [ put "capture" (\m -> [name | Rebinding c <- [m.page], Just name <- [lookup c commandNames]]) $ \names ->
+        div_
+          []
+          [ -- Over the whole menu, so that a mouse button being bound clicks nothing.
+          box
+            "capture"
+            [ line ("Press a key or mouse button for \"" <> name <> "\".")
+            , line "Hold several to bind them together. Esc cancels."
+            ]
+          | name <- names
+          ]
+    , put "keys" (\m -> (m.options.sensitivity, m.options.toggleGa, m.options.bindings)) controlRows
+    , put "reset controls" ((== ConfirmReset Controls) . (.page)) (resetRow Controls resetControls)
+    ]
+
+controlRows :: (Double, Bool, Bindings) -> View c () m Msg
+controlRows (sensitivity, toggleGa, bindings) =
+  div_ [] $
+    [ sliderRow "Look sensitivity" (0.5, 6) 0.1 sensitivity (\x o -> o{sensitivity = x})
+    , switchRow gaSwitch toggleGa
+    ]
+      ++ [row name (map (key c) (chordsOf c bindings) ++ [add c]) | (c, name) <- commandNames]
+      ++ [row "Pause" [span_ [class_ "fixed"] [text "Esc"]]]
+      ++ [box "note" [text "Orange keys do more than one thing."] | any (isShared bindings . snd) bindings]
   where
     key c chord =
       button (if isShared bindings chord then "key shared" else "key") (setOption (\o -> o{bindings = delete (c, chord) o.bindings})) (ms (chordName chord))
     add c = button "add" (open (Rebinding c)) "+"
 
--- | What the settings call each command, in order.
+-- | What the menu calls each command, in order.
 commandNames :: [(Command, MisoString)]
 commandNames =
   [ (Act Forward, "Forward")
@@ -378,46 +368,29 @@ commandNames =
   , (Act Jump, "Jump")
   , (Act Crouch, "Crouch")
   , (Act Beam, "Beam")
-  , (BackToCheckpoint, "Last checkpoint")
+  , (BackToCheckpoint, "Reset to checkpoint")
   , (RestartRun, "Restart run")
   ]
 
--- | A number of the GA curve that the tuning panel changes, and its name in "Mparkour.Config".
-data Knob = Knob
-  { constant :: MisoString
-  , label :: MisoString
-  , range :: (Double, Double)
-  , increment :: Double
-  , value :: GaCurve -> Double
-  , change :: Double -> GaCurve -> GaCurve
-  }
-
-knobs :: [Knob]
-knobs =
-  [ Knob "gaSpeed" "Flight speed (m/s)" (8, 40) 0.5 (.gcSpeed) (\v c -> c{gcSpeed = v})
-  , Knob "gaAccel" "Turn acceleration (m/s²)" (20, 1000) 5 (.gcAccel) (\v c -> c{gcAccel = v})
-  , Knob "gaEase" "Ease-out rate (1/s)" (0.5, 8) 0.05 (.gcEase) (\v c -> c{gcEase = v})
-  , Knob "gaRelease" "Release below speed (m/s)" (0, 15) 0.1 (.gcRelease) (\v c -> c{gcRelease = v})
-  ]
-
--- | The GA curve tuning panel, with the values as Haskell to paste into "Mparkour.Config".
-tuning :: GaCurve -> View c () m Msg
-tuning curve =
-  details_
-    [class_ "tuning"]
-    [ summary_ [] [text "GA curve tuning"]
-    , box "settings" $
-        concat
-          [ [ Html.label_ [] [text (k.label <> ": " <> ms (k.value curve))]
-            , slider k.range k.increment (k.value curve) (\x o -> o{curve = k.change x o.curve})
-            ]
-          | k <- knobs
-          ]
-    , button "" (setOption (\o -> o{curve = defaultGaCurve})) "Reset"
-    , pre_ [] [text (Miso.String.unlines [k.constant <> " = " <> ms (k.value curve) | k <- knobs])]
+-- | Sliders for the GA curve.
+curveRows :: GaCurve -> View c () m Msg
+curveRows curve =
+  div_
+    []
+    [ heading "GA curve" (button "reset" (setOption (\o -> o{curve = defaultGaCurve})) "Reset")
+    , knob "Flight speed (m/s)" (8, 40) 0.5 (.gcSpeed) (\v c -> c{gcSpeed = v})
+    , knob "Turn acceleration (m/s²)" (20, 1000) 5 (.gcAccel) (\v c -> c{gcAccel = v})
+    , knob "Ease-out rate (1/s)" (0.5, 8) 0.05 (.gcEase) (\v c -> c{gcEase = v})
+    , knob "Release speed (m/s)" (0, 15) 0.1 (.gcRelease) (\v c -> c{gcRelease = v})
     ]
+  where
+    knob name range increment value set = sliderRow name range increment (value curve) (\x o -> o{curve = set x o.curve})
 
 -- | A slider over a range in steps, with its value now and what it sets.
-slider :: (Double, Double) -> Double -> Double -> (Double -> Options -> Options) -> View c () m Msg
-slider (lo, hi) increment value set =
-  input_ [type_ "range", min_ (ms lo), max_ (ms hi), step_ (ms increment), value_ (ms value), onInput (setOption . set . fromMisoString)]
+sliderRow :: MisoString -> (Double, Double) -> Double -> Double -> (Double -> Options -> Options) -> View c () m Msg
+sliderRow name (lo, hi) increment value set =
+  row
+    name
+    [ input_ [type_ "range", min_ (ms lo), max_ (ms hi), step_ (ms increment), value_ (ms value), onInput (setOption . set . fromMisoString)]
+    , span_ [] [text (ms value)]
+    ]

@@ -14,7 +14,7 @@ nix run .#dev        # in the repository: reloads the map being played when it c
 nix flake check      # the acceptance tests, the end-to-end test, hlint, stan and the proofs
 ```
 
-The menu shows the controls, and its settings change them. Phones get a joystick and
+The menu shows the controls and changes them. Phones get a joystick and
 buttons, and dragging on the right half of the screen looks around.
 
 You play one of the maps, or the infinite mode: a random course that gets harder, where
@@ -23,13 +23,14 @@ pick up a refresh orb. Most sections allow one GA. The last checkpoint stops the
 starts free mode: the ground is safe everywhere, every crystal can be used and GA is
 unlimited, until you restart the run.
 
-**Tuning the GA curve.** Pause (`Esc`) and open "GA curve tuning" in the menu:
-the sliders change the flight live. When it feels right, copy the values shown
-under them into `src/Mparkour/Config.hs` to make them the default.
+**Tuning the GA curve.** Pause (`Esc`) and open the settings: the sliders under "GA curve"
+change the flight live. When it feels right, copy their values into `gaSpeed`, `gaAccel`,
+`gaEase` and `gaRelease` in `src/Mparkour/Config.hs` to make them the default.
 
-**Settings.** Every action takes any number of bindings: `+` adds one, clicking one removes
+**Controls and settings.** Every action takes any number of bindings: `+` adds one, clicking one removes
 it. A binding is a key or a mouse button, or several held together. The colorschemes' `+`
-copies the current one, with a picker for each colour. Reset keeps your colorschemes.
+copies the current one, with a picker for each colour. Each page has its own reset, which keeps
+your colorschemes.
 
 ## How it works
 
@@ -139,7 +140,7 @@ The shell also has `wasm32-wasi-cabal`, for building the wasm by hand
 (`wasm32-wasi-cabal build`).
 
 **The end-to-end test** (`test/e2e/play.mjs`) opens the built site in
-headless Chromium, binds a key in the settings, picks the test map, and plays the scripted course runs with
+headless Chromium, binds a key in the controls, picks the test map, and plays the scripted course runs with
 synthetic input, failing on any page error or a section that doesn't reach
 its checkpoint. The page's clock is paused and moved one frame at a time, so
 slow software WebGL doesn't change the run. `nix flake check` runs it on the

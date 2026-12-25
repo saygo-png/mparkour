@@ -214,7 +214,7 @@ play = do
   loaded <- sequence <$> mapM loadMap (filter (".map" `Miso.String.isSuffixOf`) files)
   case loaded of
     Left err -> failure err
-    Right maps | Just gameMaps <- nonEmpty (map (.gameMap) maps) -> do
+    Right maps | Just gameMaps <- nonEmpty (mapsInOrder (map (.gameMap) maps)) -> do
       input <- Input.install
       audio <- Sound.new
       phone <- flip Web.get "matches" =<< Web.call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]

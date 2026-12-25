@@ -82,14 +82,14 @@ data Model = Model
 
 -- | What the menu shows.
 data Page
-  = MainMenu
-  | -- | The maps, with the file name of the one whose details are open.
+  = Controls
+  | -- | The maps, with the file name of the one whose details the player opened.
     Maps (Maybe MisoString)
   | Settings
-  | -- | The settings, waiting for a new key for a command.
+  | -- | The controls, waiting for a new key for a command.
     Rebinding Command
-  | -- | The settings, asking whether to reset them.
-    ConfirmReset
+  | -- | The controls or the settings, asking whether to reset them.
+    ConfirmReset Page
   | -- | None: playing starts once the browser locks the pointer.
     Starting
   deriving stock (Eq)
@@ -114,9 +114,9 @@ data GameMap = GameMap
 instance Eq GameMap where
   (==) = (==) `on` \g -> (g.file, g.mapLevel.levelName, g.mapLevel.description, g.mapLevel.difficulty, g.runs)
 
--- | The easiest first.
-mapsInOrder :: Model -> [GameMap]
-mapsInOrder m = sortOn (\g -> (g.mapLevel.difficulty, g.mapLevel.levelName)) (Map.elems m.maps)
+-- | The tutorial first, then the easiest.
+mapsInOrder :: [GameMap] -> [GameMap]
+mapsInOrder = sortOn (\g -> (g.mapLevel.levelName /= "Tutorial", g.mapLevel.difficulty, g.mapLevel.levelName))
 
 initialModel :: NonEmpty GameMap -> Bool -> Options -> StdGen -> Int -> Model
 initialModel (firstMap :| others) phone options seed bestScore =
@@ -135,7 +135,7 @@ initialModel (firstMap :| others) phone options seed bestScore =
     , drawMs = 0
     , options
     , phone
-    , page = MainMenu
+    , page = Controls
     , maps = Map.fromList [(g.file, g) | g <- firstMap : others]
     , mapName = firstMap.file
     , walked = 0
@@ -228,11 +228,11 @@ takeInput t raws m0 = foldl' handle m0 raws
         -- An event's time on the run clock; never in a tick that already ran.
         runTime = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
     handle m r = case r.rawKind of
-      LockChanged True -> m{playing = True, page = MainMenu}
+      LockChanged True -> m{playing = True, page = Controls}
       LockChanged False ->
-        pend (map Release (Set.toList m.cur.held)) r m{playing = False, page = if m.page == Starting then MainMenu else m.page}
+        pend (map Release (Set.toList m.cur.held)) r m{playing = False, page = if m.page == Starting then Controls else m.page}
       Restarted -> restart m
-      Captured chord -> m{page = Settings, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
+      Captured chord -> m{page = Controls, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
       RawEvent k
         | m.playing -> pend (if m.options.toggleGa then toggled k else [k]) r m
         | otherwise -> m

@@ -9,6 +9,7 @@ module Storage (
   schemeOf,
   Switch (..),
   switches,
+  gaSwitch,
   same,
   loadOptions,
   saveOptions,
@@ -69,7 +70,7 @@ defaultOptions phone =
 schemeOf :: Options -> Scheme
 schemeOf o = fromMaybe (concat (lookup defaultScheme builtIn)) (lookup o.scheme (builtIn ++ o.ownSchemes))
 
--- | An on/off option: what it is saved as, what the settings call it, and how to get and set it.
+-- | An on/off option: what it is saved as, what the menu calls it, and how to get and set it.
 data Switch = Switch
   { key :: MisoString
   , label :: MisoString
@@ -80,10 +81,13 @@ data Switch = Switch
 switches :: [Switch]
 switches =
   [ Switch "frames" "Show frame timing" (.showFrames) (\showFrames o -> o{showFrames})
-  , Switch "toggle-ga" "Toggle GA" (.toggleGa) (\toggleGa o -> o{toggleGa})
   , Switch "noise" "Noise effects" (.noise) (\noise o -> o{noise})
   , Switch "rain" "Rain" (.rain) (\rain o -> o{rain})
   ]
+
+-- | This one is with the controls instead of the settings.
+gaSwitch :: Switch
+gaSwitch = Switch "toggle-ga" "Toggle GA" (.toggleGa) (\toggleGa o -> o{toggleGa})
 
 -- | What is saved under one key, and how to get and set it.
 data Saved = forall a. (Show a, Read a) => Saved MisoString (Options -> a) (a -> Options -> Options)
@@ -95,7 +99,7 @@ saved =
   , Saved "keys" (.bindings) (\bindings o -> o{bindings})
   , Saved "schemes" (\o -> (o.scheme, o.ownSchemes)) (\(scheme, ownSchemes) o -> o{scheme, ownSchemes})
   ]
-    ++ [Saved s.key (fromEnum . s.isOn) (s.turn . (/= 0)) | s <- switches]
+    ++ [Saved s.key (fromEnum . s.isOn) (s.turn . (/= 0)) | s <- gaSwitch : switches]
 
 -- | The options that are saved together, with these names.
 data Settings = Settings {sensitivity :: Double, curve :: GaCurve}
