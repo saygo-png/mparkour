@@ -36,6 +36,7 @@ data Options = Options
   , showFrames :: Bool
   , noise :: Bool
   , rain :: Bool
+  , grass :: Bool
   , toggleGa :: Bool
   -- ^ A GA press starts it and the next one cancels it, instead of holding.
   , bindings :: Bindings
@@ -60,6 +61,7 @@ defaultOptions phone =
     , showFrames = False
     , noise = False
     , rain = True
+    , grass = True
     , toggleGa = phone
     , bindings = defaultBindings
     , curve = defaultGaCurve
@@ -84,6 +86,7 @@ switches =
   [ Switch "frames" "Show frame timing" (.showFrames) (\showFrames o -> o{showFrames})
   , Switch "noise" "Noise effects" (.noise) (\noise o -> o{noise})
   , Switch "rain" "Rain" (.rain) (\rain o -> o{rain})
+  , Switch "grass" "Grass" (.grass) (\grass o -> o{grass})
   ]
 
 -- | This one is with the controls instead of the settings.

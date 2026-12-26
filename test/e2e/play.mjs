@@ -125,10 +125,11 @@ async function bindGa(page) {
   await page.reload();
   await page.click("button:text-is('Controls')", { timeout: 30_000 });
   const keys = await row.locator(".key").allTextContents();
-  // The rain has been drawn behind the menu until here. It takes software WebGL too long
-  // to draw it in every frame of the runs.
+  // The rain has been drawn behind the menu until here. It and the grass take software WebGL
+  // too long to draw them in every frame of the runs.
   await page.click("button:text-is('Settings')");
   await page.locator(".row", { hasText: /^Rain/ }).locator("input").uncheck();
+  await page.locator(".row", { hasText: /^Grass/ }).locator("input").uncheck();
   return keys.join() === "L Shift,R Shift,G";
 }
 

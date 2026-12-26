@@ -16,7 +16,7 @@ import Control.Exception (evaluate)
 import Control.Monad (forM, forM_, guard, mfilter, unless, when, zipWithM_)
 import Data.Char (toLower)
 import Data.IORef
-import Data.Ix (range)
+import Data.Ix (inRange, range)
 import Data.List (isPrefixOf, sortOn)
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set (Set)
@@ -55,6 +55,7 @@ data Props = Props
   , bhopWave :: Wave
   , checkpointWaves :: [Wave]
   , leaf :: Leaf
+  , meadow :: Grass
   , sky :: Object
   -- ^ The stars. They stay around the eye, so they seem endlessly far.
   , starPaint :: Paint
@@ -95,6 +96,7 @@ data Frame = Frame
   -- ^ The run stands still, after skipping checkpoints.
   , noise :: Bool
   , rain :: Bool
+  , grass :: Bool
   }
 
 -- | Call it once, before anything is drawn.
@@ -149,11 +151,12 @@ makeProps Scene3D{scene, camera, colour} = do
   bhopWave <- makeWave (colour Green)
   checkpointWaves <- mapM (makeWave . colour) [Green, Gray]
   leaf <- makeLeaf (colour Green)
+  meadow <- makeGrass colour
   (sky, starPaint) <- makeStars (colour Fg)
   mapM_ (add camera) [wand.held, wand.gray]
-  mapM_ (add scene) ([hemi, sun, beam, halo, leaf.blade, sky] ++ map fst (bhopWave : checkpointWaves))
+  mapM_ (add scene) ([hemi, sun, beam, halo, leaf.blade, meadow.tufts, sky] ++ map fst (bhopWave : checkpointWaves))
   paints <- makePaints colour
-  pure Props{paints, wand, beam, halo, bhopWave, checkpointWaves, leaf, sky, starPaint}
+  pure Props{paints, wand, beam, halo, bhopWave, checkpointWaves, leaf, meadow, sky, starPaint}
 
 -- | Frees the GPU's memory when the canvas is gone.
 close :: Scene3D -> IO ()
@@ -495,6 +498,12 @@ setAttribute geo name itemSize xs = do
   attr <- new "Float32BufferAttribute" . (,itemSize) =<< floats xs
   call_ geo "setAttribute" (name, attr)
 
+-- | Four numbers for each of this many copies of a shape, set with 'setVertex'.
+perCopy :: Geometry -> MisoString -> Int -> IO JSVal
+perCopy geo name copies = do
+  Obj attribute <- new "InstancedBufferAttribute" . (,4 :: Int) =<< floats (replicate (4 * copies) 0)
+  attribute <$ call_ geo "setAttribute" (name, attribute)
+
 -- | A shape of convex polygons, with flat face normals.
 polygons :: [[Vec]] -> IO Geometry
 polygons faces = do
@@ -595,11 +604,8 @@ makeRain grains smooth = do
   -- Triangles around a circle of radius 1, each with its number as z: the falling drop,
   -- its ripple, and the droplets that jump up.
   setAttribute geo "position" 3 (concat [[x, y, part] | part <- [0 .. 5], (x, y) <- [(-sqrt 3, -1), (sqrt 3, -1), (0, 2)]])
-  let perDrop name = do
-        Obj attribute <- new "InstancedBufferAttribute" . (,4 :: Int) =<< floats (replicate (4 * dropCount) 0)
-        attribute <$ call_ geo "setAttribute" (name :: MisoString, attribute)
-  hits <- perDrop "hit"
-  surfaces <- perDrop "surface"
+  hits <- perCopy geo "hit" dropCount
+  surfaces <- perCopy geo "surface" dropCount
   clock <- new "Uniform" [0 :: Double]
   uniforms <- object ["time" := clock]
   drops <-
@@ -761,8 +767,13 @@ drawRain r newLevel f was time = do
     centre = if elsewhere then f.eye else f.eye + horizontal (speedOf (time - was.time) was.lastEye f.eye)
     -- Without a map, it falls on a ground that doesn't show.
     lowest = f.eye.y - (if f.picked then 40 else 1.6)
-    below = [s.poly | f.picked, s <- f.level.solids, near (.x) s.poly, near (.z) s.poly]
-    near axis p = axis p.polyMin < axis centre + rainReach && axis p.polyMax > axis centre - rainReach
+    below = [s.poly | f.picked, s <- solidsNear rainReach centre f.level]
+
+-- | Those above and below a square around a point, by its reach to each side.
+solidsNear :: Double -> Vec -> Level -> [Solid]
+solidsNear reach middle level = [s | s <- level.solids, near (.x) s.poly, near (.z) s.poly]
+  where
+    near axis p = axis p.polyMin < axis middle + reach && axis p.polyMax > axis middle - reach
 
 -- | Where and when a drop hits, the way the surface faces there, and a random number.
 raindrop :: Double -> Double -> Vec -> [Poly] -> Int -> (Vec, Double, Vec, Double)
@@ -777,6 +788,164 @@ raindrop eyeHeight lowest centre below i = (V3 x ground z, started + (max ground
     started = fromIntegral i / fromIntegral dropsPerSecond
     (ground, facing) = foldl' higher (lowest, up) (mapMaybe (topAt x z) below)
     higher a b = if fst b > fst a then b else a
+
+-- * Grass
+
+-- | Tufts of grass around the player. The GPU draws the blades and moves them in the wind.
+data Grass = Grass
+  { tufts :: Object
+  , roots :: JSVal
+  -- ^ Where each tuft grows, and a random number from 0 to 1.
+  , wind :: Object
+  -- ^ The shader's time.
+  }
+
+-- | How many tufts there are along each side of the square around the player, and the
+-- metres between them.
+tuftsAcross :: Int
+tuftsAcross = 104
+
+tuftSpacing :: Double
+tuftSpacing = 0.5
+
+makeGrass :: (Role -> Colour) -> IO Grass
+makeGrass colour = do
+  geo <- new "InstancedBufferGeometry" ()
+  -- Triangles, each with its number as z: the blades, and two that make a flower.
+  let blade = [(-1, 0), (1, 0), (0, 1)]
+      petals = [[(-0.87, -0.5), (0.87, -0.5), (0, 1)], [(0.87, 0.5), (-0.87, 0.5), (0, -1)]]
+  setAttribute geo "position" 3 (concat [[x, y, part] | (part, corners) <- zip [0 ..] (replicate 5 blade ++ petals), (x, y) <- corners])
+  roots <- perCopy geo "root" (tuftsAcross * tuftsAcross)
+  wind <- new "Uniform" [0 :: Double]
+  uniforms <- object ["time" := wind]
+  let ground = blend 0.5 (colour Bg) (colour Bg1)
+      colours =
+        [ ("BASE", blend 0.1 ground (colour Green))
+        , ("BLADE", blend 0.4 ground (colour Green))
+        , ("OTHER_BLADE", blend 0.4 ground (colour Aqua))
+        , ("PETAL", blend 0.2 (colour Fg) ground)
+        , ("OTHER_PETAL", blend 0.4 (colour Purple) (colour Fg))
+        , ("HEART", colour Orange)
+        ]
+  tufts <-
+    newMesh geo
+      =<< grained [name := glslColour c | (name, c) <- colours]
+      =<< new "ShaderMaterial"
+      =<< object ["uniforms" := uniforms, "vertexShader" := grassVertex, "fragmentShader" := grassFragment, "side" := doubleSide]
+  setField tufts "frustumCulled" False
+  pure Grass{tufts, roots, wind}
+
+grassVertex :: MisoString
+grassVertex =
+  """
+  uniform float time;
+  attribute vec4 root;
+  varying vec2 vAt;
+  varying vec3 vColour;
+  flat varying int vFlower;
+  #include <fog_pars_vertex>
+
+  void main() {
+    int part = int( position.z );
+    vFlower = part - 4;
+    // A flower grows on the first blade of its tuft.
+    float number = vFlower > 0 ? 0.0 : position.z;
+    float flowers = step( fract( 91.7 * root.w ), 0.07 );
+    vec3 random = fract( root.w * vec3( 7.3, 13.7, 23.1 ) + number * vec3( 0.618, 0.755, 0.570 ) );
+
+    float angle = 6.2832 * random.x;
+    vec3 outward = vec3( cos( angle ), 0.0, sin( angle ) );
+    vec3 at = root.xyz + 0.32 * sqrt( random.y ) * outward;
+    // Higher in some places than in others, and lower where it ends.
+    float patches = 0.5 + 0.25 * sin( 0.31 * at.x + 0.9 * sin( 0.23 * at.z ) ) + 0.25 * sin( 0.27 * at.z + 1.3 * sin( 0.19 * at.x ) );
+    float away = length( cameraPosition - at );
+    float height = mix( 0.1, 0.26, patches ) * mix( 0.6, 1.2, random.z ) + 0.1 * flowers * step( number, 0.0 );
+    height *= 1.0 - smoothstep( 15.0, 25.0, away );
+
+    // Slow gusts run over the meadow, and the blades tremble in them.
+    float gust = 0.5 + 0.5 * sin( 0.35 * at.x + 0.22 * at.z - 1.1 * time + 1.5 * sin( 0.13 * at.z - 0.2 * time ) );
+    float sway = 0.12 + 0.4 * gust + 0.07 * gust * sin( 3.7 * time + 6.2832 * random.y );
+    vec3 bend = 0.3 * outward + sway * vec3( 0.85, 0.0, 0.53 );
+    // It gives way to the player's feet.
+    vec3 aside = at - cameraPosition + vec3( 0.0, 1.6, 0.0 );
+    bend += 1.2 * ( 1.0 - smoothstep( 0.2, 0.9, length( aside ) ) ) * normalize( vec3( aside.x, 0.0, aside.z ) + 1e-4 );
+    vec3 tip = at + height * normalize( vec3( 0.0, 1.0, 0.0 ) + bend );
+
+    vec3 toEye = cameraPosition - at;
+    vec3 right = normalize( vec3( toEye.z, 0.0, - toEye.x ) + vec3( 1e-6, 0.0, 0.0 ) );
+    // Never much thinner than a pixel, or it would flicker.
+    float pixel = away / ( projectionMatrix[ 1 ][ 1 ] * 540.0 );
+    vAt = position.xy;
+    if ( vFlower > 0 ) {
+      float size = 0.045 * flowers * step( 0.05, height );
+      at = tip + size * ( position.x * right + position.y * normalize( cross( toEye, right ) ) );
+      vColour = root.w < 0.5 ? PETAL : OTHER_PETAL;
+    } else {
+      at = mix( at, tip, position.y ) + position.x * max( 0.013, 0.6 * pixel ) * right;
+      vColour = mix( BLADE, OTHER_BLADE, random.y );
+    }
+    vGrainAngle = 2.0 / ( projectionMatrix[ 1 ][ 1 ] * 750.0 );
+    vGrainAt = vec3( 99.0 * random.xy + vec2( 0.013, height ) * position.xy, 0.0 );
+    vGrainNormal = vec3( 0.0, 0.0, 1.0 );
+    vGrainEye = vGrainAt + vec3( 0.0, 0.0, away );
+    gl_Position = height > 0.0 ? projectionMatrix * viewMatrix * vec4( at, 1.0 ) : vec4( 2.0, 2.0, 2.0, 1.0 );
+  }
+  """
+
+grassFragment :: MisoString
+grassFragment =
+  """
+  varying vec2 vAt;
+  varying vec3 vColour;
+  flat varying int vFlower;
+  #include <fog_pars_fragment>
+
+  void main() {
+    if ( vFlower > 0 ) {
+      gl_FragColor = vec4( length( vAt ) < 0.3 ? HEART : vColour, 1.0 );
+    } else {
+      #ifdef GRAIN
+        // The noise lets the ground through at the root.
+        gl_FragColor = vec4( vColour, 0.2 + vAt.y );
+      #else
+        gl_FragColor = vec4( mix( BASE, vColour, vAt.y ), 1.0 );
+      #endif
+    }
+    #include <fog_fragment>
+  }
+  """
+
+-- | Sends the tufts to the GPU that came into the square around the player since the last
+-- frame, or all of them in a new level. Each takes the place of one that left it.
+drawGrass :: Grass -> Bool -> Frame -> Motion -> Double -> IO ()
+drawGrass g newLevel f was time = do
+  place g.tufts (still <$ guard f.grass)
+  setField g.wind "value" time
+  forM_ arrived $ \(i, j) ->
+    let (root, random) = tuft below f.level.checkpoints i j in setVertex g.roots (i `mod` tuftsAcross * tuftsAcross + j `mod` tuftsAcross) root random
+  where
+    arrived = [(i, j) | i <- side (.x), j <- if i `elem` rows then side (.z) else columns]
+    rows = arrivedOn (.x)
+    columns = arrivedOn (.z)
+    side axis = range (sideAt axis f.eye)
+    arrivedOn axis = filter (\k -> newLevel || not (inRange (sideAt axis was.lastEye) k)) (side axis)
+    sideAt axis eye = let first = floor (axis eye / tuftSpacing) - tuftsAcross `div` 2 in (first, first + tuftsAcross - 1) :: (Int, Int)
+    below = solidsNear (tuftSpacing * fromIntegral tuftsAcross / 2 + 1) f.eye f.level
+
+-- | Where the tuft of a cell grows, and a random number. It needs open ground: under a roof,
+-- on a wall and in a checkpoint there is none, and it is far below.
+tuft :: [Solid] -> [Checkpoint] -> Int -> Int -> (Vec, Double)
+tuft below checkpoints i j = (V3 x ground z, w)
+  where
+    (u, g1) = uniformR (0, 1) (mkStdGen (i * 7919 + j * 104729))
+    (v, g2) = uniformR (0, 1) g1
+    (w, _) = uniformR (0, 1) g2
+    x = tuftSpacing * (fromIntegral i + u)
+    z = tuftSpacing * (fromIntegral j + v)
+    ground
+      | [(Ground, y)] <- [(s.material, y) | s <- below, Just (y, _) <- [topAt x z s.poly]], not (any (covers y) checkpoints) = y
+      | otherwise = -1000
+    covers y c = norm (V3 x y z - c.cpCentre) < c.cpRadius + 0.35
 
 -- * Waves
 
@@ -1098,9 +1267,11 @@ drawLevel s f time old now = do
   p <- maybe (makeProps s <* setGrain s.scene f.noise) pure old.props
   before <- levelFor s.scene p.paints f old.levelView
   let was = old.motion
+      newLevel = Just f.levelNumber /= ((.shown) <$> old.levelView)
       motion = advance p.wand.tip time f was
       lv = comeAndGo time (time - was.time) f before
   when (isNothing old.props || old.window /= now.window) $ setField p.starPaint "size" (fromIntegral (snd now.window) / 500 :: Double)
+  drawGrass p.meadow newLevel f was time
   -- In the fog, so what is almost lost in it doesn't hide them.
   place p.sky (Just still{at = f.eye, size = 95})
   setOpacity p.starPaint time
