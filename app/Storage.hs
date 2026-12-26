@@ -37,6 +37,7 @@ data Options = Options
   , noise :: Bool
   , rain :: Bool
   , grass :: Bool
+  , leaves :: Bool
   , toggleGa :: Bool
   -- ^ A GA press starts it and the next one cancels it, instead of holding.
   , bindings :: Bindings
@@ -62,6 +63,7 @@ defaultOptions phone =
     , noise = False
     , rain = True
     , grass = True
+    , leaves = True
     , toggleGa = phone
     , bindings = defaultBindings
     , curve = defaultGaCurve
@@ -87,6 +89,7 @@ switches =
   , Switch "noise" "Noise effects" (.noise) (\noise o -> o{noise})
   , Switch "rain" "Rain" (.rain) (\rain o -> o{rain})
   , Switch "grass" "Grass" (.grass) (\grass o -> o{grass})
+  , Switch "leaves" "Leaves and fireflies" (.leaves) (\leaves o -> o{leaves})
   ]
 
 -- | This one is with the controls instead of the settings.

@@ -101,7 +101,7 @@ Techs such as Roll, Wall Bounce, propjump and Stuck depend on exactly where an e
 - **Crystals have no collision.** They are GA targets only: the player, GA flight and launches pass through
   them, and they don't block line of sight. [USER]
 - **No decoration in reach.** Scenery that is not solid must be out of reach. Grass is the exception: it is too low
-  to be taken for something solid. [USER]
+  to be taken for something solid. So are the leaves and fireflies in the air: they are too small. [USER]
 - **Trigger volumes are what they look like**: a checkpoint's circle, an orb's sphere, a kill zone's volume.
 - **Line of sight uses the same geometry.** What blocks your view blocks GA.
 - **The player's collider is the capsule.** Any visible player model is drawn as or inside it.
@@ -350,8 +350,8 @@ Still open:
 - Controls: one page lists every action with its keys, and changes them. [USER] Every action takes
   any number of bindings, each a key, a mouse button, or several held together. Mouse sensitivity and toggling GA
   are there too. The controls and the settings each have a button that resets that page to its defaults. [USER]
-- Settings: volume, frame timing, noise effects (off by default), rain and grass (both on by default), the
-  colorscheme and the GA curve.
+- Settings: volume, frame timing, noise effects (off by default), rain, grass, leaves and fireflies (all on
+  by default), the colorscheme and the GA curve.
 - Maps: the menu opens on the map selection [USER], a grid that has room for many maps. Each
   shows a preview picture that the build draws, its title, difficulty and whether it has been completed. Clicking
   a map plays it. The tutorial is always the first one, then the easiest. [USER] Beside the maps are the
@@ -389,6 +389,8 @@ Still open:
 - Grass: short tufts with a few wildflowers grow on the open ground around the player, and never in a checkpoint,
   under a roof or on a wall. Slow gusts of wind run over it, and it gives way to the player's feet. Only a look,
   and meant to be calming. [USER]
+- Leaves and fireflies: a few leaves drift down on the wind that bends the grass, and fireflies wander about,
+  slowly glowing up and fading away. Only a look, and meant to be calming. [USER]
 - Wand sway: the wand is heavy and held in a hand. It lags a little when the player speeds up, stops, lands or
   turns, and settles slowly without swinging.
 - Sounds, a serene soundscape: footsteps while walking on the ground, as gentle as a god walking on clouds
