@@ -131,7 +131,7 @@ near a b = norm (a - b) < 1e-9
 
 flying, pulling :: PlayerState -> Bool
 flying p = isJust p.ga
-pulling p = maybe False (not . (.gaCoast)) p.ga
+pulling p = any ((== 0) . (.gaCoast)) p.ga
 
 -- | An assertion about a value, shown when it fails.
 check :: (Show a) => String -> (a -> Bool) -> a -> Assertion
@@ -390,7 +390,7 @@ gaTests =
           end = (.pos) . last
       assertBool "GA stops pulling before it ends" (pull > 0 && pull < length plain)
       check "no effect while GA pulls" (< 1e-6) (norm (end (flight [lookAt 100 90 70 Look, lookAt (late - 20) 0 15 Look]) - end plain))
-      check "a late look turns the flight" (> 1) (abs (end sideways - end plain).x)
+      check "a late look turns the flight" (> 0.7) (abs (end sideways - end plain).x)
       assertBool "never up or down" (map (.pos.y) sideways == map (.pos.y) plain)
       assertBool "pitch does nothing" (map (.pos) (flight [lookAt late 90 70 Look]) == map (.pos) sideways)
   , testCase "no_steering_in_ga" $ do
@@ -414,10 +414,18 @@ gaTests =
       check "touches the roof" (> 5.49) (maximum [(centre p).y + standHeight / 2 | p <- states])
       check "then falls" (< 0.01) (last states).pos.y
   , testCase "ga_touching_ground_is_safe" $ do
-      let states = run (scene [ground] [V3 0 0.2 (-20)] [0, V3 0 0 (-60)]) [at 0 (Press GA)] 0.6
+      let states = run (scene [ground] [V3 0 0.1 (-20)] [0, V3 0 0 (-60)]) [at 0 (Press GA)] 1.3
           flight = filter flying states
       assertBool "touched the ground while flying" (any (.grounded) flight)
       assertEqual "no death during the flight" 0 (maximum [p.deaths | p <- take (length flight + 1) states])
+  , -- Logged for a flight that lands before the end, and for one that doesn't.
+    testCase "ga_ends_0.35_s_after_arriving" $ do
+      let window target = length (dropWhile pulling (takeWhile flying (run (safeScene [] [target]) [lookAt 0 0 10 (Press GA)] 3)))
+      map window [V3 0 (standHeight / 2) (-20), V3 0 8 (-20)] @?= [22, 22]
+  , -- Logged: nothing happens 3 m before a target. High above, the stop is still ahead.
+    testCase "no_ga_from_too_close" $ do
+      let starts target pitch = any flying (run (safeScene [] [target]) [lookAt 0 0 pitch (Press GA)] 0.5)
+      map (uncurry starts) [(V3 0 1.9 (-3), 5), (V3 0 1.9 (-8), 5), (V3 0 17 (-3), 80)] @?= [False, True, True]
   , testCase "ga_limit" $ do
       let level = (scene [ground] [V3 0 4 (-12), V3 0 4 (-40)] []){checkpoints = [circle 1000 (Uses 1) 0, circle 3.5 (Uses 1) (V3 0 0 (-5000))]}
           inputs = [lookAt 100 0 8 (Press GA), lookAt 600 0 0 (Release GA), lookAt 2300 0 3 Look, lookAt 2310 0 3 (Press GA)]
@@ -490,9 +498,9 @@ launchTests =
   , testCase "late_sling_gain" $ do
       let speed t = norm (head [p.vel | p <- run (safeScene [] [V3 0 8 (-25)]) [lookAt 0 0 15 (Press GA), lookAt t 0 15 (Press Jump)] 3, p.boost > 0])
       check "later launches are stronger" (all (uncurry (<=)) . steps) (map speed [300, 500 .. 1100])
-  , -- Logged: seconds from the start of GA to the launch, the pitch, and the speed.
-    testCase "launch_speeds_match_overwatch" . forM_ [(0.72, -10.1, 15.371), (1.024, 55.5, 19.059), (1.5, -68.1, 19.603), (1.3, -88.9, 20.4), (1.4, 30.2, 18.155)] $ \(time, pitch, logged) ->
-      check (printf "%.3f at %.1f degrees" logged pitch) ((< 0.03) . abs . subtract logged) (norm (launchVelocity (chargeOf time) (dirOf 0 (radians pitch))))
+  , -- Logged: the charge, the pitch and the speed.
+    testCase "launch_speeds_match_overwatch" . forM_ [(0.31, 0, 12.86), (0.31, 88, 13.648), (0.71, 0, 15.26), (0.71, 45, 16.356), (0.71, 88, 17.403), (1, 30, 18.146), (1, -75, 19.865), (1, 90, 20.4)] $ \(charge, pitch, logged) ->
+      check (printf "%.3f at %.0f degrees" logged pitch) ((< 0.001) . abs . subtract logged) (norm (launchVelocity charge (dirOf 0 (radians pitch))))
   , testCase "superjump_vs_upward_sling" $ do
       let peak key t = maximum [p.pos.y | p <- run (safeScene [] [V3 0 6 (-25)]) [lookAt 0 0 12 (Press GA), lookAt t 0 89 (Press key)] 4]
           superjumps = map (peak Crouch) [200, 600, 1000]
@@ -549,6 +557,10 @@ bhopTests =
       assertEqual "no bhop" [] (landingJumps states)
       assertBool "no bhop feedback for a jump off the ground" (not (any (uncurry bhopped) (steps states)))
       assertBool "died on landing" ((last states).deaths >= 1)
+  , -- Logged: landings less than a second after a slingshot, with jump held.
+    testCase "no_bhop_while_ga_is_held_after_a_launch" $ do
+      let hops release = length (landingJumps (run (safeScene [] [V3 0 0.9 (-20)]) ([at 100 (Press GA), lookAt 500 0 (-30) (Press Jump)] <> [at 600 (Release GA) | release]) 1.4))
+      map hops [False, True] @?= [0, 1]
   , testCase "bhop_reset" $ do
       let hops solids = length (landingJumps (run (course solids) (cancelled <> [lookAt 1000 0 8 (Press Forward)]) 6))
       assertEqual "a slippery slab stores one more bhop" (hops [] + 1) (hops [(Slippery, box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75))])
@@ -563,7 +575,7 @@ checkpointTests :: [TestTree]
 checkpointTests =
   [ -- Also for a GA that is still active when it lands there.
     testCase "checkpoint_resets_cooldown" $ do
-      let states releases = run (scene [ground] [V3 0 1.5 (-12)] [0, V3 0 0 (-9), V3 0 0 (-60)]) (lookAt 100 0 3 (Press GA) : releases) 2
+      let states releases = run (scene [ground] [V3 0 0.9 (-12)] [0, V3 0 0 (-9), V3 0 0 (-60)]) (lookAt 100 0 3 (Press GA) : releases) 2
           reached s = [(a, b) | (a, b) <- steps s, b.checkpoint > a.checkpoint]
           held = states []
       assertEqual "reached during the GA" [True] [flying b | (_, b) <- reached held]

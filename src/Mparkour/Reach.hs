@@ -98,7 +98,7 @@ gaAt section time
   | otherwise = Just (section.from + (far - left) *^ dir, chargeOf time)
   where
     centre = section.from + V3 0 (standHeight / 2) 0
-    toStop = stopFrom centre section.crystal - centre
+    toStop = maybe 0 (subtract centre) (stopFrom centre section.crystal)
     dir = normalize toStop
     far = norm toStop
     -- It slows down over the last metres.
