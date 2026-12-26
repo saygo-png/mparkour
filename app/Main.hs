@@ -170,6 +170,7 @@ frame m =
     , noise = m.options.noise
     , rain = m.options.rain
     , grass = m.options.grass
+    , leaves = m.options.leaves
     }
   where
     lerpV a b t = a + t *^ (b - a)
@@ -193,7 +194,7 @@ preview file = do
     forM_ made $ \scene -> do
       -- By then, everything has dissolved into the level.
       threadDelay 2000000
-      url <- Render.picture scene (frame m){Render.eye, Render.view, Render.rain = False, Render.grass = False}
+      url <- Render.picture scene (frame m){Render.eye, Render.view, Render.rain = False, Render.grass = False, Render.leaves = False}
       image <- Web.new "Image" ()
       setField image "src" url
       Web.call_ Web.body "append" [image]

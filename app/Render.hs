@@ -56,6 +56,8 @@ data Props = Props
   , checkpointWaves :: [Wave]
   , leaf :: Leaf
   , meadow :: Grass
+  , drifting :: Object
+  -- ^ Leaves and fireflies in the air.
   , sky :: Object
   -- ^ The stars. They stay around the eye, so they seem endlessly far.
   , starPaint :: Paint
@@ -99,6 +101,8 @@ data Frame = Frame
   , noise :: Bool
   , rain :: Bool
   , grass :: Bool
+  , leaves :: Bool
+  -- ^ And fireflies.
   }
 
 -- | Call it once, before anything is drawn.
@@ -154,12 +158,13 @@ makeProps Scene3D{scene, camera, colour} = do
   checkpointWaves <- mapM (makeWave . colour) [Green, Gray]
   leaf <- makeLeaf (colour Green)
   meadow <- makeGrass colour
+  drifting <- makeDrifting colour meadow.wind
   (sky, starPaint) <- makeStars (colour Fg)
   horizon <- makeHorizon (colour Bg) (colour Green)
   mapM_ (add camera) [wand.held, wand.gray]
-  mapM_ (add scene) ([hemi, sun, beam, halo, leaf.blade, meadow.tufts, sky, horizon] ++ map fst (bhopWave : checkpointWaves))
+  mapM_ (add scene) ([hemi, sun, beam, halo, leaf.blade, meadow.tufts, drifting, sky, horizon] ++ map fst (bhopWave : checkpointWaves))
   paints <- makePaints colour
-  pure Props{paints, wand, beam, halo, bhopWave, checkpointWaves, leaf, meadow, sky, starPaint, horizon}
+  pure Props{paints, wand, beam, halo, bhopWave, checkpointWaves, leaf, meadow, drifting, sky, starPaint, horizon}
 
 -- | Frees the GPU's memory when the canvas is gone.
 close :: Scene3D -> IO ()
@@ -501,10 +506,10 @@ setAttribute geo name itemSize xs = do
   attr <- new "Float32BufferAttribute" . (,itemSize) =<< floats xs
   call_ geo "setAttribute" (name, attr)
 
--- | Four numbers for each of this many copies of a shape, set with 'setVertex'.
-perCopy :: Geometry -> MisoString -> Int -> IO JSVal
-perCopy geo name copies = do
-  Obj attribute <- new "InstancedBufferAttribute" . (,4 :: Int) =<< floats (replicate (4 * copies) 0)
+-- | Four numbers for each copy of a shape. 'setVertex' changes them.
+perCopy :: Geometry -> MisoString -> [Double] -> IO JSVal
+perCopy geo name numbers = do
+  Obj attribute <- new "InstancedBufferAttribute" . (,4 :: Int) =<< floats numbers
   attribute <$ call_ geo "setAttribute" (name, attribute)
 
 -- | A shape of convex polygons, with flat face normals.
@@ -642,8 +647,8 @@ makeRain grains smooth = do
   -- Triangles around a circle of radius 1, each with its number as z: the falling drop,
   -- its ripple, and the droplets that jump up.
   setAttribute geo "position" 3 (concat [[x, y, part] | part <- [0 .. 5], (x, y) <- [(-sqrt 3, -1), (sqrt 3, -1), (0, 2)]])
-  hits <- perCopy geo "hit" dropCount
-  surfaces <- perCopy geo "surface" dropCount
+  hits <- perCopy geo "hit" (replicate (4 * dropCount) 0)
+  surfaces <- perCopy geo "surface" (replicate (4 * dropCount) 0)
   clock <- new "Uniform" [0 :: Double]
   uniforms <- object ["time" := clock]
   drops <-
@@ -853,7 +858,7 @@ makeGrass colour = do
   let blade = [(-1, 0), (1, 0), (0, 1)]
       petals = [[(-0.87, -0.5), (0.87, -0.5), (0, 1)], [(0.87, 0.5), (-0.87, 0.5), (0, -1)]]
   setAttribute geo "position" 3 (concat [[x, y, part] | (part, corners) <- zip [0 ..] (replicate 5 blade ++ petals), (x, y) <- corners])
-  roots <- perCopy geo "root" (tuftsAcross * tuftsAcross)
+  roots <- perCopy geo "root" (replicate (4 * tuftsAcross * tuftsAcross) 0)
   wind <- new "Uniform" [0 :: Double]
   uniforms <- object ["time" := wind]
   let ground = blend 0.5 (colour Bg) (colour Bg1)
@@ -984,6 +989,101 @@ tuft below checkpoints i j = (V3 x ground z, w)
       | [(Ground, y)] <- [(s.material, y) | s <- below, Just (y, _) <- [topAt x z s.poly]], not (any (covers y) checkpoints) = y
       | otherwise = -1000
     covers y c = norm (V3 x y z - c.cpCentre) < c.cpRadius + 0.35
+
+-- * Leaves and fireflies
+
+-- | Leaves that drift on the wind and fireflies that wander about, all moved by the GPU at
+-- the time of the 'wind'. They fill a box that repeats in all directions, so there are as
+-- many wherever the player goes.
+makeDrifting :: (Role -> Colour) -> Object -> IO Object
+makeDrifting colour wind = do
+  geo <- new "InstancedBufferGeometry" ()
+  -- The left and the right half of a diamond, each with its number as z.
+  setAttribute geo "position" 3 [0, 1, 0, -1, 0, 0, 0, -1, 0, 0, 1, 1, 1, 0, 1, 0, -1, 1]
+  _ <- perCopy geo "random" (take (4 * 220) (randomRs (0, 1) (mkStdGen 1)))
+  uniforms <- object ["time" := wind]
+  drifting <-
+    newMesh geo
+      =<< grained
+        [ "LEAF" := glslColour (blend 0.3 (colour Green) (colour Bg))
+        , "OTHER_LEAF" := glslColour (blend 0.3 (colour Orange) (colour Bg))
+        , "FIREFLY" := glslColour (blend 0.4 (colour Yellow) (colour Green))
+        ]
+      =<< new "ShaderMaterial"
+      =<< object ["uniforms" := uniforms, "vertexShader" := driftingVertex, "fragmentShader" := driftingFragment, "transparent" := True, "depthWrite" := False, "side" := doubleSide]
+  setField drifting "frustumCulled" False
+  pure drifting
+
+driftingVertex :: MisoString
+driftingVertex =
+  """
+  uniform float time;
+  attribute vec4 random;
+  varying vec2 vAt;
+  varying vec3 vColour;
+  varying float vDensity;
+  flat varying int vFirefly;
+  #include <fog_pars_vertex>
+
+  void main() {
+    vFirefly = random.w < 0.5 ? 1 : 0;
+    vAt = position.xy;
+    vec3 turns = 6.2832 * random.xyz;
+    vec3 moved = vFirefly == 1
+      ? sin( time * ( 0.2 + 0.3 * random.zxy ) + turns ) + 0.3 * sin( time * ( 0.9 + random.yzx ) + turns.yzx )
+      // Down and with the wind that bends the grass.
+      : time * vec3( 0.85, -0.45, 0.53 ) + 0.5 * sin( time * ( 0.6 + 0.5 * random.zxy ) + turns );
+    // Seen from the eye.
+    const vec3 box = vec3( 34.0, 14.0, 34.0 );
+    vec3 at = mod( random.xyz * box + moved - cameraPosition, box ) - 0.5 * box;
+    float away = length( at );
+    // Nothing in the player's face, and none where the box repeats.
+    vec3 edge = smoothstep( 0.35, 0.5, abs( at ) / box );
+    float size = smoothstep( 0.8, 2.5, away ) * ( 1.0 - max( edge.x, max( edge.y, edge.z ) ) );
+
+    if ( vFirefly == 1 ) {
+      size *= 0.32;
+      vColour = FIREFLY;
+      // It glows up and fades away.
+      vDensity = smoothstep( 0.1, 1.0, 0.5 + 0.5 * sin( time * ( 0.7 + 0.7 * random.y ) + turns.z ) );
+      vec3 right = normalize( vec3( at.z, 0.0, - at.x ) + vec3( 1e-6, 0.0, 0.0 ) );
+      at += size * ( position.x * right + position.y * normalize( cross( at, right ) ) );
+    } else {
+      size *= 0.1;
+      // One half is in the shade.
+      vColour = ( random.x < 0.5 ? LEAF : OTHER_LEAF ) * ( 1.0 - 0.2 * position.z );
+      vDensity = 1.0;
+      // It turns around slowly, and rocks.
+      vec2 angle = time * ( 0.5 + random.yz ) + turns.xy;
+      vec3 along = normalize( vec3( cos( angle.x ), 0.7 * sin( angle.y ), sin( angle.x ) ) );
+      vec3 side = normalize( cross( along, vec3( 0.8 * sin( angle.y ), 1.0, 0.8 * cos( angle.y ) ) ) );
+      at += size * ( position.y * along + 0.45 * position.x * side + 0.25 * abs( position.x ) * cross( side, along ) );
+    }
+    vGrainAngle = 2.0 / ( projectionMatrix[ 1 ][ 1 ] * 750.0 );
+    vGrainAt = vec3( 99.0 * random.xy + size * position.xy, 0.0 );
+    vGrainNormal = vec3( 0.0, 0.0, 1.0 );
+    vGrainEye = vGrainAt + vec3( 0.0, 0.0, away );
+    gl_Position = projectionMatrix * viewMatrix * vec4( cameraPosition + at, 1.0 );
+  }
+  """
+
+driftingFragment :: MisoString
+driftingFragment =
+  """
+  varying vec2 vAt;
+  varying vec3 vColour;
+  varying float vDensity;
+  flat varying int vFirefly;
+  #include <fog_pars_fragment>
+
+  void main() {
+    // The largest circle in the diamond.
+    float from = 1.4142 * length( vAt );
+    float glow = max( 1.0 - from, 0.0 );
+    gl_FragColor = vec4( vColour, vDensity * ( vFirefly == 1 ? 0.5 * glow * glow + 1.0 - smoothstep( 0.12, 0.2, from ) : 1.0 ) );
+    #include <fog_fragment>
+  }
+  """
 
 -- * Waves
 
@@ -1310,6 +1410,7 @@ drawLevel s f time old now = do
       lv = comeAndGo time (time - was.time) f before
   when (isNothing old.props || old.window /= now.window) $ setField p.starPaint "size" (fromIntegral (snd now.window) / 500 :: Double)
   drawGrass p.meadow newLevel f was time
+  place p.drifting (still <$ guard f.leaves)
   -- In the fog, so what is almost lost in it doesn't hide them.
   place p.sky (Just still{at = f.eye, size = 95})
   setOpacity p.starPaint time
