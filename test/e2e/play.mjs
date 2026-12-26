@@ -151,6 +151,17 @@ async function everyFrameShows(page) {
   return same <= 3;
 }
 
+/* True if the fps stay long enough to read: in over two seconds of uneven frames they
+change at most once a second. */
+async function fpsReadable(page) {
+  const seen = [];
+  for (let i = 0; i < 100; i++) {
+    await page.clock.runFor(i % 3 ? 17 : 34);
+    seen.push(await page.evaluate(() => document.querySelector("#fps")?.textContent));
+  }
+  return parseInt(seen.at(-1)) > 0 && seen.filter((fps, i) => i > 0 && fps !== seen[i - 1]).length <= 3;
+}
+
 /* True if a ray out of the wand's tip, the way the end of the wand points, hits the
 targeted crystal. three.js calls updateMatrixWorld on what it draws, which gets the
 test the scene and the camera. */
@@ -293,6 +304,8 @@ async function main() {
     await page.clock.runFor(500);
     if (await everyFrameShows(page)) console.log("ok: every frame shows the game moving on");
     else fail("some frames don't show the game moving on");
+    if (await fpsReadable(page)) console.log("ok: the fps stay long enough to read");
+    else fail("the fps change too often to read, or show nothing");
 
     // The run starts with the first crystal targeted.
     if (await tipHitsCrystal(page)) console.log("ok: the wand's tip points at the targeted crystal");

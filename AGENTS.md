@@ -344,6 +344,7 @@ Still open:
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
 - HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. It is empty
   when no GA is left. A finish banner shows the time and that free mode is on.
+  The fps change once a second, to be readable: the average of that second. [USER]
 - Viewmodel: a branchy wooden wand coming from the bottom-right corner. The GA beam is
   thick and comes from the wand tip.
 - Target hover: the crystal under the crosshair gets a soft glow around it (a halo
