@@ -361,6 +361,8 @@ Still open:
 - Look: a grid on the ground, all in the colours of one colorscheme. Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
+- Horizon: rows of hills and a fir forest rise out of the mist all around, in shades close to the sky's. They stay
+  as far away wherever the player goes. Only a look, and meant to be calming. [USER]
 - HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. It is empty
   when no GA is left. A finish banner shows the time and that free mode is on.
   The fps change once a second, to be readable: the average of that second. [USER]
