@@ -32,6 +32,18 @@ groundAccel = 35 * runSpeed
 airAccel = 3.5 * runSpeed
 friction = 15 * runSpeed
 
+-- | The same as 'airAccel', while the player slides on a slippery surface. [measured]
+slipperyAccel :: Double
+slipperyAccel = 0.5 * runSpeed
+
+-- | Standing still on a slippery surface for this long (s) bumps the player up, as fast as a jump. [USER]
+slipperyPatience :: Double
+slipperyPatience = 3
+
+-- | Slower than this counts as standing still: wedged between two slopes, the player still jitters.
+stillSpeed :: Double
+stillSpeed = 0.1
+
 -- | How far a player moves in a tick is rounded to this, along each axis. [measured]
 moveGrid :: Double
 moveGrid = 1 / 1024
