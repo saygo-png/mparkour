@@ -59,6 +59,8 @@ data Props = Props
   , sky :: Object
   -- ^ The stars. They stay around the eye, so they seem endlessly far.
   , starPaint :: Paint
+  , horizon :: Object
+  -- ^ Hills and a forest. They stay around the eye too, in front of the stars.
   }
 
 -- | What the last frame drew.
@@ -153,10 +155,11 @@ makeProps Scene3D{scene, camera, colour} = do
   leaf <- makeLeaf (colour Green)
   meadow <- makeGrass colour
   (sky, starPaint) <- makeStars (colour Fg)
+  horizon <- makeHorizon (colour Bg) (colour Green)
   mapM_ (add camera) [wand.held, wand.gray]
-  mapM_ (add scene) ([hemi, sun, beam, halo, leaf.blade, meadow.tufts, sky] ++ map fst (bhopWave : checkpointWaves))
+  mapM_ (add scene) ([hemi, sun, beam, halo, leaf.blade, meadow.tufts, sky, horizon] ++ map fst (bhopWave : checkpointWaves))
   paints <- makePaints colour
-  pure Props{paints, wand, beam, halo, bhopWave, checkpointWaves, leaf, meadow, sky, starPaint}
+  pure Props{paints, wand, beam, halo, bhopWave, checkpointWaves, leaf, meadow, sky, starPaint, horizon}
 
 -- | Frees the GPU's memory when the canvas is gone.
 close :: Scene3D -> IO ()
@@ -560,7 +563,9 @@ makeStars colour = do
   setAttribute geo "twinkle" 1 (concatMap (replicate 40 . fromIntegral) groups)
   paint <- new "PointsMaterial" =<< object ["color" := colour, "transparent" := True, "sizeAttenuation" := False, "depthWrite" := False, "fog" := False]
   setField paint "defines" =<< object ["STARS" := True]
-  (,paint) <$> new "Points" (geo, paint)
+  points <- new "Points" (geo, paint)
+  setField points "renderOrder" (-4 :: Int) -- Behind the hills.
+  pure (points, paint)
 
 -- | Each group of stars shimmers at its own speed. The material's opacity is the time.
 starFragment :: MisoString
@@ -571,6 +576,39 @@ starFragment =
   #endif
 
   """
+
+-- * The horizon
+
+-- | Two rows of hills and a forest in front of them, in shades from the sky's colour to
+-- another. They rise out of the mist at the height of the eye, all around it.
+makeHorizon :: Colour -> Colour -> IO Object
+makeHorizon sky tint = do
+  group <- new "Group" ()
+  -- 'polygons' has 10 m to a texture unit.
+  mist <- linearMask [(0.6, 1), (1, 0)]
+  forM_ (zip [-3 :: Int ..] [(0.05, slopes (hill 17 5 [3, 5, 11])), (0.1, slopes (hill 10 3 [4, 7, 13])), (0.17, slopes forestFloor ++ concat trees)]) $ \(order, (shade, faces)) -> do
+    shape <- polygons faces
+    row <- newMesh shape =<< sheer (blend shade sky tint) ["alphaMap" := mist, "side" := doubleSide, "forceSinglePass" := True, "fog" := False]
+    setField row "renderOrder" order -- Before all else that is see-through.
+    add group row
+  pure group
+  where
+    -- Where the fog has almost swallowed the course, so that the rest of it is behind them.
+    point angle height = V3 (100 * cos angle) height (100 * sin angle)
+    slopes line = [[point a 0, point b 0, point b (line b), point a (line a)] | i <- [0 .. 179], let a = 2 * pi * i / 180, let b = 2 * pi * (i + 1) / 180]
+    -- Whole numbers of waves around the circle, so that it closes.
+    hill height swing waves angle = height + sum [swing / sqrt k * sin (k * angle + height * k) | k <- waves]
+    forestFloor = hill 4 1.5 [5, 9, 16]
+    trees = take 420 (zipWith3 tree (random 1 (0, 2 * pi)) (random 2 (3.5, 8)) (random 3 (0.2, 0.3)))
+    random seed limits = randomRs limits (mkStdGen seed)
+    -- A fir of three triangles, wide ones below.
+    tree angle height slim =
+      [ [point (angle - wide) (ground + low), point (angle + wide) (ground + low), point angle (ground + top)]
+      | (low, top, wide) <- [(-(0.1 * height), 0.55 * height, width), (0.25 * height, 0.8 * height, 0.75 * width), (0.55 * height, height, 0.5 * width)]
+      ]
+      where
+        ground = forestFloor angle
+        width = slim * height / 100
 
 -- * Rain
 
@@ -1275,6 +1313,7 @@ drawLevel s f time old now = do
   -- In the fog, so what is almost lost in it doesn't hide them.
   place p.sky (Just still{at = f.eye, size = 95})
   setOpacity p.starPaint time
+  place p.horizon (Just still{at = f.eye})
   unless (isJust before.settled && before.settled == lv.settled) $ sequence_ (zipWith3 dissolve lv.dissolves before.presences lv.presences)
   forM_ (listToMaybe (drop f.checkpoint f.level.checkpoints)) $ \c -> do
     let age = waveAge (checkpointSpeed * (time - snd lv.reached))
