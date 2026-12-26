@@ -15,7 +15,8 @@ playerRadius = 0.5
 standHeight = 1.8
 -- Crouching lowers the eyes by 0.44 m. [measured]
 crouchHeight = standHeight - 0.44
-eyeBelowTop = 0.15
+-- The eyes are 1.45 m up. [measured]
+eyeBelowTop = 0.35
 
 -- * Ground and air movement
 
@@ -31,11 +32,20 @@ groundAccel = 35 * runSpeed
 airAccel = 3.5 * runSpeed
 friction = 15 * runSpeed
 
+-- | A falling player lands this far above the ground. [measured]
+landingReach :: Double
+landingReach = 0.016
+
+-- | Above 'fastSpeed' the ground slows the player down this much more (per second). [measured]
+fastFriction, fastSpeed :: Double
+fastFriction = 11
+fastSpeed = 6.2
+
 -- | Air speed above 'runSpeed' drains back at this rate (per second). [measured]
 airDrain :: Double
 airDrain = 0.35 * runSpeed
 
--- | Walking backwards is this much slower.
+-- | Walking backwards is this much slower, but not while crouched. [measured]
 backpedalSlowdown :: Double
 backpedalSlowdown = 0.1
 
@@ -75,8 +85,13 @@ maxSubstep = 0.2
 
 -- * GA
 
-gaRange, gaSpeed, gaAccel, gaCooldown, gaEase, gaRelease :: Double
+-- | GA works on targets whose centre is more than 'gaMinRange' away and whose body is within
+-- 'gaRange'. [measured]
+gaMinRange, gaRange :: Double
+gaMinRange = 4
 gaRange = 30
+
+gaSpeed, gaAccel, gaCooldown, gaEase, gaRelease :: Double
 
 -- | Flight speed.
 gaSpeed = 17
@@ -127,9 +142,14 @@ gaHigher = 0.1
 gaFeetUp :: Double
 gaFeetUp = 0.25
 
--- | Cosine of the half angle of the facing cone. [measured]
-facingCosine :: Double
-facingCosine = cos (14.5 * pi / 180)
+-- | How far beside a target's body the player can look and still use it, as with Overwatch's
+-- GA sensitivity at 80%. [measured]
+facingAngle :: Double
+facingAngle = 12 * pi / 180
+
+-- | A target's body, as 'playerRadius' balls this much above its crystal: Mercy is 2 m tall. [measured]
+bodyHeights :: [Double]
+bodyHeights = [-0.4, 0.1, 0.6]
 
 -- | GA takes this long to get going, and then charges in that time. [measured]
 chargeDelay, chargeTime :: Double

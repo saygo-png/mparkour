@@ -296,25 +296,28 @@ lineOfSight level from to = not (any (segmentHitsPoly from to . (.poly)) level.s
 facingTarget :: Level -> PlayerState -> Double -> Maybe Vec
 facingTarget level p range =
   fmap snd . listToMaybe . sortOn (Down . fst) $
-    [ (c, crystal)
+    [ (dot (lookDir p) (normOr 0 (crystal - eye)), crystal)
     | crystal <- activeCrystals level p
-    , let d = crystal - eye
-          dist = norm d
-          c = dot (lookDir p) d / dist
-    , dist <= range
-    , dist > 1e-6
-    , c >= facingCosine
+    , inRange p range crystal
+    , any (faced . subtract eye) (targetBody crystal)
     , lineOfSight level eye crystal
     ]
   where
     eye = eyePos p
+    faced d = acos (min 1 (dot (lookDir p) (normOr 0 d))) <= facingAngle + asin (min 1 (playerRadius / norm d))
+
+-- | The balls that a target's body is made of.
+targetBody :: Vec -> [Vec]
+targetBody crystal = [crystal + V3 0 y 0 | y <- bodyHeights]
+
+-- | Whether a target's body is this close to the eyes.
+inRange :: PlayerState -> Double -> Vec -> Bool
+inRange p range = any ((<= range + playerRadius) . norm . subtract (eyePos p)) . targetBody
 
 -- | Where GA would fly now: the faced crystal, or else the beamed one, which
--- needs no line of sight (6.4). Not to one so close that GA would stop behind the player.
+-- needs no line of sight (6.4).
 gaTarget :: Level -> PlayerState -> Maybe Vec
-gaTarget level p = mfilter (isJust . stopFrom (centre p)) (facingTarget level p gaRange <|> mfilter inRange (fst <$> p.beam))
-  where
-    inRange crystal = norm (crystal - eyePos p) <= gaRange
+gaTarget level p = mfilter ((> gaMinRange) . norm . subtract (centre p)) (facingTarget level p gaRange <|> mfilter (inRange p gaRange) (fst <$> p.beam))
 
 canGa :: Level -> PlayerState -> Bool
 canGa level p = isNothing p.ga && ready p && isJust (gaTarget level p)
@@ -374,7 +377,7 @@ applyEvent level p0 e = case e.evKind of
   Skip by -> skip level by p
   Press a
     | Set.member a p.held -> p
-    | otherwise -> press level a p{held = Set.insert a p.held, boostKept = p.boostKept || a == GA}
+    | otherwise -> press level a p{held = Set.insert a p.held, boostKept = p.boostKept || a == GA && p.boost <= 0}
   Release GA -> letGo{boostKept = False}
   Release a -> p{held = Set.delete a p.held}
   LetGoGa -> letGo
@@ -418,7 +421,7 @@ updateBeam :: Level -> PlayerState -> PlayerState
 updateBeam level p = case p.beam of
   Nothing -> p
   Just (was, lost)
-    | norm (crystal - eyePos p) <= beamRange && lineOfSight level (eyePos p) crystal -> p{beam = Just (crystal, 0)}
+    | inRange p beamRange crystal && lineOfSight level (eyePos p) crystal -> p{beam = Just (crystal, 0)}
     | lost + tickDt > sightGrace -> p{beam = Nothing}
     | otherwise -> p{beam = Just (crystal, lost + tickDt)}
     where
@@ -428,7 +431,7 @@ updateBeam level p = case p.beam of
 updateGa :: Level -> PlayerState -> PlayerState
 updateGa level p = case p.ga of
   Just g -> fly level g p
-  Nothing | Set.member GA p.held && ready p, Just crystal <- gaTarget level p, Just stop <- stopFrom (centre p) crystal -> updateGa level (startGa crystal stop p)
+  Nothing | Set.member GA p.held && ready p, Just crystal <- gaTarget level p -> updateGa level (startGa crystal p)
   Nothing -> p
 
 pulling :: Ga -> Bool
@@ -477,14 +480,14 @@ arriving top v = withY (clampTo gaReleaseSteep v.y) (min 1 (top / max 1e-9 (norm
 arrivalSpeed :: Double -> Vec -> Double
 arrivalSpeed top = min (top + gaReleaseBonus) . norm . arriving top
 
-startGa :: Vec -> Vec -> PlayerState -> PlayerState
-startGa crystal stop p =
+startGa :: Vec -> PlayerState -> PlayerState
+startGa crystal p =
   p
     { ga =
         Just
           Ga
             { gaGoal = crystal
-            , gaStop = stop
+            , gaStop = stopFrom (centre p) crystal
             , gaTime = 0
             , gaUnseen = 0
             , gaPull = 0
@@ -502,14 +505,10 @@ startGa crystal stop p =
     -- How fast the height goes on easing in the next tick.
     motion = p.heightVel * exp (-(crouchEase * tickDt))
 
--- | Where a GA to a crystal stops (6.1), for the player's 'centre'. It needs that point to be
--- ahead of the player.
-stopFrom :: Vec -> Vec -> Maybe Vec
-stopFrom from crystal
-  | norm side < short = Nothing
-  | otherwise = Just (crystal + short *^ normOr 0 side + V3 0 (gaAbove + gaHigher * max 0 away.y) 0)
+-- | Where a GA to a crystal stops (6.1), for the player's 'centre'.
+stopFrom :: Vec -> Vec -> Vec
+stopFrom from crystal = crystal + max 0 (gaShort - gaCloser * abs away.y) *^ normOr 0 side + V3 0 (gaAbove + gaHigher * max 0 away.y) 0
   where
-    short = max 0 (gaShort - gaCloser * abs away.y)
     away = from - crystal
     side = horizontal away
 
@@ -543,8 +542,8 @@ integrate level p = case p.ga of
           speed = along + clampTo (level.gaCurve.gcAccel * tickDt) (g.gaPull - along)
        in speed *^ g.gaDir + fading *^ (g.gaVel - along *^ g.gaDir)
     h = horizontal p.vel
-    running = steer topSpeed groundAccel (approach h 0 (friction * tickDt))
-    air = withY (falling p.vel.y) (steer (max topSpeed (norm drained)) airAccel drained)
+    running = steer groundAccel (approach h 0 ((friction + fastFriction * max 0 (norm h - fastSpeed)) * tickDt))
+    air = withY (falling p.vel.y) (steer airAccel drained)
     -- Gravity, with a drag that balances it at the top speed. In a tick the drag takes no more
     -- than the whole speed.
     falling vy
@@ -557,14 +556,17 @@ integrate level p = case p.ga of
       | otherwise = h - (airDrain * tickDt * (norm h - runSpeed)) *^ normalize h
     -- The keys pull the velocity toward their direction. That only slows the player down
     -- in turns of more than 90 degrees; in others all of it speeds them up.
-    steer fastest accel v
+    steer accel v
       | wish == 0 = v
-      | dot v wish < 0 = turned
+      | dot v wish <= 0 = turned
       | otherwise = min fastest (norm v + accel * tickDt) *^ normalize turned
       where
         turned = approach v (fastest *^ wish) (accel * tickDt)
+        fastest = max topSpeed (norm v)
     wish = wishDir p
-    topSpeed = (if p.crouched then crouchSpeed else runSpeed) * (1 - backpedalSlowdown * max 0 (-(dot wish (dirOf p.yaw 0))))
+    topSpeed
+      | p.crouched = crouchSpeed
+      | otherwise = runSpeed * (1 - backpedalSlowdown * max 0 (-(dot wish (dirOf p.yaw 0))))
 
 -- | Collide-and-slide in sub-steps, checking triggers at each. Returns whether the player died.
 moveAndCollide :: Level -> PlayerState -> (PlayerState, Bool)
@@ -577,19 +579,26 @@ moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
     go 0 p = (p, False)
     go k p =
       let moved = p{pos = p.pos + (tickDt / fromIntegral n) *^ motion p}
-          (resolved, onGround) = resolve (4 :: Int) moved False
+          (resolved, onGround) = (if k == 1 then land else settle) moved
           (triggered, dead) = triggers level (capsule resolved) onGround (not p0.grounded) resolved
        in if dead then (triggered, True) else go (k - 1) triggered
+    -- The ground catches a falling player from a little above it.
+    land p
+      | p.vel.y < 0, caught@(_, True) <- settle p{pos = p.pos - V3 0 landingReach 0} = caught
+      | otherwise = settle p
+    settle p = resolve (4 :: Int) p False
     resolve 0 p onGround = (p, onGround)
     resolve iters p onGround = case sortOn (\(d, _, _) -> Down d) [(d, nrm, s.material) | s <- level.solids, Just (d, nrm) <- [capsuleContact (capsule p) s.poly]] of
       [] -> (p, onGround)
       (d, nrm, mat) : _
         -- Pushed straight up: along a slanted edge normal you'd slide off.
-        | walkable && mat == Ground -> resolve (iters - 1) (pushed (V3 0 ((d + 1e-5) / nrm.y) 0) (withY (p.vel.y - vn / nrm.y) p.vel)){grounded = True} True
+        | walkable && mat == Ground -> resolve (iters - 1) (pushed (V3 0 ((d + 1e-5) / nrm.y) 0) (withY (p.vel.y - vn / nrm.y) p.vel)){grounded = p.grounded || landing} (onGround || landing)
         | otherwise -> resolve (iters - 1) (pushed ((d + 1e-5) *^ nrm) (p.vel - (bounce * vn) *^ nrm)){slipping = p.slipping || walkable} onGround
         where
           vn = dot p.vel nrm
           walkable = nrm.y >= walkableNormalY
+          -- Not when a launch out of the ground pushes the body up.
+          landing = dot (motion p) nrm < 0
           bounce = if not walkable && -vn > bounceThreshold then 1 + restitution else 1
           pushed by v = p{pos = p.pos + by, vel = if vn >= 0 then p.vel else v}
 
@@ -635,7 +644,7 @@ inCircle feet cp = norm (horizontal d) <= cp.cpRadius && abs d.y < 1
 -- | The landing jump (5.2).
 landingJump :: PlayerState -> PlayerState -> PlayerState
 landingJump before after
-  | after.grounded && not before.grounded && bhopReady after = (endGa after){vel = withY jumpVelocity after.vel, grounded = False, slipping = False, bhopStored = False}
+  | after.grounded && not before.grounded && bhopReady after = after{vel = withY jumpVelocity after.vel, grounded = False, slipping = False, bhopStored = False}
   | otherwise = after
 
 -- | Whether a tick had a landing jump, from the states before and after it.

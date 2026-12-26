@@ -84,8 +84,9 @@ All of them are in `src/Mparkour/Config.hs`, with what they mean and which are m
   speed or the current speed, whichever is higher. When the wish is less than 90 degrees from the velocity, that
   only sets the direction: the speed goes up by the full acceleration, up to `fastest`. In sharper turns the
   player slows down. Before that, speed above the run speed drains by 1.925/s of what is above it. [measured]
-- **On the ground** friction slows the player down first, then the keys accelerate them, both at a constant rate
-  and up to the run speed. [measured]
+- **On the ground** friction slows the player down first, then the keys accelerate them, both at a constant rate.
+  The keys speed the player up to the run speed. Above 6.2 m/s the friction grows with the speed. [measured]
+- **Landing:** the ground catches a falling player from 1.6 cm above it. [measured]
 
 ### Exact colliders
 
@@ -140,12 +141,12 @@ second event simply sees the state the first one left behind.
 
 - One stored bhop. Standing on any safe surface stores it. A jump from the ground uses it up, so a
   ground jump never gives a bhop. Walking off a ledge, a GA from the ground, a sling or a cancel all keep
-  it. [USER]
+  it. [USER] A launch that starts below the ground (5.1) neither stores one nor counts as a landing. [measured]
 - On the landing tick, if a bhop is stored and jump is held, jump immediately, skip friction and use it.
   Horizontal speed carries over, and the landing does not kill. [SITE]
 - The next landing with jump still held is a normal one (a death on kill ground). A landing during GA flight
-  never bhops; a landing while GA coasts does. During the boost after a launch (6.3), a landing only bhops once the
-  GA key is let go. [measured]
+  never bhops; a landing in its end window does, and the window goes on. During the boost after a launch
+  (6.3), a landing only bhops once the GA key is let go. [measured]
 - Bhop Reset: touch a safe surface (a slippery prop or slab) between two landings and the bhop is stored
   again. [USER]
 
@@ -177,12 +178,12 @@ second event simply sees the state the first one left behind.
   1.2 m. [measured]
 - GA also arrives when a solid, such as a roof right above the target, holds the player less than 2.8 m from that
   point. [HYP]
-- The end window lasts 0.35 s, also when the player lands before that. [measured] Launches work until it is over,
-  also from the ground. [HYP]
+- The end window lasts 0.35 s, also when the player lands before that. Launches work until it is over,
+  also from the ground. [measured]
 - GA ends on key release, at the end of that window, or on a launch action. The cooldown starts when
   it ends, or after a launch when the boost ends (6.3). [measured]
-- GA only starts when that point is ahead of the player. So it does nothing within 3.7 m of a target on the
-  player's level, but works close to one that is high above. [measured at 3 m, HYP for the exact distance]
+- GA works on targets from 4 m away, whose body (6.4) is within 30 m. The point it flies to can be behind the
+  player. [measured]
 - If an obstacle blocks the flight farther from that point, the player stays in GA pushing against it.
 
 ### 6.2 Charge
@@ -199,7 +200,7 @@ second event simply sees the state the first one left behind.
 - Gravity, drag and the keys act from the tick after the launch. Jump held then glides, so a slingshot straight
   down only falls fast when jump is let go at once, as a turn of the wheel does. [measured]
 - Both start a boost of 0.99 s. Until it ends, holding GA keeps the air drain away (section 4). Releasing GA
-  lets it act and cuts nothing off. [measured]
+  lets it act and cuts nothing off, and pressing GA again doesn't stop it. [measured]
 - GA held through a launch starts the next GA as soon as the cooldown is over and a target is faced (6.1).
   [measured]
 - Releasing GA with no action (Cancel GA): end GA, keep the velocity, start cooldown. An action after that is no
@@ -209,6 +210,9 @@ second event simply sees the state the first one left behind.
 
 - Valid target: anchor in range with line of sight, always ranked as Overwatch's "GA Target Priority"
   setting does with Prefer Facing: the faced crystal, or else the beamed one. [USER]
+- The player faces a target while looking at most 12 degrees beside its body: an upright capsule of 2 m with a
+  radius of 0.5 m, so close targets are easier to face. That is Overwatch with a GA sensitivity of 80%. [measured]
+  The beam uses the same angle. [HYP]
 - A beam-attached target stays valid without line of sight until the beam breaks, 1.5 s after losing sight
   or range. [SITE]
 - A target latched at GA start stays valid for the same grace period, which is what Beamless Propjump
@@ -255,7 +259,6 @@ Use Workshop logging (position, velocity, camera direction per tick) on an empty
 between hypotheses; do not copy trajectories. Record the game version with the data.
 
 Still open:
-- How close to a target GA still starts, and launches from the ground in the end window.
 - Whether a blocked GA charges like a flying one.
 - Slingshots into walls at several angles: restitution and threshold.
 

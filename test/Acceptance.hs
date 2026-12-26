@@ -350,8 +350,8 @@ groundTests =
       -- At 30 degrees into the wall.
       let level = scene [(Ground, box (V3 0 5 (-5)) (V3 50 50 0.5))] [] [V3 0 0 10]
           speed = 20
-          start = (placed level (V3 0 0 (-3))){vel = V3 (speed * cos (pi / 6)) 0 (-(speed * sin (pi / 6))), boost = boostTime}
-          states = runFrom level start [at 0 (Press Jump), at 0 (Press GA)] 0.25
+          start = (placed level (V3 0 0 (-3))){vel = V3 (speed * cos (pi / 6)) 0 (-(speed * sin (pi / 6))), boost = boostTime, boostKept = True}
+          states = runFrom level start [at 0 (Press Jump)] 0.25
       assertBool "hit the wall" (any (\p -> p.vel.z > 0) states || (last states).pos.z > -4)
       check "speed kept" (>= 0.7 * speed) (norm (horizontal (last states).vel))
   , testCase "air_turn_keeps_speed" $ do
@@ -361,9 +361,19 @@ groundTests =
       check "now moving left" (< -(0.9 * runSpeed)) (last states).vel.x
   , testCase "fast_air_turn" $ do
       let (level, start) = falling (V3 0 0 (-14.3))
-          final = horizontal (last (runFrom level start{boost = boostTime} [at 0 (Press GA), at 0 (Press StrafeLeft)] 0.5)).vel
+          final = horizontal (last (runFrom level start{boost = boostTime, boostKept = True} [lookAt 0 (-1) 0 (Press StrafeLeft)] 0.5)).vel
       check "speed kept" ((< 1e-6) . abs . subtract 14.3) (norm final)
       check "about 70 degrees per second" (\turned -> turned > radians 25 && turned < radians 50) (atan2 (-final.x) (-final.z))
+  , -- Logged: two ticks on the ground after a fast landing, with forward held.
+    testCase "fast_landing_slows_down" . forM_ [(15.882, 10.365), (9.933, 6.327)] $ \(before, logged) -> do
+      let level = safeScene [] []
+          start = (placed level 0){vel = V3 0 0 (-before), grounded = True}
+      check (printf "from %.3f to %.3f" before logged) ((< 0.01) . abs . subtract logged) (norm (runFrom level start [at 0 (Press Forward)] 0.1 !! 1).vel)
+  , -- Logged: at 15 mm above the ground a falling player has landed, at 17 mm not yet.
+    testCase "ground_catches_from_above" $ do
+      let level = safeScene [] []
+          lands height = (tickPlayer level [] (placed level (V3 0 (height + 6 * tickDt) 0)){vel = V3 0 (-6 + gravity * tickDt) 0}).grounded
+      assertEqual "15 and 17 mm" [True, False] (map lands [0.015, 0.017])
   , -- Logged: pressing jump in a fast fall throws the player up a little.
     testCase "glide_catches_a_fast_fall" . forM_ [(11.66, -20.47, 2.81), (17.12, -19.13, 6.2), (17.83, -16.66, 2.49)] $ \(over, fall, logged) -> do
       let (level, start) = falling (V3 0 fall (-over))
@@ -422,10 +432,15 @@ gaTests =
     testCase "ga_ends_0.35_s_after_arriving" $ do
       let window target = length (dropWhile pulling (takeWhile flying (run (safeScene [] [target]) [lookAt 0 0 10 (Press GA)] 3)))
       map window [V3 0 (standHeight / 2) (-20), V3 0 8 (-20)] @?= [22, 22]
-  , -- Logged: nothing happens 3 m before a target. High above, the stop is still ahead.
+  , -- Logged: which targets up close GA starts for, by height and distance.
     testCase "no_ga_from_too_close" $ do
-      let starts target pitch = any flying (run (safeScene [] [target]) [lookAt 0 0 pitch (Press GA)] 0.5)
-      map (uncurry starts) [(V3 0 1.9 (-3), 5), (V3 0 1.9 (-8), 5), (V3 0 17 (-3), 80)] @?= [False, True, True]
+      let starts (y, z) = any flying (run (safeScene [] [V3 0 (standHeight / 2 + y) (-z)]) [lookAt 0 0 (atan2 y z * 180 / pi) (Press GA)] 0.5)
+      map starts [(0, 3.8), (0, 4.2), (2, 2.9), (4, 1.5)] @?= [False, True, False, True]
+  , -- Logged: the distance to a level target, and how far beside or below it the player can look.
+    testCase "ga_facing_matches_overwatch" . forM_ [(5, 17.7, 0), (8, 15.7, 0), (20, 13.4, 0), (29, 13, 0), (20, 0, -16.2)] $ \(z, yaw, pitch) -> do
+      let faces off = canGa level (newPlayer level){yaw = radians (yaw + signum yaw * off), pitch = radians (pitch + signum pitch * off)}
+          level = safeScene [] [V3 0 (standHeight / 2) (-z)]
+      map faces [-0.3, 0.3] @?= [True, False]
   , testCase "ga_limit" $ do
       let level = (scene [ground] [V3 0 4 (-12), V3 0 4 (-40)] []){checkpoints = [circle 1000 (Uses 1) 0, circle 3.5 (Uses 1) (V3 0 0 (-5000))]}
           inputs = [lookAt 100 0 8 (Press GA), lookAt 600 0 0 (Release GA), lookAt 2300 0 3 Look, lookAt 2310 0 3 (Press GA)]
@@ -457,6 +472,9 @@ crouchTests =
       check "together bends it" (all (> 0.2) . take 3) bends
       check "less and less" (all (uncurry (>=)) . steps . drop 2) bends
       check "a settled crouch does nothing" (< 0.01) (last bends)
+  , testCase "crouch_walks_backwards_as_fast" $ do
+      let walked key = hdist 0 (last (run (safeScene [] []) [at 0 (Press Crouch), at 200 (Press key)] 1.2)).pos
+      check "same way" (< 1e-6) (abs (walked Back - walked Forward))
   , testCase "reverse_crouch_ga" $
       check "higher" (> maximum (heights plain) + 0.2) (maximum (heights [lookAt 500 0 3 (Press Crouch), lookAt 1452 0 3 (Release Crouch), lookAt 1500 0 3 (Press GA)]))
   , testCase "crouch_ga_under_doorframe" $ do
@@ -491,6 +509,10 @@ launchTests =
   , testCase "hold_after_launch" $ do
       let reach events = maximum [hdist p.pos 0 | p <- run (safeScene [] [V3 0 12 (-10)]) ([lookAt 0 0 45 (Press GA), at 500 (Press Jump)] ++ events) 3, p.pos.y > 0.01 || p.vel.y /= 0]
       check "holding goes clearly farther" (> 1.15 * reach [at (500 + 2 * tickMs) (Release GA)]) (reach [])
+  , -- Logged: letting go of GA after a launch is final.
+    testCase "pressing_ga_again_keeps_no_speed" $ do
+      let flight events = map (.pos) (run (safeScene [] [V3 0 12 (-10)]) ([lookAt 0 0 45 (Press GA), at 500 (Press Jump), at 700 (Release GA)] ++ events) 2)
+      flight [at 800 (Press GA)] @?= flight []
   , testCase "a_toggled_ga_launches_as_far" $ do
       let states let' = run (safeScene [] [V3 0 12 (-10)]) ([lookAt 0 0 45 (Press GA), at 500 (Press Jump)] <> [at (500 + 2 * tickMs) LetGoGa | let']) 5
       assertEqual "same flight" (map (.pos) (take 150 (states False))) (map (.pos) (take 150 (states True)))
@@ -501,6 +523,14 @@ launchTests =
   , -- Logged: the charge, the pitch and the speed.
     testCase "launch_speeds_match_overwatch" . forM_ [(0.31, 0, 12.86), (0.31, 88, 13.648), (0.71, 0, 15.26), (0.71, 45, 16.356), (0.71, 88, 17.403), (1, 30, 18.146), (1, -75, 19.865), (1, 90, 20.4)] $ \(charge, pitch, logged) ->
       check (printf "%.3f at %.0f degrees" logged pitch) ((< 0.001) . abs . subtract logged) (norm (launchVelocity charge (dirOf 0 (radians pitch))))
+  , -- Logged: GA stays active for a moment on the ground, and a launch out of the ground is no landing.
+    testCase "launches_from_the_ground" $ do
+      let ga target events = run (safeScene [] [target]) (at 0 (Press GA) : events) 1.5
+          landed = length (takeWhile (not . (.grounded)) (drop 2 (ga (V3 0 0.9 (-8)) []))) + 4
+          late = ga (V3 0 0.9 (-8)) [lookAt (fromIntegral landed * tickMs) 0 10 (Press Jump)]
+          speeds = [norm (horizontal p.vel) | p <- ga (V3 0 0.1 (-20)) [lookAt 900 0 10 (Press Jump)], p.boost > 0.5]
+      check "still launches" (> 15) (maximum [norm p.vel | p <- drop landed late])
+      check "keeps its speed" (< 1e-9) (maximum speeds - minimum speeds)
   , testCase "superjump_vs_upward_sling" $ do
       let peak key t = maximum [p.pos.y | p <- run (safeScene [] [V3 0 6 (-25)]) [lookAt 0 0 12 (Press GA), lookAt t 0 89 (Press key)] 4]
           superjumps = map (peak Crouch) [200, 600, 1000]
