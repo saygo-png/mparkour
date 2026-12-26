@@ -56,6 +56,11 @@ data Model = Model
   -- ^ The yaw and pitch of the look now.
   , alpha :: Double
   , fps :: Double
+  -- ^ The average of the last whole second, so that it stays long enough to read.
+  , fpsSince :: Double
+  -- ^ When the second being counted began, in ms.
+  , fpsFrames :: Int
+  -- ^ The frames in it so far.
   , frames :: FrameStats
   , drawMs :: Double
   , options :: Options
@@ -141,6 +146,8 @@ initialModel phone options seed bestScore =
     , camera = (0, 0)
     , alpha = 0
     , fps = 0
+    , fpsSince = 0
+    , fpsFrames = 0
     , frames = noFrames
     , drawMs = 0
     , options
@@ -234,17 +241,24 @@ nextFrame :: Double -> [Raw] -> (Double, Double) -> Model -> Model
 nextFrame t raws camera m0 = case m0.planned of
   f : later -> takeInput t raws (f m0{planned = later})
   [] ->
-    runTicks
-      maxTicksPerFrame
+    runTicks maxTicksPerFrame . countFrame t $
       m1
         { lastFrame = Just t
         , camera
-        , fps = if frameMs > 0 then 0.95 * m0.fps + 0.05 * (1000 / frameMs) else m0.fps
         , frames = if m0.options.showFrames then FrameStats.record t m0.drawMs m0.frames else noFrames
         }
   where
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
+
+-- | Counts a frame for the fps, which change once a second.
+countFrame :: Double -> Model -> Model
+countFrame t m
+  | elapsed >= 1000 = m{fps = 1000 * fromIntegral frames / elapsed, fpsSince = t, fpsFrames = 0}
+  | otherwise = m{fpsFrames = frames}
+  where
+    elapsed = t - m.fpsSince
+    frames = m.fpsFrames + 1
 
 -- | What the input until a time does, before the ticks that it is for.
 takeInput :: Double -> [Raw] -> Model -> Model
