@@ -32,6 +32,10 @@ groundAccel = 35 * runSpeed
 airAccel = 3.5 * runSpeed
 friction = 15 * runSpeed
 
+-- | How far a player moves in a tick is rounded to this, along each axis. [measured]
+moveGrid :: Double
+moveGrid = 1 / 1024
+
 -- | A falling player lands this far above the ground. [measured]
 landingReach :: Double
 landingReach = 0.016
