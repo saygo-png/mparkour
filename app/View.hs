@@ -392,6 +392,7 @@ commandNames =
   , (Act StrafeRight, "Right")
   , (Act GA, "GA")
   , (Act Jump, "Jump")
+  , (TapJump, "Tap jump")
   , (Act Crouch, "Crouch")
   , (Act Beam, "Beam")
   , (BackToCheckpoint, "Reset to checkpoint")

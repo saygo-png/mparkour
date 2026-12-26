@@ -31,6 +31,8 @@ import Web
 
 data RawKind
   = RawEvent EventKind
+  | -- | Pressed for one tick.
+    Tapped Action
   | Restarted
   | LockChanged Bool
   | -- | The keys pressed after 'captureKeys'; none when cancelled with Escape.
@@ -87,6 +89,7 @@ push t kind s = s{queue = Raw t kind yaw pitch : s.queue}
 command :: Double -> Bool -> Command -> State -> State
 command t pressed = \case
   Act a -> push t (RawEvent ((if pressed then Press else Release) a))
+  TapJump -> \s -> if Act Jump `elem` heldCommands s.bindings s.down then s else once (Tapped Jump) s
   BackToCheckpoint -> once (RawEvent Respawn)
   RestartRun -> once Restarted
   SkipBack -> once (RawEvent (Skip (-1)))

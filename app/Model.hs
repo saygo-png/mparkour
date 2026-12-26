@@ -265,7 +265,8 @@ countFrame t m
 takeInput :: Double -> [Raw] -> Model -> Model
 takeInput t raws m0 = foldl' handle m0 raws
   where
-    pend kinds r m = m{pending = m.pending ++ map (Event runTime r.rawYaw r.rawPitch) kinds}
+    pend = pendAfter 0
+    pendAfter delay kinds r m = m{pending = m.pending ++ map (Event (runTime + delay) r.rawYaw r.rawPitch) kinds}
       where
         -- An event's time on the run clock; never in a tick that already ran.
         runTime = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
@@ -275,6 +276,9 @@ takeInput t raws m0 = foldl' handle m0 raws
         pend (map Release (range (minBound, maxBound))) r m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
       Restarted -> restart m
       Captured chord -> m{page = Controls, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
+      Tapped a
+        | m.playing -> pendAfter tickMs [Release a] r (pend [Press a] r m)
+        | otherwise -> m
       RawEvent (Skip _) | isJust m.infinite -> m
       RawEvent k
         | m.playing -> pend (if m.options.toggleGa then toggled k else [k]) r m
