@@ -92,6 +92,10 @@ gaEase = 2.5
 -- | The speed on arrival, where GA stops pulling (the dip). [measured]
 gaRelease = 7
 
+-- | GA stays active this long after it stops pulling. [measured]
+gaWindow :: Double
+gaWindow = 0.35
+
 -- | Velocity to the side of the flight direction is gone after this long. [measured]
 gaBlend :: Double
 gaBlend = 0.2
@@ -118,13 +122,18 @@ gaCloser, gaHigher :: Double
 gaCloser = 0.5
 gaHigher = 0.1
 
+-- | While GA pulls, the feet are pulled up this far, so the player can sink that deep into
+-- the ground. [measured]
+gaFeetUp :: Double
+gaFeetUp = 0.25
+
 -- | Cosine of the half angle of the facing cone. [measured]
 facingCosine :: Double
 facingCosine = cos (14.5 * pi / 180)
 
 -- | GA takes this long to get going, and then charges in that time. [measured]
 chargeDelay, chargeTime :: Double
-chargeDelay = 0.032
+chargeDelay = 0.027
 chargeTime = 1
 
 -- | The speed of a slingshot that looks straight ahead, at no and full charge. [measured]
@@ -132,10 +141,10 @@ slingMin, slingMax :: Double
 slingMin = 11
 slingMax = 17
 
--- | The speed of a superjump, and of a slingshot that looks straight up or down. [measured]
-superjumpMin, superjumpMax :: Double
-superjumpMin = 10.2
-superjumpMax = 20.4
+-- | How much faster a full charge makes a superjump, and a slingshot that looks straight up
+-- or down, than one that looks straight ahead. [measured]
+steepBonus :: Double
+steepBonus = 0.2
 
 -- | The pitch (radians) that counts as straight up or down for a launch. [measured]
 steepestPitch :: Double

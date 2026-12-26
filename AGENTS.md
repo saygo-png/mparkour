@@ -127,7 +127,8 @@ second event simply sees the state the first one left behind.
 - **The body keeps the motion it had when GA starts.** While the height eases, the body is moving down (or
   up). GA carries 1.145 times that speed along, at most 3.93 m/s, until it stops pulling: the body is displaced
   by it every tick, on top of the velocity. The velocity itself doesn't include it. [measured]
-- In GA the rest of the crouch pulls the feet up, so the body can sink that much deeper. [measured]
+- While GA pulls, the feet are pulled up 0.25 m, and by the rest of a crouch in progress. The body can sink that
+  deep into the ground, and comes back up when GA stops pulling. [measured]
 - That one rule gives:
   - Crouch GA: crouch and GA nearly together. The body keeps sinking, so the flight is pressed onto the ground
     and passes under things like doorframes. GA steers ever more steeply up at its stop, so it ends in a hop.
@@ -143,7 +144,8 @@ second event simply sees the state the first one left behind.
 - On the landing tick, if a bhop is stored and jump is held, jump immediately, skip friction and use it.
   Horizontal speed carries over, and the landing does not kill. [SITE]
 - The next landing with jump still held is a normal one (a death on kill ground). A landing during GA flight
-  never bhops; a landing while GA coasts does.
+  never bhops; a landing while GA coasts does. During the boost after a launch (6.3), a landing only bhops once the
+  GA key is let go. [measured]
 - Bhop Reset: touch a safe surface (a slippery prop or slab) between two landings and the bhop is stored
   again. [USER]
 
@@ -166,7 +168,7 @@ second event simply sees the state the first one left behind.
 - GA flies to a fixed point and steers at it from wherever it is. For a target on the player's level that point
   is 3.7 m short of the target and 0.5 m higher than the player. Every metre of height between them brings it
   0.5 m closer, until it is right at the target. Every metre that the player starts above the target raises it
-  by 0.1 m. [measured from 10 m below to 10 m above; HYP for less than 10 m below]
+  by 0.1 m. [measured from 20 m below to 16 m above]
 - The speed falls from 17 m/s to the arrival speed over the last 4 m, in proportion to the distance left. The
   arrival speed is the current speed with its horizontal part held to 7 m/s and its vertical part to 5 m/s, and
   at most 8 m/s: 7 for a level GA, 8 for one that climbs at 45 degrees, 5 straight up. [measured]
@@ -175,21 +177,24 @@ second event simply sees the state the first one left behind.
   1.2 m. [measured]
 - GA also arrives when a solid, such as a roof right above the target, holds the player less than 2.8 m from that
   point. [HYP]
-- GA ends on key release, on landing during the end window, or on a launch action. The cooldown starts when
+- The end window lasts 0.35 s, also when the player lands before that. [measured] Launches work until it is over,
+  also from the ground. [HYP]
+- GA ends on key release, at the end of that window, or on a launch action. The cooldown starts when
   it ends, or after a launch when the boost ends (6.3). [measured]
+- GA only starts when that point is ahead of the player. So it does nothing within 3.7 m of a target on the
+  player's level, but works close to one that is high above. [measured at 3 m, HYP for the exact distance]
 - If an obstacle blocks the flight farther from that point, the player stays in GA pushing against it.
 
 ### 6.2 Charge
 
 - Charge rises while GA is active, also against an obstacle (propjump). A fuller bar launches higher and
-  farther. [SITE] It starts to grow two ticks into GA and is full a second later. [measured]
+  farther. [SITE] It starts to grow 27 ms into GA and is full a second later. [measured]
 
 ### 6.3 Actions during GA
 
 - Jump (slingshot): the velocity becomes `normalize(look + lift * up) * speed`, using the look direction at the
-  press. `lift` goes from 0.5 to 0.6 with the charge. `speed` goes from 11 to 17 m/s with the charge when looking
-  ahead, and from 10.2 to 20.4 m/s when looking straight up or down (89 degrees), and in proportion to the
-  pitch in between. [measured]
+  press. `lift` goes from 0.5 to 0.6 with the charge. `speed` goes from 11 to 17 m/s with the charge. Looking up or
+  down adds up to 20% to it, in proportion to the charge and to the pitch (89 degrees counts as straight up). [measured]
 - Crouch (superjump): the same as a slingshot that looks straight up. [measured]
 - Gravity, drag and the keys act from the tick after the launch. Jump held then glides, so a slingshot straight
   down only falls fast when jump is let go at once, as a turn of the wheel does. [measured]
@@ -250,7 +255,7 @@ Use Workshop logging (position, velocity, camera direction per tick) on an empty
 between hypotheses; do not copy trajectories. Record the game version with the data.
 
 Still open:
-- GA to targets a few metres above the player.
+- How close to a target GA still starts, and launches from the ground in the end window.
 - Whether a blocked GA charges like a flying one.
 - Slingshots into walls at several angles: restitution and threshold.
 
