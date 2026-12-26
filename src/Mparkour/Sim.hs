@@ -38,6 +38,7 @@ module Mparkour.Sim (
 
 import Control.Applicative ((<|>))
 import Control.Monad (guard, mfilter)
+import Data.Ix (Ix)
 import Data.List (sortOn, (!?))
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Ord (Down (..))
@@ -51,7 +52,7 @@ import Mparkour.Math
 -- * Input
 
 data Action = Forward | Back | StrafeLeft | StrafeRight | Jump | Crouch | GA | Beam
-  deriving stock (Show, Read, Eq, Ord, Enum, Bounded)
+  deriving stock (Show, Read, Eq, Ord, Bounded, Ix)
 
 data EventKind
   = Press Action

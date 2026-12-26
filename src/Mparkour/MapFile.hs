@@ -7,6 +7,7 @@ module Mparkour.MapFile (parseMap) where
 
 import Control.Monad (forM, forM_, guard)
 import Data.Char (isSpace, toLower)
+import Data.Ix (range)
 import Data.List (elemIndex, find, isPrefixOf, isSuffixOf, sortOn)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Mparkour.Geometry
@@ -90,7 +91,7 @@ toLevel es = do
     check e (textOf "classname" e `elem` ["trigger_kill", "checkpoint", "crystal", "orb_refresh", "orb_required"] ++ groups) $
       "unknown entity " <> show (textOf "classname" e) <> " (editor/mparkour/mparkour.fgd lists the ones the game knows)"
 
-  difficulty <- optional world "difficulty" $ \s -> find ((== map toLower s) . map toLower . difficultyName) [minBound ..]
+  difficulty <- optional world "difficulty" $ \s -> find ((== map toLower s) . map toLower . difficultyName) (range (minBound, maxBound))
   solids <- traverse solid (concatMap (.blocks) (named groups))
   killZones <- traverse solid (concatMap (.blocks) (named ["trigger_kill"]))
 

@@ -16,6 +16,7 @@ import Control.Exception (evaluate)
 import Control.Monad (forM, forM_, guard, mfilter, unless, when, zipWithM_)
 import Data.Char (toLower)
 import Data.IORef
+import Data.Ix (range)
 import Data.List (isPrefixOf, sortOn)
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set (Set)
@@ -307,7 +308,7 @@ buildLevel paints before level = do
         pure Dissolve{mesh, paint, middle, wanted, spread = 1.2, flying = 1, rate = 1}
       -- What is on the way to a checkpoint that is hidden is hidden too.
       onTheWay f section = section <= f.checkpoint + 1
-  forM_ [minBound .. maxBound] $ \m -> shapes (paints.solid m) [s.poly | s <- level.solids, s.material == m]
+  forM_ (range (minBound, maxBound)) $ \m -> shapes (paints.solid m) [s.poly | s <- level.solids, s.material == m]
   shapes paints.killZone (map (.poly) level.killZones)
   orbs <- forM (zip [0 ..] level.orbs) $ \(i, o) -> do
     shape <- new "SphereGeometry" (o.orbRadius, 32 :: Int, 20 :: Int)
@@ -541,7 +542,7 @@ densityMask width height gradient stops = canvasTexture (round width) (round hei
 makeStars :: Colour -> IO (Object, Paint)
 makeStars colour = do
   geo <- new "BufferGeometry" ()
-  let random seed range = randomRs range (mkStdGen seed)
+  let random seed limits = randomRs limits (mkStdGen seed)
       coords height angle = let across = sqrt (1 - height * height) in [across * cos angle, height, across * sin angle]
       -- Those of a group shimmer together, all over the sky.
       groups = [0 .. 7] :: [Int]
@@ -744,12 +745,14 @@ drawRain r newLevel f was time = do
   place r.drops (still <$ guard f.rain)
   when f.rain $ do
     setField r.clock "value" time
-    forM_ [max (lastDrop + 1) (newest - dropCount + 1) .. newest] $ \i -> do
+    send (max (lastDrop + 1) (newest - dropCount + 1))
+  where
+    send i = when (i <= newest) $ do
       let (at, hitTime, facing, random) = raindrop f.eye.y lowest centre below i
           slot = i `mod` dropCount
       setVertex r.hits slot at hitTime
       setVertex r.surfaces slot facing random
-  where
+      send (i + 1)
     elsewhere = newLevel || not was.raining || norm (f.eye - was.lastEye) > 3
     dropsAt t = floor (t * fromIntegral dropsPerSecond) :: Int
     newest = dropsAt time
