@@ -48,9 +48,10 @@ Definitions [SITE]:
 - Cancel GA: release the GA key.
 - Glide: hold jump in the air to slow your fall.
 
-Default inputs (all rebindable): GA = Shift (hold to fly, release to cancel), jump/glide = Space,
-crouch = C, beam = left click, move = WASD, look = mouse, R = back to the last checkpoint, Shift+F+E =
-restart the whole run, C+F+left click = skip to the previous checkpoint, C+F+right click = skip to the next one.
+Default inputs (all rebindable): GA = Shift (hold to fly, release to cancel), jump/glide = Space, tap
+jump = right click (a jump held for one tick, however long the key is), crouch = C, beam = left click, move = WASD,
+look = mouse, R = back to the last checkpoint, Shift+F+E = restart the whole run, C+F+left click = skip to the
+previous checkpoint, C+F+right click = skip to the next one.
 Ctrl is avoided because it collides with browser shortcuts such as Ctrl+W. [USER]
 A setting makes GA a toggle: one press starts or buffers it, the next cancels it. When GA
 ends, also with a launch, the toggle is off again, and the launch goes as far as with GA held. It is the default

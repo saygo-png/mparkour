@@ -21,7 +21,14 @@ import Data.List (intercalate, stripPrefix)
 import Data.Maybe (fromMaybe)
 import Mparkour.Sim (Action (..))
 
-data Command = Act Action | BackToCheckpoint | RestartRun | SkipBack | SkipForward
+data Command
+  = Act Action
+  | -- | Jump held for one tick, however long the key is.
+    TapJump
+  | BackToCheckpoint
+  | RestartRun
+  | SkipBack
+  | SkipForward
   deriving stock (Show, Read, Eq, Ord)
 
 -- | A key by its place on the keyboard, as in the browser's @event.code@, or
@@ -41,6 +48,7 @@ defaultBindings =
   , (Act Back, ["KeyS"])
   , (Act StrafeRight, ["KeyD"])
   , (Act Jump, ["Space"])
+  , (TapJump, ["Mouse3"])
   , (Act Crouch, ["KeyC"])
   , (Act GA, ["ShiftLeft"])
   , (Act GA, ["ShiftRight"])
