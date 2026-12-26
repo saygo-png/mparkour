@@ -13,27 +13,6 @@ type = "Exclude"
 id = "STAN-0302"
 directory = "app/"
 
-# Walking every value of a type with [minBound ..], which derives Enum.
-[[check]]
-type = "Exclude"
-id = "STAN-0010"
-scope = "all"
-
-[[check]]
-type = "Exclude"
-id = "STAN-0011"
-scope = "all"
-
-[[check]]
-type = "Exclude"
-id = "STAN-0012"
-scope = "all"
-
-[[check]]
-type = "Exclude"
-id = "STAN-0210"
-scope = "all"
-
 # In the tests a partial function failing is a failed test.
 [[check]]
 type = "Exclude"

@@ -13,6 +13,7 @@ module Mparkour.Scheme (
 ) where
 
 import Data.Bits (shiftR, (.&.))
+import Data.Ix (Ix, range)
 import Data.Maybe (fromMaybe)
 import Text.Printf (printf)
 
@@ -23,13 +24,13 @@ type Colour = Int
 
 -- | What a colour is for. The names are gruvbox's, and @--bg@ and so on in web/index.html.
 data Role = Bg | Bg1 | Bg2 | Bg3 | Gray | Fg4 | Fg | Red | Orange | Yellow | Green | Aqua | Blue | Purple | Slick | Wood
-  deriving stock (Show, Read, Eq, Enum, Bounded)
+  deriving stock (Show, Read, Eq, Ord, Bounded, Ix)
 
 -- | Every role, and what the settings call it.
 roles :: [(Role, String)]
 roles =
   zip
-    [minBound ..]
+    (range (minBound, maxBound))
     ["Background", "Grid, buttons", "Grid, wide", "Borders", "Inactive", "Faint text", "Text, stars", "Kill zones", "GA charge", "Crystal, beam", "Next checkpoint", "Checkpoint after next", "Refresh orb", "Required orb", "Slippery", "Wand"]
 
 -- | The schemes that come with the game, by name.
@@ -41,7 +42,7 @@ builtIn =
   , ("Monokai", scheme [0x272822, 0x383830, 0x49483e, 0x75715e, 0x75715e, 0xa59f85, 0xf8f8f2, 0xf92672, 0xfd971f, 0xe6db74, 0xa6e22e, 0xa1efe4, 0x66d9ef, 0xae81ff, 0x336d78, 0xcc6633])
   ]
   where
-    scheme = zip [minBound ..]
+    scheme = zip (range (minBound, maxBound))
 
 defaultScheme :: String
 defaultScheme = "Everforest"

@@ -18,6 +18,7 @@ module Mparkour.Level (
 ) where
 
 import Data.Char (isUpper)
+import Data.Ix (Ix)
 import Mparkour.Config
 import Mparkour.Geometry
 import Mparkour.Math
@@ -28,7 +29,7 @@ data Material
     Ground
   | -- | Safe, but air physics: no friction, no jump or crouch. Stores a bhop.
     Slippery
-  deriving stock (Show, Eq, Enum, Bounded)
+  deriving stock (Show, Eq, Ord, Bounded, Ix)
 
 data Solid = Solid {material :: Material, poly :: Poly}
 
@@ -120,7 +121,7 @@ data Difficulty
   | VeryHard
   | Expert
   | SuperExpert
-  deriving stock (Show, Eq, Ord, Enum, Bounded)
+  deriving stock (Show, Eq, Ord, Bounded, Ix)
 
 -- | In words, like "Low Intermediate".
 difficultyName :: Difficulty -> String

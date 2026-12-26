@@ -23,6 +23,7 @@ module Model (
 ) where
 
 import Data.Function (on)
+import Data.Ix (range)
 import Data.List (partition, sortOn)
 import Data.Map (Map)
 import Data.Map qualified as Map
@@ -271,7 +272,7 @@ takeInput t raws m0 = foldl' handle m0 raws
     handle m r = case r.rawKind of
       LockChanged True -> m{playing = True, page = Maps Nothing}
       LockChanged False ->
-        pend (map Release [minBound ..]) r m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
+        pend (map Release (range (minBound, maxBound))) r m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
       Restarted -> restart m
       Captured chord -> m{page = Controls, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
       RawEvent (Skip _) | isJust m.infinite -> m
