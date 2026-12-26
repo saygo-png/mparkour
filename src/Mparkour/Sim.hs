@@ -576,9 +576,11 @@ moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
     n = max 1 (ceiling (norm (motion p0) * tickDt / maxSubstep)) :: Int
     -- The body can move without that being velocity (5.1).
     motion p = p.vel + V3 0 (maybe 0 (.gaCarry) p.ga) 0
+    onGrid (V3 x y z) = V3 (rounded x) (rounded y) (rounded z)
+    rounded x = fromIntegral (round (x / moveGrid) :: Int) * moveGrid
     go 0 p = (p, False)
     go k p =
-      let moved = p{pos = p.pos + (tickDt / fromIntegral n) *^ motion p}
+      let moved = p{pos = p.pos + (1 / fromIntegral n) *^ onGrid (tickDt *^ motion p)}
           (resolved, onGround) = (if k == 1 then land else settle) moved
           (triggered, dead) = triggers level (capsule resolved) onGround (not p0.grounded) resolved
        in if dead then (triggered, True) else go (k - 1) triggered

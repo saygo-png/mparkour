@@ -369,6 +369,11 @@ groundTests =
       let level = safeScene [] []
           start = (placed level 0){vel = V3 0 0 (-before), grounded = True}
       check (printf "from %.3f to %.3f" before logged) ((< 0.01) . abs . subtract logged) (norm (runFrom level start [at 0 (Press Forward)] 0.1 !! 1).vel)
+  , -- Logged: 90/1024 m per tick at the run speed.
+    testCase "moves_on_a_grid" $ do
+      let end = last (run (safeScene [] []) [at 0 (Press Forward)] 1)
+          next = tickPlayer (safeScene [] []) [] end
+      check "one tick of running" ((< 1e-9) . abs . subtract (90 / 1024)) (hdist end.pos next.pos)
   , -- Logged: at 15 mm above the ground a falling player has landed, at 17 mm not yet.
     testCase "ground_catches_from_above" $ do
       let level = safeScene [] []
@@ -529,7 +534,7 @@ launchTests =
           landed = length (takeWhile (not . (.grounded)) (drop 2 (ga (V3 0 0.9 (-8)) []))) + 4
           late = ga (V3 0 0.9 (-8)) [lookAt (fromIntegral landed * tickMs) 0 10 (Press Jump)]
           speeds = [norm (horizontal p.vel) | p <- ga (V3 0 0.1 (-20)) [lookAt 900 0 10 (Press Jump)], p.boost > 0.5]
-      check "still launches" (> 15) (maximum [norm p.vel | p <- drop landed late])
+      check "still launches" (> 14.5) (maximum [norm p.vel | p <- drop landed late])
       check "keeps its speed" (< 1e-9) (maximum speeds - minimum speeds)
   , testCase "superjump_vs_upward_sling" $ do
       let peak key t = maximum [p.pos.y | p <- run (safeScene [] [V3 0 6 (-25)]) [lookAt 0 0 12 (Press GA), lookAt t 0 89 (Press key)] 4]

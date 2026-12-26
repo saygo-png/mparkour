@@ -87,6 +87,7 @@ All of them are in `src/Mparkour/Config.hs`, with what they mean and which are m
   player slows down. Before that, speed above the run speed drains by 1.925/s of what is above it. [measured]
 - **On the ground** friction slows the player down first, then the keys accelerate them, both at a constant rate.
   The keys speed the player up to the run speed. Above 6.2 m/s the friction grows with the speed. [measured]
+- **Movement grid:** how far the player moves in a tick is rounded to 1/1024 m along each axis. [measured]
 - **Landing:** the ground catches a falling player from 1.6 cm above it. [measured]
 
 ### Exact colliders
