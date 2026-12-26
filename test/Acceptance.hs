@@ -340,12 +340,24 @@ groundTests =
       assertBool "still in place" (hdist final.pos (V3 0 0 (-10)) < 1e-9)
       assertBool "no jump" (all (\p -> p.pos.y < 2.01) (drop (round simRate) states))
       assertBool "no crouch" (not final.crouched)
+  , testCase "slippery_bumps_you_up" $ do
+      let states keys = run (safeScene [(Slippery, box 0 (V3 2 1 2))] []){checkpoints = [circle 1000 Unlimited (V3 0 1 0)]} keys 8
+          bumps keys = [i | (i, (a, b)) <- zip [0 :: Int ..] (steps (states keys)), a.vel.y <= 0, b.vel.y > 5]
+      check "after 3 seconds, and again" (\case [a, b] -> abs (fromIntegral a - 3 * simRate) < 3 && b - a > a; _ -> False) (bumps [])
+      check "as high as a jump" ((< 0.05) . abs . subtract 2) (maximum [p.pos.y | p <- states []])
   , testCase "slippery_keeps_sideways_speed" $ do
       let ride m =
             let level = safeScene [(m, box (V3 0 1 (-10)) (V3 0.6 1 3))] []
              in (last (runFrom level (placed level (V3 0 2 (-10))){vel = V3 1 0 0} [] 3)).pos
       check "slid off and fell" (\p -> p.x > 1 && p.y < 0.1) (ride Slippery)
       check "ground stops you" (\p -> p.x < 0.1) (ride Ground)
+  , -- Logged on a 45 degree roof: in half a second you slide at 4.3 m/s, and walking uphill only takes 0.7 off.
+    testCase "slippery_slope" $ do
+      let level = safeScene [(Slippery, ramp (V3 0 10 0) (V3 20 10 10))] []
+          slide fall keys = (last (runFrom level (placed level (V3 0 (10 + playerRadius * (sqrt 2 - 1)) 0)){vel = V3 0 fall 0} keys 0.5)).vel
+      check "slides down" ((< 0.1) . abs . (+ 4.3)) (slide 0 []).z
+      check "also walking uphill" ((< 0.1) . abs . (+ 3.6)) (slide 0 [lookAt 0 180 0 (Press Forward)]).z
+      check "no bounce" ((< 0.01) . abs) (let v = slide (-12) [] in v.y - v.z)
   , testCase "wall_bounce_speed" $ do
       -- At 30 degrees into the wall.
       let level = scene [(Ground, box (V3 0 5 (-5)) (V3 50 50 0.5))] [] [V3 0 0 10]
@@ -596,9 +608,9 @@ bhopTests =
     testCase "no_bhop_while_ga_is_held_after_a_launch" $ do
       let hops release = length (landingJumps (run (safeScene [] [V3 0 0.9 (-20)]) ([at 100 (Press GA), lookAt 500 0 (-30) (Press Jump)] <> [at 600 (Release GA) | release]) 1.4))
       map hops [False, True] @?= [0, 1]
-  , testCase "bhop_reset" $ do
-      let hops solids = length (landingJumps (run (course solids) (cancelled <> [lookAt 1000 0 8 (Press Forward)]) 6))
-      assertEqual "a slippery slab stores one more bhop" (hops [] + 1) (hops [(Slippery, box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75))])
+  , testCase "no_bhop_from_slippery" $ do
+      let hops solids = length (filter (uncurry bhopped) (steps (run (course solids) (cancelled <> [lookAt 1000 0 8 (Press Forward)]) 6)))
+      assertEqual "a slippery slab stores no bhop" (hops []) (hops [(Slippery, box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75))])
   ]
   where
     course solids = scene (ground : solids) [V3 0 3 (-16)] [0, V3 0 0 (-80)]

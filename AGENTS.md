@@ -141,7 +141,7 @@ second event simply sees the state the first one left behind.
 
 ### 5.2 Landing jump (bunnyhop)
 
-- One stored bhop. Standing on any safe surface stores it. A jump from the ground uses it up, so a
+- One stored bhop. Standing on the ground stores it. A jump from the ground uses it up, so a
   ground jump never gives a bhop. Walking off a ledge, a GA from the ground, a sling or a cancel all keep
   it. [USER] A launch that starts below the ground (5.1) neither stores one nor counts as a landing. [measured]
 - On the landing tick, if a bhop is stored and jump is held, jump immediately, skip friction and use it.
@@ -149,8 +149,8 @@ second event simply sees the state the first one left behind.
 - The next landing with jump still held is a normal one (a death on kill ground). A landing during GA flight
   never bhops; a landing in its end window does, and the window goes on. During the boost after a launch
   (6.3), a landing only bhops once the GA key is let go. [measured]
-- Bhop Reset: touch a safe surface (a slippery prop or slab) between two landings and the bhop is stored
-  again. [USER]
+- Bhop Reset: touch the ground during a GA and the bhop is stored again. Slippery surfaces never store
+  one. [USER]
 
 ---
 
@@ -233,7 +233,7 @@ Y = falls out of the rules, L = likely but needs tuning, D = needs a designed ru
 | Late Slingshot / Superjump | end window and charge peak (6.1) | L |
 | Cancel GA Slingshot / Superjump | event order + air drain | L |
 | Bunnyhop, GA Cancel Bhop | landing jump (5.2) | Y |
-| Pseudo Bunnyhop, Bhop Reset | sling velocity into a landing jump; touching a safe surface stores the bhop again (5.2) | Y |
+| Pseudo Bunnyhop, Bhop Reset | sling velocity into a landing jump; touching the ground during a GA stores the bhop again (5.2) | Y |
 | Crouch GA (bhop / sling / sj), Walking Slant Jump, Reverse Crouch GA | motion of the crouch carried into GA (5.1) | Y |
 | Propjump, Beamless Propjump | beam/latch + blocked flight + charge over time | L |
 | Instant Superjump | very short GA that keeps its speed when released, target above | L / D |
@@ -272,9 +272,11 @@ Still open:
   - Ground: the floor and most obstacles (walls, pillars, roofs). Standing on Ground outside the current or
     next checkpoint circle returns you to the last checkpoint, also on top of a wall. Touching it from the
     side is safe. Old, completed checkpoints count as ground.
-  - Slippery: holds you up but never returns you. You stay in the air state on it: no friction, no jump
-    or crouch, air control as usual, so any sideways speed carries you off and balancing on it is hard.
-    Touching it stores a bhop (Bhop Reset).
+  - Slippery: holds you up but never returns you. You stay in the air state on it: no friction, no jump,
+    bhop or crouch, so any sideways speed carries you off and balancing on it is hard. While you slide on
+    it, the movement keys accelerate you by only 2.75 m/s2, a seventh of the air control. Slippery slopes
+    never bounce you. [measured] Standing still on it for 3 seconds bumps you straight up, as high as a
+    jump. [USER]
 
   Touching Ground while a GA is active (flight or coast) never returns you. Only standing on it after the
   GA has ended does. Checkpoints and required orbs work as usual. [USER]

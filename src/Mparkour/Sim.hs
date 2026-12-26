@@ -112,7 +112,9 @@ data PlayerState = PlayerState
   , held :: Set Action
   , grounded :: Bool
   , slipping :: Bool
-  -- ^ On a slippery surface: air physics, but safe, and it stores a bhop.
+  -- ^ On a slippery surface: air physics, but safe.
+  , stillFor :: Double
+  -- ^ How long the player has been standing still on a slippery surface (s).
   , crouched :: Bool
   , height :: Double
   , heightVel :: Double
@@ -166,6 +168,7 @@ unplaced =
     , held = Set.empty
     , grounded = False
     , slipping = False
+    , stillFor = 0
     , crouched = False
     , height = standHeight
     , heightVel = 0
@@ -543,7 +546,7 @@ integrate level p = case p.ga of
        in speed *^ g.gaDir + fading *^ (g.gaVel - along *^ g.gaDir)
     h = horizontal p.vel
     running = steer groundAccel (approach h 0 ((friction + fastFriction * max 0 (norm h - fastSpeed)) * tickDt))
-    air = withY (falling p.vel.y) (steer airAccel drained)
+    air = withY (falling (if p.stillFor >= slipperyPatience then jumpVelocity else p.vel.y)) (steer (if p.slipping then slipperyAccel else airAccel) drained)
     -- Gravity, with a drag that balances it at the top speed. In a tick the drag takes no more
     -- than the whole speed.
     falling vy
@@ -595,13 +598,14 @@ moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
       (d, nrm, mat) : _
         -- Pushed straight up: along a slanted edge normal you'd slide off.
         | walkable && mat == Ground -> resolve (iters - 1) (pushed (V3 0 ((d + 1e-5) / nrm.y) 0) (withY (p.vel.y - vn / nrm.y) p.vel)){grounded = p.grounded || landing} (onGround || landing)
-        | otherwise -> resolve (iters - 1) (pushed ((d + 1e-5) *^ nrm) (p.vel - (bounce * vn) *^ nrm)){slipping = p.slipping || walkable} onGround
+        | otherwise -> resolve (iters - 1) (pushed ((d + 1e-5) *^ nrm) (p.vel - (bounce * vn) *^ nrm)){slipping = p.slipping || slope} onGround
         where
           vn = dot p.vel nrm
           walkable = nrm.y >= walkableNormalY
           -- Not when a launch out of the ground pushes the body up.
           landing = dot (motion p) nrm < 0
-          bounce = if not walkable && -vn > bounceThreshold then 1 + restitution else 1
+          slope = mat == Slippery && nrm.y > 0
+          bounce = if not (walkable || slope) && -vn > bounceThreshold then 1 + restitution else 1
           pushed by v = p{pos = p.pos + by, vel = if vn >= 0 then p.vel else v}
 
 -- | Checkpoints, orbs and kill zones (9), for whether the player is on the ground and was in
@@ -663,6 +667,7 @@ timers p =
     { ticks = if isJust p.finishedAt || isJust p.skippedFrom then p.ticks else p.ticks + 1
     , cooldown = if isJust p.ga || p.boost > 0 then p.cooldown else max 0 (p.cooldown - tickDt)
     , boost = max 0 (p.boost - tickDt)
-    , bhopStored = p.bhopStored || p.grounded || p.slipping
+    , bhopStored = p.bhopStored || p.grounded
+    , stillFor = if p.slipping && norm p.vel < stillSpeed then p.stillFor + tickDt else 0
     , orbNotice = mfilter ((> 0) . (.noticeLeft)) ((\n -> n{noticeLeft = n.noticeLeft - tickDt}) <$> p.orbNotice)
     }
