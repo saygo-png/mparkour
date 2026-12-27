@@ -29,7 +29,7 @@ import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as Set
-import FrameStats (FrameStats, noFrames)
+import FrameStats (Fps, FrameStats, countFrame, noFps, noFrames)
 import FrameStats qualified
 import Input (Raw (..), RawKind (..))
 import Miso.String (MisoString, fromMisoString, ms)
@@ -56,12 +56,7 @@ data Model = Model
   , camera :: (Double, Double)
   -- ^ The yaw and pitch of the look now.
   , alpha :: Double
-  , fps :: Double
-  -- ^ The average of the last whole second, so that it stays long enough to read.
-  , fpsSince :: Double
-  -- ^ When the second being counted began, in ms.
-  , fpsFrames :: Int
-  -- ^ The frames in it so far.
+  , fps :: Fps
   , frames :: FrameStats
   , drawMs :: Double
   , options :: Options
@@ -146,9 +141,7 @@ initialModel phone options seed bestScore =
     , lastFrame = Nothing
     , camera = (0, 0)
     , alpha = 0
-    , fps = 0
-    , fpsSince = 0
-    , fpsFrames = 0
+    , fps = noFps
     , frames = noFrames
     , drawMs = 0
     , options
@@ -242,52 +235,49 @@ nextFrame :: Double -> [Raw] -> (Double, Double) -> Model -> Model
 nextFrame t raws camera m0 = case m0.planned of
   f : later -> takeInput t raws (f m0{planned = later})
   [] ->
-    runTicks maxTicksPerFrame . countFrame t $
+    runTicks
+      maxTicksPerFrame
       m1
         { lastFrame = Just t
         , camera
+        , fps = countFrame t m0.fps
         , frames = if m0.options.showFrames then FrameStats.record t m0.drawMs m0.frames else noFrames
         }
   where
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
 
--- | Counts a frame for the fps, which change once a second.
-countFrame :: Double -> Model -> Model
-countFrame t m
-  | elapsed >= 1000 = m{fps = 1000 * fromIntegral frames / elapsed, fpsSince = t, fpsFrames = 0}
-  | otherwise = m{fpsFrames = frames}
-  where
-    elapsed = t - m.fpsSince
-    frames = m.fpsFrames + 1
-
 -- | What the input until a time does, before the ticks that it is for.
 takeInput :: Double -> [Raw] -> Model -> Model
-takeInput t raws m0 = foldl' handle m0 raws
+takeInput t raws m = foldl' (takeRaw t) m raws
+
+takeRaw :: Double -> Model -> Raw -> Model
+takeRaw t m r = case r.rawKind of
+  LockChanged True -> m{playing = True, page = Maps Nothing}
+  LockChanged False ->
+    pend (map (now . Release) (range (minBound, maxBound))) m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
+  Restarted -> restart m
+  Captured chord -> case m.page of
+    Rebinding c -> m{page = Controls, options = m.options{bindings = bind c chord m.options.bindings}}
+    _other -> m{page = Controls}
+  Tapped a
+    | m.playing -> pend [now (Press a), later tickMs (Release a)] m
+    | otherwise -> m
+  RawEvent (Skip _) | isJust m.infinite -> m
+  RawEvent k
+    | m.playing -> pend (map now (if m.options.toggleGa then toggled k else [k])) m
+    | otherwise -> m
   where
-    pend = pendAfter 0
-    pendAfter delay kinds r m = m{pending = m.pending ++ map (Event (runTime + delay) r.rawYaw r.rawPitch) kinds}
-      where
-        -- An event's time on the run clock; never in a tick that already ran.
-        runTime = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
-    handle m r = case r.rawKind of
-      LockChanged True -> m{playing = True, page = Maps Nothing}
-      LockChanged False ->
-        pend (map Release (range (minBound, maxBound))) r m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
-      Restarted -> restart m
-      Captured chord -> m{page = Controls, options = case m.page of Rebinding c -> m.options{bindings = bind c chord m.options.bindings}; _other -> m.options}
-      Tapped a
-        | m.playing -> pendAfter tickMs [Release a] r (pend [Press a] r m)
-        | otherwise -> m
-      RawEvent (Skip _) | isJust m.infinite -> m
-      RawEvent k
-        | m.playing -> pend (if m.options.toggleGa then toggled k else [k]) r m
-        | otherwise -> m
-      where
-        toggled = \case
-          Release GA -> []
-          Press GA | Set.member GA m.cur.held -> [LetGoGa]
-          k -> [k]
+    pend events m' = m'{pending = m'.pending ++ events}
+    now = later 0
+    later delay = Event (runTime + delay) r.rawYaw r.rawPitch
+    -- The input's time on the run clock; never in a tick that already ran.
+    runTime = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
+    -- With a toggled GA, the next press lets go of it instead.
+    toggled = \case
+      Release GA -> []
+      Press GA | Set.member GA m.cur.held -> [LetGoGa]
+      k -> [k]
 
 -- | The ticks up to the clock, but no more than so many.
 runTicks :: Int -> Model -> Model

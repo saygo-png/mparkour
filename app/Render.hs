@@ -13,7 +13,7 @@ module Render (
 ) where
 
 import Control.Exception (evaluate)
-import Control.Monad (forM, forM_, guard, mfilter, unless, when, zipWithM_)
+import Control.Monad (forM, forM_, guard, mfilter, unless, when, zipWithM, zipWithM_)
 import Data.Char (toLower)
 import Data.IORef
 import Data.Ix (range)
@@ -304,40 +304,65 @@ buildLevel paints before level = do
   let shapes paint polys = unless (null polys) $ do
         shape <- polygons (concatMap polyFaces polys)
         add group =<< newMesh shape paint
-      dissolving like shape middle wanted = do
-        paint <- copyOf like
-        mesh <- newMesh shape paint
-        place mesh Nothing
-        add group mesh
-        pure Dissolve{mesh, paint, middle, wanted, spread = 1.2, flying = 1, rate = 1}
-      -- What is on the way to a checkpoint that is hidden is hidden too.
-      onTheWay f section = section <= f.checkpoint + 1
   forM_ (range (minBound, maxBound)) $ \m -> shapes (paints.solid m) [s.poly | s <- level.solids, s.material == m]
   shapes paints.killZone (map (.poly) level.killZones)
-  orbs <- forM (zip [0 ..] level.orbs) $ \(i, o) -> do
-    shape <- new "SphereGeometry" (o.orbRadius, 32 :: Int, 20 :: Int)
-    orb <- dissolving (paints.orbPaint o.orbKind) shape o.orbCentre $ \f _ -> if onTheWay f o.orbSection && Set.notMember i f.collected then 1 else 0
-    -- The player is inside it, and has to see where to go next.
-    pure orb{flying = 0.3}
-  crystals <- forM level.crystals $ \c -> do
-    let crystal like wanted = dissolving like paints.crystalShape c.crystalPos (\f _ -> if wanted f then 1 else 0)
-    -- The yellow one covers the gray one while it is there.
-    gray <- crystal paints.grayCrystal (\f -> onTheWay f c.crystalTurn.turnCheckpoint)
-    yellow <- crystal paints.yellowCrystal (\f -> c.crystalPos `elem` f.crystals)
-    pure [d{rate = 1.3} | d <- [gray, yellow]]
-  checkpoints <- forM (zip [before ..] level.checkpoints) $ \(number, c) -> do
-    let rim a = V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
-    circle <- polygons [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]]
-    wall <- new "CylinderGeometry" (c.cpRadius, c.cpRadius, 0.49 :: Double, 64 :: Int, 1 :: Int, True)
-    call_ wall "translate" (0 :: Double, 0.245 :: Double, 0 :: Double)
-    forM (zip3 checkpointLooks (snd (paints.circles number)) paints.walls) $ \((kind, _, _), circlePaint, wallPaint) -> do
-      let opacity = checkpointOpacity number kind
-      circleParts <- dissolving circlePaint circle c.cpCentre (\f since -> fst (opacity f since))
-      wallParts <- dissolving wallPaint wall c.cpCentre (\f since -> snd (opacity f since))
-      forM [circleParts, wallParts] $ \d -> do
-        when (kind == NextHidden) $ setField d.mesh "renderOrder" (1 :: Int) -- After what hides it.
-        pure d{spread = 0, rate = checkpointSpeed}
-  pure (group, orbs ++ concat crystals ++ concat (concat checkpoints))
+  orbs <- zipWithM (makeOrb paints group) [0 ..] level.orbs
+  crystals <- mapM (makeCrystal paints group) level.crystals
+  checkpoints <- zipWithM (makeCheckpoint paints group) [before ..] level.checkpoints
+  pure (group, orbs ++ concat crystals ++ concat checkpoints)
+
+-- | Adds a mesh that comes and goes to a group: with its own copy of a paint, its shape, its
+-- middle and when it is there ('wanted').
+dissolving :: Object -> Paint -> Geometry -> Vec -> (Frame -> Double -> Double) -> IO Dissolve
+dissolving group like shape middle wanted = do
+  paint <- copyOf like
+  mesh <- newMesh shape paint
+  place mesh Nothing
+  add group mesh
+  pure Dissolve{mesh, paint, middle, wanted, spread = 1.2, flying = 1, rate = 1}
+
+-- | For 'wanted': all there while something is so.
+while :: (Frame -> Bool) -> Frame -> Double -> Double
+while holds f _ = if holds f then 1 else 0
+
+-- | What is on the way to a checkpoint that is hidden is hidden too.
+onTheWay :: Int -> Frame -> Bool
+onTheWay section f = section <= f.checkpoint + 1
+
+-- | The orb of a number in the level's list.
+makeOrb :: Paints -> Object -> Int -> Orb -> IO Dissolve
+makeOrb paints group i o = do
+  shape <- new "SphereGeometry" (o.orbRadius, 32 :: Int, 20 :: Int)
+  orb <- dissolving group (paints.orbPaint o.orbKind) shape o.orbCentre $ while (\f -> onTheWay o.orbSection f && Set.notMember i f.collected)
+  -- The player is inside it, and has to see where to go next.
+  pure orb{flying = 0.3}
+
+-- | One place of the crystal: gray, and yellow while it is there.
+makeCrystal :: Paints -> Object -> Crystal -> IO [Dissolve]
+makeCrystal paints group c = do
+  gray <- crystal paints.grayCrystal (onTheWay c.crystalTurn.turnCheckpoint)
+  -- It covers the gray one.
+  yellow <- crystal paints.yellowCrystal (\f -> c.crystalPos `elem` f.crystals)
+  pure [d{rate = 1.3} | d <- [gray, yellow]]
+  where
+    crystal like = dissolving group like paints.crystalShape c.crystalPos . while
+
+-- | The circle and the wall of the checkpoint of a number, in all of the 'checkpointLooks'.
+makeCheckpoint :: Paints -> Object -> Int -> Checkpoint -> IO [Dissolve]
+makeCheckpoint paints group number c = do
+  circle <- polygons [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]]
+  wall <- new "CylinderGeometry" (c.cpRadius, c.cpRadius, 0.49 :: Double, 64 :: Int, 1 :: Int, True)
+  call_ wall "translate" (0 :: Double, 0.245 :: Double, 0 :: Double)
+  looks <- forM (zip3 checkpointLooks (snd (paints.circles number)) paints.walls) $ \((kind, _, _), circlePaint, wallPaint) -> do
+    let opacity = checkpointOpacity number kind
+    circlePart <- dissolving group circlePaint circle c.cpCentre (\f since -> fst (opacity f since))
+    wallPart <- dissolving group wallPaint wall c.cpCentre (\f since -> snd (opacity f since))
+    forM [circlePart, wallPart] $ \d -> do
+      when (kind == NextHidden) $ setField d.mesh "renderOrder" (1 :: Int) -- After what hides it.
+      pure d{spread = 0, rate = checkpointSpeed}
+  pure (concat looks)
+  where
+    rim a = V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
 
 -- | The opacity of a checkpoint's circle and wall in one of the 'checkpointLooks', some
 -- seconds after the player reached the one they are at.

@@ -358,20 +358,20 @@ runLog level p0 events n = go 0 p0 events
 
 -- | The tick order of AGENTS.md section 5.
 tickPlayer :: Level -> [Event] -> PlayerState -> PlayerState
-tickPlayer level events p0 =
+tickPlayer level events start =
   let
     -- 1-2. Input events, then crouching.
-    p1 = easeHeight level (foldl' (applyEvent level) p0 events)
+    controlled = easeHeight level (foldl' (applyEvent level) start events)
     -- 3. GA and the beam.
-    p2 = updateGa level (updateBeam level p1)
+    aimed = updateGa level (updateBeam level controlled)
     -- 4-5, 8. Acceleration, gravity, glide, friction.
-    p3 = integrate level p2
+    accelerated = integrate level aimed
     -- 6, 9. Move and collide, and triggers.
-    (p4, died) = moveAndCollide level p3
+    (moved, died) = moveAndCollide level accelerated
     -- 7. Landing jump.
-    p5 = landingJump p3 p4
+    landed = landingJump accelerated moved
    in
-    timers (if died then respawn level p5{deaths = p5.deaths + 1} else p5)
+    timers (if died then respawn level landed{deaths = landed.deaths + 1} else landed)
 
 applyEvent :: Level -> PlayerState -> Event -> PlayerState
 applyEvent level p0 e = case e.evKind of
@@ -401,7 +401,8 @@ launch g dir p =
 
 press :: Level -> Action -> PlayerState -> PlayerState
 press level a p
-  | Just g <- p.ga, Just dir <- lookup a [(Jump, lookDir p), (Crouch, up)] = launch g dir p
+  | Just g <- p.ga, a == Jump = launch g (lookDir p) p
+  | Just g <- p.ga, a == Crouch = launch g up p
   | a == Jump && p.grounded = p{vel = withY jumpVelocity (horizontal p.vel), grounded = False, bhopStored = False}
   | a == Beam = p{beam = (,0) <$> facingTarget level p beamRange}
   -- The rest is read from 'held'.
@@ -470,7 +471,8 @@ fly level g p
       | otherwise = lerp (arrivalSpeed c.gcRelease (norm g.gaVel *^ dir)) c.gcSpeed (min 1 (norm left / easing))
     -- It has arrived once its flight, without the motion it carries along, is past the stop,
     -- or as close to it as solids let the player get.
-    coast = not (pulling g) || (g.gaPull > 0 && (dot (left + V3 0 (g.gaCarry * tickDt) 0) g.gaDir <= 0 || stalled))
+    coast = not (pulling g) || (g.gaPull > 0 && (past || stalled))
+    past = dot (left + V3 0 (g.gaCarry * tickDt) 0) g.gaDir <= 0
     stalled = norm left < gaStallRange && g.gaTime > gaBlend && dot p.vel g.gaDir < gaStall
 
 -- | The part of a velocity that GA lets the player keep when it arrives (6.1).
@@ -526,120 +528,194 @@ approach v target maxDelta
     d = target - v
     m = norm d
 
+-- | The velocity for this tick, from GA, the keys, gravity and friction.
 integrate :: Level -> PlayerState -> PlayerState
-integrate level p = case p.ga of
+integrate level p
   -- A launch starts at its full speed.
-  _ | p.boost >= boostTime -> p
-  Just g
-    | pulling g -> let v = pulled g in p{vel = v, ga = Just g{gaVel = v}}
-    | g.gaPull > 0 -> p{vel = arriving level.gaCurve.gcRelease p.vel}
+  | p.boost >= boostTime = p
+  | Just g <- p.ga, pulling g = let v = pulledVelocity level.gaCurve g in p{vel = v, ga = Just g{gaVel = v}}
+  | Just g <- p.ga, g.gaPull > 0 = p{vel = arriving level.gaCurve.gcRelease p.vel}
   -- Once GA no longer pulls, the player runs or falls like at any other time (6.1).
-  _notPulled
-    | p.grounded -> p{vel = withY (p.vel.y - gravity * tickDt) running}
-    | otherwise -> p{vel = air}
+  | p.grounded = p{vel = groundVelocity p}
+  | otherwise = p{vel = airVelocity p}
+
+-- | GA gets up to speed along the flight, while the velocity to the side fades out.
+pulledVelocity :: GaCurve -> Ga -> Vec
+pulledVelocity curve g = speed *^ g.gaDir + fading *^ (g.gaVel - along *^ g.gaDir)
   where
-    -- Up to speed along the flight, while the velocity to the side fades out.
-    pulled g =
-      let along = dot g.gaVel g.gaDir
-          fading = max 0 (1 - tickDt / max tickDt (gaBlend + tickDt - g.gaTime))
-          speed = along + clampTo (level.gaCurve.gcAccel * tickDt) (g.gaPull - along)
-       in speed *^ g.gaDir + fading *^ (g.gaVel - along *^ g.gaDir)
+    along = dot g.gaVel g.gaDir
+    speed = along + clampTo (curve.gcAccel * tickDt) (g.gaPull - along)
+    fading = max 0 (1 - tickDt / max tickDt (gaBlend + tickDt - g.gaTime))
+
+-- | On the ground: friction, then the keys.
+groundVelocity :: PlayerState -> Vec
+groundVelocity p = withY (p.vel.y - gravity * tickDt) (steer p groundAccel (approach h 0 (slowing * tickDt)))
+  where
     h = horizontal p.vel
-    running = steer groundAccel (approach h 0 ((friction + fastFriction * max 0 (norm h - fastSpeed)) * tickDt))
-    air = withY (falling (if p.stillFor >= slipperyPatience then jumpVelocity else p.vel.y)) (steer (if p.slipping then slipperyAccel else airAccel) drained)
-    -- Gravity, with a drag that balances it at the top speed. In a tick the drag takes no more
-    -- than the whole speed.
-    falling vy
-      | vy > 0 = vy - gravity * tickDt
-      | otherwise = vy + min (norm p.vel) (gravity * (vy / top) * (vy / top) * tickDt) - gravity * tickDt
-      where
-        top = if Set.member Jump p.held then glideFallSpeed else fallSpeed
+    slowing = friction + fastFriction * max 0 (norm h - fastSpeed)
+
+-- | In the air: what is above the run speed drains, then the keys, and the fall.
+airVelocity :: PlayerState -> Vec
+airVelocity p = withY (fallen p) (steer p accel drained)
+  where
+    accel = if p.slipping then slipperyAccel else airAccel
+    h = horizontal p.vel
     drained
       | p.boost > 0 && p.boostKept || norm h <= runSpeed = h
       | otherwise = h - (airDrain * tickDt * (norm h - runSpeed)) *^ normalize h
-    -- The keys pull the velocity toward their direction. That only slows the player down
-    -- in turns of more than 90 degrees; in others all of it speeds them up.
-    steer accel v
-      | wish == 0 = v
-      | dot v wish <= 0 = turned
-      | otherwise = min fastest (norm v + accel * tickDt) *^ normalize turned
-      where
-        turned = approach v (fastest *^ wish) (accel * tickDt)
-        fastest = max topSpeed (norm v)
+
+-- | The upward speed after a tick of gravity, with a drag that balances it at the top speed.
+-- In a tick the drag takes no more than the whole speed.
+fallen :: PlayerState -> Double
+fallen p
+  | vy > 0 = vy - gravity * tickDt
+  | otherwise = vy + min (norm p.vel) (gravity * (vy / top) * (vy / top) * tickDt) - gravity * tickDt
+  where
+    -- Standing still on a slippery surface for too long bumps the player up.
+    vy = if p.stillFor >= slipperyPatience then jumpVelocity else p.vel.y
+    top = if Set.member Jump p.held then glideFallSpeed else fallSpeed
+
+-- | The keys pull a horizontal velocity toward their direction, with some acceleration. That
+-- only slows the player down in turns of more than 90 degrees; in others all of it speeds
+-- them up.
+steer :: PlayerState -> Double -> Vec -> Vec
+steer p accel v
+  | wish == 0 = v
+  | dot v wish <= 0 = turned
+  | otherwise = min fastest (norm v + accel * tickDt) *^ normalize turned
+  where
     wish = wishDir p
+    turned = approach v (fastest *^ wish) (accel * tickDt)
+    fastest = max topSpeed (norm v)
     topSpeed
       | p.crouched = crouchSpeed
       | otherwise = runSpeed * (1 - backpedalSlowdown * max 0 (-(dot wish (dirOf p.yaw 0))))
 
--- | Collide-and-slide in sub-steps, checking triggers at each. Returns whether the player died.
+-- | How the body moves. It can move without that being velocity (5.1).
+bodyMotion :: PlayerState -> Vec
+bodyMotion p = p.vel + V3 0 (maybe 0 (.gaCarry) p.ga) 0
+
+-- | Moves in sub-steps, checking solids and triggers at each. Returns whether the player died.
 moveAndCollide :: Level -> PlayerState -> (PlayerState, Bool)
-moveAndCollide level p0 = go n p0{grounded = False, slipping = False}
+moveAndCollide level p0 = go substeps p0{grounded = False, slipping = False}
   where
-    capsule p = bodyOf p0{pos = p.pos} p.height
-    n = max 1 (ceiling (norm (motion p0) * tickDt / maxSubstep)) :: Int
-    -- The body can move without that being velocity (5.1).
-    motion p = p.vel + V3 0 (maybe 0 (.gaCarry) p.ga) 0
-    onGrid (V3 x y z) = V3 (rounded x) (rounded y) (rounded z)
-    rounded x = fromIntegral (round (x / moveGrid) :: Int) * moveGrid
+    substeps = max 1 (ceiling (norm (bodyMotion p0) * tickDt / maxSubstep)) :: Int
     go 0 p = (p, False)
-    go k p =
-      let moved = p{pos = p.pos + (1 / fromIntegral n) *^ onGrid (tickDt *^ motion p)}
-          (resolved, onGround) = (if k == 1 then land else settle) moved
-          (triggered, dead) = triggers level (capsule resolved) onGround (not p0.grounded) resolved
-       in if dead then (triggered, True) else go (k - 1) triggered
+    go k p
+      | died = (triggered, True)
+      | otherwise = go (k - 1) triggered
+      where
+        moved = p{pos = p.pos + (1 / fromIntegral substeps) *^ onGrid (tickDt *^ bodyMotion p)}
+        (settled, onGround) = if k == 1 then land moved else settle level bodyAt moved
+        (triggered, died) = triggers level (bodyAt settled) onGround (not p0.grounded) settled
+    -- The body keeps the stance it had before the move.
+    bodyAt p = bodyOf p0{pos = p.pos} p.height
     -- The ground catches a falling player from a little above it.
     land p
-      | p.vel.y < 0, caught@(_, True) <- settle p{pos = p.pos - V3 0 landingReach 0} = caught
-      | otherwise = settle p
-    settle p = resolve (4 :: Int) p False
-    resolve 0 p onGround = (p, onGround)
-    resolve iters p onGround = case sortOn (\(d, _, _) -> Down d) [(d, nrm, s.material) | s <- level.solids, Just (d, nrm) <- [capsuleContact (capsule p) s.poly]] of
+      | p.vel.y < 0, caught@(_, True) <- settle level bodyAt p{pos = p.pos - V3 0 landingReach 0} = caught
+      | otherwise = settle level bodyAt p
+    onGrid (V3 x y z) = V3 (rounded x) (rounded y) (rounded z)
+    rounded x = fromIntegral (round (x / moveGrid) :: Int) * moveGrid
+
+-- | Where a body touches a solid.
+data Contact = Contact
+  { depth :: Double
+  , normal :: Vec
+  -- ^ The way out.
+  , touched :: Material
+  }
+
+-- | Pushes a player's body out of the solids, the deepest contact first. Returns whether they
+-- landed on the ground.
+settle :: Level -> (PlayerState -> Capsule) -> PlayerState -> (PlayerState, Bool)
+settle level bodyAt = go (4 :: Int) False
+  where
+    go 0 onGround p = (p, onGround)
+    go tries onGround p = case sortOn (Down . (.depth)) (contacts p) of
       [] -> (p, onGround)
-      (d, nrm, mat) : _
-        -- Pushed straight up: along a slanted edge normal you'd slide off.
-        | walkable && mat == Ground -> resolve (iters - 1) (pushed (V3 0 ((d + 1e-5) / nrm.y) 0) (withY (p.vel.y - vn / nrm.y) p.vel)){grounded = p.grounded || landing} (onGround || landing)
-        | otherwise -> resolve (iters - 1) (pushed ((d + 1e-5) *^ nrm) (p.vel - (bounce * vn) *^ nrm)){slipping = p.slipping || slope} onGround
-        where
-          vn = dot p.vel nrm
-          walkable = nrm.y >= walkableNormalY
-          -- Not when a launch out of the ground pushes the body up.
-          landing = dot (motion p) nrm < 0
-          slope = mat == Slippery && nrm.y > 0
-          bounce = if not (walkable || slope) && -vn > bounceThreshold then 1 + restitution else 1
-          pushed by v = p{pos = p.pos + by, vel = if vn >= 0 then p.vel else v}
+      c : _
+        | walkable c && c.touched == Ground ->
+            let landing = dot (bodyMotion p) c.normal < 0 -- Not when a launch out of the ground pushes the body up.
+             in go (tries - 1) (onGround || landing) (standOn c p){grounded = p.grounded || landing}
+        | otherwise -> go (tries - 1) onGround (slideOff c p)
+    contacts p =
+      [ Contact{depth, normal, touched = s.material}
+      | s <- level.solids
+      , Just (depth, normal) <- [capsuleContact (bodyAt p) s.poly]
+      ]
+
+walkable :: Contact -> Bool
+walkable c = c.normal.y >= walkableNormalY
+
+-- | Pushes straight up: along a slanted edge's normal the player would slide off.
+standOn :: Contact -> PlayerState -> PlayerState
+standOn c p = p{pos = p.pos + V3 0 ((c.depth + 1e-5) / c.normal.y) 0, vel = if into < 0 then withY (p.vel.y - into / c.normal.y) p.vel else p.vel}
+  where
+    into = dot p.vel c.normal
+
+-- | Pushes away from a wall, a ceiling or a slippery surface. Fast players bounce off walls.
+slideOff :: Contact -> PlayerState -> PlayerState
+slideOff c p =
+  p
+    { pos = p.pos + (c.depth + 1e-5) *^ c.normal
+    , vel = if into < 0 then p.vel - (bounce * into) *^ c.normal else p.vel
+    , slipping = p.slipping || slope
+    }
+  where
+    into = dot p.vel c.normal
+    slope = c.touched == Slippery && c.normal.y > 0
+    bounce = if not (walkable c || slope) && -into > bounceThreshold then 1 + restitution else 1
 
 -- | Checkpoints, orbs and kill zones (9), for whether the player is on the ground and was in
--- the air before this tick. After the finish nothing kills.
+-- the air before this tick. Returns whether the player died. After the finish nothing kills.
 triggers :: Level -> Capsule -> Bool -> Bool -> PlayerState -> (PlayerState, Bool)
-triggers level cap onGround landing p
+triggers level body onGround landing p
   | isJust p.finishedAt = (withOrbs, False)
-  | any (isJust . capsuleContact cap . (.poly)) level.killZones = (p, True)
+  | any (isJust . capsuleContact body . (.poly)) level.killZones = (p, True)
   | not onGround = (withOrbs, False)
-  | Just cp <- level.checkpoints !? next, inCircle p.pos cp = if have == need then (reached cp, False) else (withOrbs{orbNotice = Just (OrbNotice have need orbNoticeTime)}, True)
-  -- Outside the circles the ground kills, but not during a GA or on a landing jump.
-  | otherwise = (withOrbs, not (any (inCircle p.pos) (drop p.checkpoint level.checkpoints) || isJust p.ga || landing && bhopReady p))
+  | Just cp <- level.checkpoints !? next
+  , inCircle p.pos cp =
+      if have == need
+        then (reach level cp withOrbs, False)
+        else (withOrbs{orbNotice = Just (OrbNotice have need orbNoticeTime)}, True)
+  | otherwise = (withOrbs, not safe)
   where
-    withOrbs = foldl' takeOrb p (zip [0 ..] level.orbs)
-    takeOrb q (i, o)
-      | Set.member i q.collected || not (capsuleOverlapsSphere cap o.orbCentre o.orbRadius) = q
+    withOrbs = takeOrbs level body p
+    next = p.checkpoint + 1
+    required = orbsWhere (== RequiredFor next) level
+    (have, need) = (length (Set.intersection required withOrbs.collected), length required)
+    -- Outside the circles the ground kills, but not during a GA or on a landing jump.
+    safe = any (inCircle p.pos) (drop p.checkpoint level.checkpoints) || isJust p.ga || landing && bhopReady p
+
+-- | Picks up the orbs that the body touches.
+takeOrbs :: Level -> Capsule -> PlayerState -> PlayerState
+takeOrbs level body p = foldl' take' p (zip [0 ..] level.orbs)
+  where
+    take' q (i, o)
+      | Set.member i q.collected || not (capsuleOverlapsSphere body o.orbCentre o.orbRadius) = q
       | o.orbKind == Refresh = taken{cooldown = if isJust q.ga then q.cooldown else 0, gaLeft = addUses 1 q.gaLeft}
       | otherwise = taken
       where
         taken = q{collected = Set.insert i q.collected}
+
+-- | Reaches the next checkpoint, which starts its section or ends the run.
+reach :: Level -> Checkpoint -> PlayerState -> PlayerState
+reach level cp p =
+  resume
+    p
+      { checkpoint = next
+      , cooldown = 0
+      , gaLeft = if finishing then Unlimited else cp.cpGa
+      , collected = Set.intersection (orbsWhere isForLater level) p.collected
+      , finishedAt = if finishing then Just p.ticks else Nothing
+      , orbNotice = Nothing
+      }
+  where
     next = p.checkpoint + 1
-    required = orbsWhere (== RequiredFor next) level
-    (have, need) = (length (Set.intersection required withOrbs.collected), length required)
-    reached cp =
-      resume
-        withOrbs
-          { checkpoint = next
-          , cooldown = 0
-          , gaLeft = if finishing then Unlimited else cp.cpGa
-          , collected = Set.intersection (orbsWhere (\case RequiredFor later -> later > next; Refresh -> False) level) withOrbs.collected
-          , finishedAt = if finishing then Just p.ticks else Nothing
-          , orbNotice = Nothing
-          }
     finishing = isLast level next
+    isForLater = \case
+      RequiredFor later -> later > next
+      Refresh -> False
 
 -- | Whether the feet are in a checkpoint's circle, and not on a roof over it or below it.
 inCircle :: Vec -> Checkpoint -> Bool
