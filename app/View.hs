@@ -300,7 +300,7 @@ settings :: Put c -> View c () m Msg
 settings put =
   div_
     []
-    [ put "options" (\Model{options = o} -> (o.volume, map (`isOn` o) switches)) optionRows
+    [ put "options" (\Model{options = o} -> (o.fov, o.volume, map (`isOn` o) switches)) optionRows
     , put "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows
     , put "tuning" (.options.curve) curveRows
     , put "reset settings" ((== ConfirmReset Settings) . (.page)) (resetRow Settings resetSettings)
@@ -322,9 +322,13 @@ heading title beside = box "head" [h2_ [] [text title], beside]
 row :: MisoString -> [View c () m Msg] -> View c () m Msg
 row name content = box "row" [span_ [] [text name], box "controls" content]
 
-optionRows :: (Double, [Bool]) -> View c () m Msg
-optionRows (volume, areOn) =
-  div_ [] (sliderRow "Volume" (0, 100) 5 volume (\x o -> o{volume = x}) : zipWith switchRow switches areOn)
+optionRows :: (Double, Double, [Bool]) -> View c () m Msg
+optionRows (fov, volume, areOn) =
+  div_ [] $
+    [ sliderRow "FOV" (80, 120) 1 fov (\x o -> o{fov = x})
+    , sliderRow "Volume" (0, 100) 5 volume (\x o -> o{volume = x})
+    ]
+      ++ zipWith switchRow switches areOn
 
 switchRow :: Switch -> Bool -> View c () m Msg
 switchRow s on = row s.label [input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> setOption (s.turn new))]]

@@ -167,6 +167,7 @@ frame m =
     , bhop = (\(ground, at) -> (ground, (fromIntegral (m.simTick - at) - 1 + m.alpha) * tickDt)) <$> m.bhop
     , bhopStored = m.cur.bhopStored
     , skipped = isJust m.cur.skippedFrom
+    , fov = m.options.fov
     , noise = m.options.noise
     , rain = m.options.rain
     }
@@ -192,7 +193,7 @@ preview file = do
     forM_ made $ \scene -> do
       -- By then, everything has dissolved into the level.
       threadDelay 2000000
-      url <- Render.picture scene (frame m){Render.eye, Render.view, Render.rain = False}
+      url <- Render.picture scene (frame m){Render.eye, Render.view, Render.fov = 73, Render.rain = False}
       image <- Web.new "Image" ()
       setField image "src" url
       Web.call_ Web.body "append" [image]

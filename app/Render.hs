@@ -63,6 +63,8 @@ data Props = Props
 -- | What the last frame drew.
 data Drawn = Drawn
   { window :: (Int, Int)
+  , lens :: Double
+  -- ^ The FOV.
   , noisy :: Maybe Bool
   , props :: Maybe Props
   -- ^ Once a map has been picked.
@@ -93,6 +95,8 @@ data Frame = Frame
   , bhopStored :: Bool
   , skipped :: Bool
   -- ^ The run stands still, after skipping checkpoints.
+  , fov :: Double
+  -- ^ How many degrees wide a 16:9 window sees. Every window sees the same height.
   , noise :: Bool
   , rain :: Bool
   }
@@ -126,11 +130,11 @@ setupWith colour canvas ctx = do
   scene <- new "Scene" ()
   setField scene "background" =<< new "Color" [colour Bg]
   setField scene "fog" =<< new "Fog" (colour Bg, fogNear, fogFar)
-  camera <- new "PerspectiveCamera" (80 :: Double, 1 :: Double, 0.05 :: Double, fogFar)
+  camera <- new "PerspectiveCamera" (1 :: Double, 1 :: Double, 0.05 :: Double, fogFar)
   rainfall <- makeRain (colour Blue) (blend 0.5 (colour Blue) (colour Fg))
   mapM_ (add scene) [camera, rainfall.drops]
   time <- Miso.FFI.now
-  drawn <- newIORef Drawn{window = (0, 0), noisy = Nothing, props = Nothing, levelView = Nothing, motion = motionless (time / 1000)}
+  drawn <- newIORef Drawn{window = (0, 0), lens = 0, noisy = Nothing, props = Nothing, levelView = Nothing, motion = motionless (time / 1000)}
   pure Scene3D{renderer, scene, camera, colour, rainfall, drawn}
 
 makeProps :: Scene3D -> IO Props
@@ -820,15 +824,16 @@ data Wand = Wand
 -- wand's space.
 data Tip = Tip {point :: Vec, along :: Vec}
 
--- | In camera space.
-wandBase :: Vec
-wandBase = V3 0.82 (-0.52) (-0.55)
+-- | In camera space. A narrow FOV zooms in, so the wand is held farther away, to stay as large
+-- and in the same corner.
+wandBase :: Frame -> Vec
+wandBase f = V3 0.82 (-0.52) (0.15 - 1.04 / tan (f.fov * pi / 360))
 
 wandLength :: Double
 wandLength = 0.62
 
 wandRest :: Quaternion
-wandRest = fromUnitVectors up (normalize (V3 0.3 (-0.17) (-0.85) - wandBase))
+wandRest = fromUnitVectors up (normalize (V3 (-0.52) 0.35 (-0.3)))
 
 -- | The model that web/index.html loads (web/models/README.md), painted and scaled to
 -- 'wandLength'. The beam starts at its @Tip@.
@@ -913,7 +918,7 @@ strike f
 
 -- | Where a point of the wand is in the world, by the wand's 'hand'.
 onWand :: Frame -> Quaternion -> Vec -> Vec
-onWand f hand p = f.eye + rotate f.view (wandBase + rotate hand p)
+onWand f hand p = f.eye + rotate f.view (wandBase f + rotate hand p)
 
 -- * Swaying
 
@@ -1066,11 +1071,11 @@ advance tip time f was =
   where
     dt = time - was.time
     -- The tip points at the crystal, not the whole wand, which is crooked.
-    aimed = maybe wandRest (\b -> aiming tip.point tip.along wandRest (rotate (conjugate f.view) (b - f.eye) - wandBase)) f.target
+    aimed = maybe wandRest (\b -> aiming tip.point tip.along wandRest (rotate (conjugate f.view) (b - f.eye) - wandBase f)) f.target
     aim = between was.aim aimed 0.25
     steady = strike f <> aim
     along = rotate (f.view <> steady) up
-    swayNow = swaying wandSway dt (f.eye + rotate f.view wandBase + wandLength *^ along) was.swayNow
+    swayNow = swaying wandSway dt (f.eye + rotate f.view (wandBase f) + wandLength *^ along) was.swayNow
     hand = conjugate f.view <> leant along swayNow <> f.view <> steady <> axisAngle (V3 0 0 1) (snd (wiggleOf f))
 
 -- * Drawing
@@ -1079,12 +1084,12 @@ draw :: Scene3D -> Frame -> IO ()
 draw s f = do
   old <- readIORef s.drawn
   window <- windowSize
-  when (old.window /= window) $ resize s window
+  when ((old.window, old.lens) /= (window, f.fov)) $ resize s window f.fov
   when (old.noisy /= Just f.noise) $ setGrain s.scene f.noise
   time <- (/ 1000) <$> Miso.FFI.now
   place s.camera (Just still{at = f.eye, turn = f.view})
   drawRain s.rainfall (f.picked && Just f.levelNumber /= ((.shown) <$> old.levelView)) f old.motion time
-  let now = old{window, noisy = Just f.noise}
+  let now = old{window, lens = f.fov, noisy = Just f.noise}
   writeIORef s.drawn
     =<< if f.picked
       then drawLevel s f time old now
@@ -1124,7 +1129,7 @@ drawLevel s f time old now = do
           V3 x y z = normOr up (f.eye - crystal)
   place p.halo (glowAt <$> aimedAt f)
   forM_ [(p.wand.held, not f.skipped), (p.wand.gray, f.skipped)] $ \(wand, shows) ->
-    place wand (still{at = wandBase, turn = motion.hand} <$ guard shows)
+    place wand (still{at = wandBase f, turn = motion.hand} <$ guard shows)
   drawLeaf p.leaf f motion.leafNow
   let start = onWand f motion.hand p.wand.tip.point
       beamTo end = still{at = start + 0.5 *^ way, turn = fromUnitVectors up (normalize way), size = V3 0.035 (norm way) 0.035}
@@ -1133,18 +1138,18 @@ drawLevel s f time old now = do
   place p.beam (beamTo <$> f.beamed)
   pure now{props = Just p, levelView = Just lv, motion}
 
--- | Draws the first frame, without the wand and zoomed in, as the data URL of a WebP image.
+-- | Draws the first frame, without the wand, as the data URL of a WebP image.
 picture :: Scene3D -> Frame -> IO MisoString
 picture s f = do
-  setField s.camera "zoom" (2 :: Double)
   -- This makes the wand.
   draw s f
   call_ s.camera "clear" ()
   draw s f
   fromJSValUnchecked =<< call (s.renderer ! "domElement") "toDataURL" ("image/webp" :: MisoString, 0.9 :: Double)
 
-resize :: Scene3D -> (Int, Int) -> IO ()
-resize s (w, h) = do
+resize :: Scene3D -> (Int, Int) -> Double -> IO ()
+resize s (w, h) fov = do
   call_ s.renderer "setSize" (w, h)
+  setField s.camera "fov" (360 / pi * atan (9 / 16 * tan (fov * pi / 360)))
   setField s.camera "aspect" (fromIntegral w / fromIntegral h :: Double)
   call_ s.camera "updateProjectionMatrix" ()
