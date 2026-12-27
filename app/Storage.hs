@@ -31,6 +31,8 @@ import Web qualified
 
 data Options = Options
   { sensitivity :: Double
+  , fov :: Double
+  -- ^ In degrees, as in Overwatch: how wide a 16:9 window sees.
   , volume :: Double
   -- ^ From 0 to 100.
   , showFrames :: Bool
@@ -56,6 +58,7 @@ defaultOptions :: Bool -> Options
 defaultOptions phone =
   Options
     { sensitivity = 2.2
+    , fov = 103
     , volume = 50
     , showFrames = False
     , noise = False
@@ -96,6 +99,7 @@ data Saved = forall a. (Show a, Read a) => Saved MisoString (Options -> a) (a ->
 saved :: [Saved]
 saved =
   [ Saved "settings" (\o -> Settings o.sensitivity o.curve) (\(Settings sensitivity curve) o -> o{sensitivity, curve, volume = o.volume})
+  , Saved "fov" (.fov) (\fov o -> o{fov})
   , Saved "volume" (.volume) (\volume o -> o{volume})
   , Saved "keys" (toSave . (.bindings)) (\keys o -> o{bindings = fromSaved keys})
   , Saved "schemes" (\o -> (o.scheme, o.ownSchemes)) (\(scheme, ownSchemes) o -> o{scheme, ownSchemes})

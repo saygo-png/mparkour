@@ -349,8 +349,8 @@ Still open:
 - Controls: one page lists every action with its keys, and changes them. [USER] Every action takes
   any number of bindings, each a key, a mouse button, or several held together. Mouse sensitivity and toggling GA
   are there too. The controls and the settings each have a button that resets that page to its defaults. [USER]
-- Settings: volume, frame timing, noise effects (off by default), rain (on by default), the colorscheme and the
-  GA curve.
+- Settings: the FOV (in degrees across a 16:9 window as in Overwatch, 103 by default [USER]), volume, frame timing,
+  noise effects (off by default), rain (on by default), the colorscheme and the GA curve.
 - Maps: the menu opens on the map selection [USER], a grid that has room for many maps. Each
   shows a preview picture that the build draws, its title, difficulty and whether it has been completed. Clicking
   a map plays it. The tutorial is always the first one, then the easiest. [USER] Beside the maps are the
