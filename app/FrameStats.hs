@@ -4,6 +4,9 @@
 -- refresh, and how many miss it. The average fps hides single slow frames;
 -- this shows them.
 module FrameStats (
+  Fps (..),
+  noFps,
+  countFrame,
   FrameStats,
   noFrames,
   record,
@@ -19,6 +22,28 @@ import Miso.String (ms)
 import Miso.Svg.Element (polyline_, svg_)
 import Miso.Svg.Property (fill_, points_, stroke_, viewBox_)
 import Text.Printf (printf)
+
+-- | Counts the frames of each second.
+data Fps = Fps
+  { average :: Double
+  -- ^ Of the last whole second, so that it stays long enough to read.
+  , since :: Double
+  -- ^ When the second being counted began, in ms.
+  , counted :: Int
+  -- ^ The frames in it so far.
+  }
+
+noFps :: Fps
+noFps = Fps{average = 0, since = 0, counted = 0}
+
+-- | Counts a frame that started at this time.
+countFrame :: Double -> Fps -> Fps
+countFrame t f
+  | elapsed >= 1000 = Fps{average = 1000 * fromIntegral counted / elapsed, since = t, counted = 0}
+  | otherwise = f{counted}
+  where
+    elapsed = t - f.since
+    counted = f.counted + 1
 
 data FrameStats = FrameStats
   { gaps :: [(Double, Double)]

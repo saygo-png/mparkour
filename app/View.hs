@@ -129,7 +129,7 @@ problems m = maybeToList m.problem ++ ["Your browser blocks storage for this pag
 
 -- | Shows what changes in almost every frame, without miso: 'hud' leaves these empty.
 showLive :: Model -> IO ()
-showLive m = Web.showNumbers (ms (clock (runSeconds p))) (round m.fps) (isJust p.ga) (p.cooldown > 0) (round (100 * clamp01 gaFill))
+showLive m = Web.showNumbers (ms (clock (runSeconds p))) (round m.fps.average) (isJust p.ga) (p.cooldown > 0) (round (100 * clamp01 gaFill))
   where
     -- The GA meter: charge while flying, else the cooldown. Empty with no GA left.
     p = m.cur
@@ -184,7 +184,13 @@ hudOf m =
     , progress =
         if isJust m.infinite
           then Infinite{reached = p.checkpoint, best = m.bestScore}
-          else OnMap{checkpoint = p.checkpoint + 1, skippedFrom = (+ 1) . (.checkpoint) <$> p.skippedFrom, checkpoints = length m.course.level.checkpoints, deaths = p.deaths}
+          else
+            OnMap
+              { checkpoint = p.checkpoint + 1
+              , skippedFrom = (+ 1) . (.checkpoint) <$> p.skippedFrom
+              , checkpoints = length m.course.level.checkpoints
+              , deaths = p.deaths
+              }
     , notices
     , hint = (hint, m.options.bindings) <$ guard m.playing
     , timing = m.frames <$ guard (m.playing && m.options.showFrames)
@@ -194,9 +200,13 @@ hudOf m =
     p = m.cur
     notices =
       [("gaunlimited", "∞") | p.gaLeft == Unlimited]
-        ++ [("orbnotice", "Pick up the " <> (if n.orbsNeed == 1 then "orb" else "orbs") <> ". " <> ms n.orbsHave <> "/" <> ms n.orbsNeed) | Just n <- [p.orbNotice]]
+        ++ [("orbnotice", missingOrbs n) | Just n <- [p.orbNotice]]
         ++ [("problem", e) | Just e <- [m.problem]]
-        ++ [("hint", (if isJust p.skippedFrom then "Finished, but with skipped checkpoints. " else "Finished in " <> ms (clock (runSeconds p)) <> ". ") <> freeMode) | m.playing, isJust p.finishedAt]
+        ++ [("hint", finished <> freeMode) | m.playing, isJust p.finishedAt]
+    missingOrbs n = "Pick up the " <> (if n.orbsNeed == 1 then "orb" else "orbs") <> ". " <> ms n.orbsHave <> "/" <> ms n.orbsNeed
+    finished
+      | isJust p.skippedFrom = "Finished, but with skipped checkpoints. "
+      | otherwise = "Finished in " <> ms (clock (runSeconds p)) <> ". "
     freeMode = "Free mode: the ground is safe and GA is unlimited. " <> keysFor RestartRun m.options.bindings <> " to run again"
     hint
       | isJust m.infinite, p.checkpoint > 0 = ""
@@ -219,7 +229,9 @@ hud h =
     notice (class', content) = box class' [text content]
     (above, below) = case h.progress of
       Infinite{reached, best} -> (("score", ms reached), "Best " <> ms best)
-      OnMap{checkpoint, skippedFrom, checkpoints, deaths} -> (("", "Checkpoint " <> ms checkpoint <> maybe "" (\n -> " (" <> ms n <> ")") skippedFrom <> " / " <> ms checkpoints), "Deaths " <> ms deaths)
+      OnMap{checkpoint, skippedFrom, checkpoints, deaths} ->
+        let from = maybe "" (\n -> " (" <> ms n <> ")") skippedFrom
+         in (("", "Checkpoint " <> ms checkpoint <> from <> " / " <> ms checkpoints), "Deaths " <> ms deaths)
     onKeys bindings = \case
       "Shift" -> shortNames (Act GA) bindings
       "Space" -> shortNames (Act Jump) bindings
@@ -253,14 +265,18 @@ mapTile :: Maybe MisoString -> GameMap -> View c () m Msg
 mapTile selected g =
   box
     "map"
-    [ button_ [class_ "start", onClick (Play (playMap g.file))] [img_ [src_ g.picture], h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g]
+    [ button_
+        [class_ "start", onClick (Play (playMap g.file))]
+        [img_ [src_ g.picture], h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g]
     , button (if selected == Just g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"
     ]
 
 -- | The map whose details are shown: the one the player asks for, else the one being played,
 -- else the first.
 selectedMap :: Model -> Maybe GameMap
-selectedMap m = listToMaybe (mapMaybe (`Map.lookup` m.maps) ([file | Maps (Just file) <- [m.page]] ++ [m.mapName]) ++ mapsInOrder (Map.elems m.maps))
+selectedMap m = listToMaybe (mapMaybe (`Map.lookup` m.maps) (asked ++ [m.mapName]) ++ mapsInOrder (Map.elems m.maps))
+  where
+    asked = [file | Maps (Just file) <- [m.page]]
 
 mapDetails :: Maybe GameMap -> View c () m Msg
 mapDetails selected =
@@ -294,7 +310,9 @@ runsGraph runs =
 
 -- | With a tick if the map has been completed.
 difficultyLine :: GameMap -> View c () m Msg
-difficultyLine g = div_ [] (text (maybe "" (ms . difficultyName) g.mapLevel.difficulty) : [span_ [class_ "completed"] [text " ✓"] | not (null g.runs)])
+difficultyLine g = div_ [] (text name : [span_ [class_ "completed"] [text " ✓"] | not (null g.runs)])
+  where
+    name = maybe "" (ms . difficultyName) g.mapLevel.difficulty
 
 settings :: Put c -> View c () m Msg
 settings put =
@@ -342,15 +360,18 @@ schemeRows (chosen, own) =
           ++ [button "add" (setOption (\o -> o{scheme = newName, ownSchemes = own ++ [(newName, schemeOf o)]})) "+"]
       )
       : [ row (ms chosen) $
-            [Html.label_ [] [input_ [type_ "color", value_ (ms (toHex (colourOf scheme role))), onChange (recolour role)], text (ms label)] | (role, label) <- roles]
+            [ Html.label_ [] [input_ [type_ "color", value_ (ms (toHex (colourOf scheme role))), onChange (recolour role)], text (ms label)]
+            | (role, label) <- roles
+            ]
               ++ [button "reset" (setSchemes defaultScheme (filter ((/= chosen) . fst) own)) "Delete"]
         | Just scheme <- [lookup chosen own]
         ]
   where
     setSchemes scheme ownSchemes = setOption (\o -> o{scheme, ownSchemes})
     newName = fromMaybe "Custom" (find (`notElem` map fst own) ["Custom " <> show i | i <- [1 .. length own + 1]])
-    recolour role hex = setSchemes chosen [(name, if name == chosen then [(r, if r == role then colour else c) | (r, c) <- s] else s) | (name, s) <- own]
+    recolour role hex = setSchemes chosen [(name, if name == chosen then map change s else s) | (name, s) <- own]
       where
+        change (r, c) = (r, if r == role then colour else c)
         colour = fromMaybe 0 (readMaybe ("0x" <> drop 1 (fromMisoString hex)))
 
 -- | The controls: another page of the menu.

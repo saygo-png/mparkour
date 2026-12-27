@@ -76,9 +76,11 @@ outOfSight = 2.4 * fogFar + 30
 -- | Makes ground around a point, further than the player can see. It is made of tiles,
 -- since the GPU is too imprecise for one that is large enough for a whole course.
 pave :: Vec -> Infinite -> Infinite
-pave (V3 x _ z) i = i{paved = i.paved <> around, level = i.level{solids = i.level.solids ++ map (Solid Ground) (mapMaybe tile (Set.toList (around Set.\\ i.paved)))}}
+pave (V3 x _ z) i = i{paved = i.paved <> around, level = i.level{solids = i.level.solids ++ map (Solid Ground) new}}
   where
-    around = Set.fromList [(a, b) | a <- [index (x - outOfSight) .. index (x + outOfSight)], b <- [index (z - outOfSight) .. index (z + outOfSight)]]
+    new = mapMaybe tile (Set.toList (around Set.\\ i.paved))
+    around = Set.fromList [(a, b) | a <- inSight x, b <- inSight z]
+    inSight c = [index (c - outOfSight) .. index (c + outOfSight)]
     index c = round (c / tileSize)
     tile (a, b) = cuboid 0 (V3 (tileSize * fromIntegral a) (-1) (tileSize * fromIntegral b)) (V3 (tileSize / 2) 1 (tileSize / 2))
 
@@ -204,11 +206,18 @@ pick r x xs = fromMaybe x (listToMaybe (drop (floor (r * fromIntegral (length xs
 -- forward.
 cuboid :: Double -> Vec -> Vec -> Maybe Poly
 cuboid yaw middle (V3 right high deep) =
-  brushPoly (concat [[Plane n (dot n middle + half), Plane (negate n) (half - dot n middle)] | (n, half) <- [(V3 (cos yaw) 0 (-(sin yaw)), right), (up, high), (V3 (sin yaw) 0 (cos yaw), deep)]])
+  brushPoly (concatMap sides [(V3 (cos yaw) 0 (-(sin yaw)), right), (up, high), (V3 (sin yaw) 0 (cos yaw), deep)])
+  where
+    sides (n, half) = [Plane n (dot n middle + half), Plane (negate n) (half - dot n middle)]
 
 -- | A column with so many sides, turned by a yaw: how far those are from its middle at the
 -- top, how much further out they go with each metre down, the middle of its top, and its
 -- height.
 column :: Int -> Double -> Double -> Double -> Vec -> Double -> Maybe Poly
 column corners yaw wide slant top tall =
-  brushPoly (Plane up top.y : Plane (negate up) (tall - top.y) : [Plane n (dot n (top + wide *^ out)) | k <- [1 .. corners], let out = dirOf (yaw + 2 * pi * fromIntegral k / fromIntegral corners) 0, let n = normalize (withY slant out)])
+  brushPoly (Plane up top.y : Plane (negate up) (tall - top.y) : map side [1 .. corners])
+  where
+    side k = Plane n (dot n (top + wide *^ out))
+      where
+        out = dirOf (yaw + 2 * pi * fromIntegral k / fromIntegral corners) 0
+        n = normalize (withY slant out)
