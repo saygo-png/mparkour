@@ -36,6 +36,8 @@
         }
       }
     </script>
+    <!-- three.js add-ons import "three". Some browsers ignore an import map after a modulepreload. -->
+    <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
     <!-- What the menu needs, all at once instead of one after another. -->
     <link rel="preload" href="mparkour.wasm" as="fetch" type="application/wasm" crossorigin />
     <link rel="preload" href="fonts/google-sans.woff2" as="font" type="font/woff2" crossorigin />
@@ -138,8 +140,6 @@
     </style>
   </head>
   <body>
-    <!-- three.js add-ons import "three". -->
-    <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
     <script type="module">
       // app/Three.hs (the game's three.js types) uses the global THREE.
       import * as THREE from "three";
