@@ -340,8 +340,10 @@ Still open:
   or beams on random sides of the flight. Others climb to a top at the end of what a launch reaches, or go far under a low
   roof. Sections in a row look different.
 - Difficulty is the margin of error: the smaller it is, the harder the section. [USER] The way that a section is made
-  around works at about 19 ticks in a row at most at difficulty 1, at 9 at 10, and at 1 or 2 from 20 on. The aim, the
+  around works at about 17 ticks in a row at most at difficulty 1, at 7 at 10, and at 1 from 18 on. The aim, the
   checkpoints and the gaps shrink with it.
+- The difficulty sliders say what their number means: how many milliseconds too early or too late a launch may be, and
+  how wide the checkpoint is. [USER]
 - A player who does something else has it no easier. [USER] From difficulty 8 on a search looks for launches of any kind
   that work at too many ticks in a row: 24 at 10, 7 at 14, and 2 from 19 on. It leaves none out, whatever the timing of
   the crouch, the steering in the air, the glides and a bhop on the way. [USER] A launch counts if it leaves 5 cm of room

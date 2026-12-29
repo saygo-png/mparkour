@@ -33,7 +33,7 @@ import Mparkour.Bindings
 import Mparkour.Config (gaCooldown)
 import Mparkour.Level
 import Mparkour.Math
-import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, techName)
+import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, marginsOf, techName)
 import Mparkour.Scheme
 import Mparkour.Sim
 import Mparkour.Ways (Route (..), describe)
@@ -309,8 +309,8 @@ recipeRows r =
     []
     [ heading "Your own map" (button "reset" (change (\old -> defaultRecipe{mapNumber = old.mapNumber})) "Reset")
     , knob "Checkpoints" (2, 40) (fromIntegral (r.sections + 1)) (\x old -> old{sections = round x - 1})
-    , knob "Difficulty at the start" (1, 25) r.easiest (\easiest old -> old{easiest})
-    , knob "Difficulty at the end" (1, 25) r.hardest (\hardest old -> old{hardest})
+    , difficultyRow "Difficulty at the start" r.easiest (\easiest old -> old{easiest})
+    , difficultyRow "Difficulty at the end" r.hardest (\hardest old -> old{hardest})
     , percent "Turns (%)" r.turns (\turns old -> old{turns})
     , percent "Heights (%)" r.heights (\heights old -> old{heights})
     , percent "Obstacles (%)" r.obstacles (\obstacles old -> old{obstacles})
@@ -328,6 +328,10 @@ recipeRows r =
   where
     change f = setOption (\o -> o{recipe = f o.recipe})
     knob name range value set = sliderRow name range 1 value (\x o -> o{recipe = set x o.recipe})
+    -- With what the number means: how far off the timing may be, and how wide the checkpoint is.
+    difficultyRow name value set = sliderRowWith (ms (printf "%.0f: ±%.0f ms error margin, checkpoint %.1f m wide" value (window / 2) width :: String)) name (1, 25) 1 value (\x o -> o{recipe = set x o.recipe})
+      where
+        (window, width) = marginsOf r value
     percent name value set = sliderRow name (0, 200) 10 (100 * value) (\x o -> o{recipe = set (x / 100) o.recipe})
 
 -- | The maps to choose from, and beside them the details of one. An upright phone has no room
@@ -528,9 +532,13 @@ curveRows curve =
 
 -- | A slider over a range in steps, with its value now and what it sets.
 sliderRow :: MisoString -> (Double, Double) -> Double -> Double -> (Double -> Options -> Options) -> View c () m Msg
-sliderRow name (lo, hi) increment value set =
+sliderRow name range increment value = sliderRowWith (ms value) name range increment value
+
+-- | The same with another text for the value.
+sliderRowWith :: MisoString -> MisoString -> (Double, Double) -> Double -> Double -> (Double -> Options -> Options) -> View c () m Msg
+sliderRowWith shown name (lo, hi) increment value set =
   row
     name
     [ input_ [type_ "range", min_ (ms lo), max_ (ms hi), step_ (ms increment), value_ (ms value), onInput (setOption . set . fromMisoString)]
-    , span_ [] [text (ms value)]
+    , span_ [] [text shown]
     ]
