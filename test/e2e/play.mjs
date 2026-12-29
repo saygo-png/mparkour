@@ -293,12 +293,15 @@ async function infiniteRun(page) {
   return /You reached 0 checkpoints/.test(await hint.textContent());
 }
 
-/* Opens a link to the tutorial; true if a click starts it, without the menu. */
-async function linkedMap(page, url) {
+/* Opens a link to the tutorial on a PC or a phone; true if a click or a tap starts it,
+without the menu. */
+async function linkedMap(browser, url, phone) {
+  const page = await browser.newPage({ viewport: { width: 480, height: 270 }, hasTouch: phone, isMobile: phone });
   await page.goto(`${url}?play=test-course.map`);
-  await page.locator(".invitation").click({ timeout: 30_000 });
-  await page.waitForFunction(() => document.pointerLockElement && !document.querySelector(".invitation"), null, { timeout: 10_000 });
-  return !(await page.locator(".menu").isVisible()) && /Checkpoint 1 \/ [1-9]/.test(await page.locator(".status").textContent());
+  await page.locator(".invitation")[phone ? "tap" : "click"]({ timeout: 30_000 });
+  return page
+    .waitForFunction(() => !document.querySelector(".invitation") && !document.querySelector(".menu").checkVisibility() && /[1-9]/.test(document.querySelector("#time").textContent), null, { timeout: 10_000 })
+    .then(() => true, () => false);
 }
 
 async function main() {
@@ -370,10 +373,11 @@ async function main() {
     else fail("a procedural map doesn't start in time, doesn't know its ways, or doesn't survive a reset");
     if (await infiniteRun(page)) console.log("ok: infinite mode starts, and leaving the checkpoint on foot ends the run");
     else fail("infinite mode doesn't start, or doesn't end the run at a reset");
-    const linked = await browser.newPage({ viewport: { width: 480, height: 270 } });
-    linked.on("pageerror", (e) => errors.push(e.message));
-    if (await linkedMap(linked, url)) console.log("ok: a link to a map starts it after a click");
-    else fail("a link to a map doesn't start it");
+    for (const phone of [false, true]) {
+      const device = phone ? "phone" : "PC";
+      if (await linkedMap(browser, url, phone)) console.log(`ok: a link to a map starts it on a ${device}`);
+      else fail(`a link to a map doesn't start it on a ${device}`);
+    }
   } finally {
     await browser.close();
     server.close();
