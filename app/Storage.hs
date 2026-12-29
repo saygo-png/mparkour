@@ -63,36 +63,65 @@ defaultOptions phone =
 schemeOf :: Options -> Scheme
 schemeOf o = fromMaybe (concat (lookup defaultScheme builtIn)) (lookup o.scheme (builtIn ++ o.ownSchemes))
 
--- | What is saved under one key, and how to get and set it.
-data Saved = forall a. (Show a, Read a) => Saved MisoString (Options -> a) (a -> Options -> Options)
+-- | Everything about an option: the name that it is saved under, how to get and set it, and what changes it.
+data Option = forall a. (Eq a, Show a, Read a) => Option MisoString (Options -> a) (a -> Options -> Options) (Control a)
 
-saved :: [Saved]
-saved =
-  [ Saved "settings" (\o -> Settings o.sensitivity o.curve) (\(Settings sensitivity curve) o -> o{sensitivity, curve, volume = o.volume})
-  , Saved "fov" (.fov) (\fov o -> o{fov})
-  , Saved "volume" (.volume) (\volume o -> o{volume})
-  , Saved "recipe" (.recipe) (\recipe o -> o{recipe})
-  , Saved "name" (.playerName) (\playerName o -> o{playerName})
-  , Saved "keys" (toSave . (.bindings)) (\keys o -> o{bindings = fromSaved keys})
-  , Saved "schemes" (\o -> (o.scheme, o.ownSchemes)) (\(scheme, ownSchemes) o -> o{scheme, ownSchemes})
-  , switch "frames" (.showFrames) (\showFrames o -> o{showFrames})
-  , switch "rain" (.rain) (\rain o -> o{rain})
-  , switch "ways" (.showWays) (\showWays o -> o{showWays})
-  , switch "toggle-ga" (.toggleGa) (\toggleGa o -> o{toggleGa})
+-- | What the menu has for an option, with what it says there.
+data Control a where
+  -- | With its range and its steps.
+  Slider :: MisoString -> (Double, Double) -> Double -> Control Double
+  -- | On or off, saved as 1 or 0.
+  Switch :: MisoString -> Control Int
+  -- | Rows that no other option has.
+  Special :: Control a
+
+-- | The options of the settings page and of the controls page, in their order there, and these with all others.
+settingsOptions, controlsOptions, allOptions :: [Option]
+settingsOptions =
+  [ Option "fov" (.fov) (\fov o -> o{fov}) (Slider "FOV" (80, 120) 1)
+  , Option "volume" (.volume) (\volume o -> o{volume}) (Slider "Volume" (0, 100) 5)
+  , switch "frames" "Show frame timing" (.showFrames) (\showFrames o -> o{showFrames})
+  , switch "rain" "Rain" (.rain) (\rain o -> o{rain})
+  , switch "ways" "Show the fastest way" (.showWays) (\showWays o -> o{showWays})
+  , Option "scheme" (.scheme) (\scheme o -> o{scheme}) Special
+  , Option "curve" (.curve) (\curve o -> o{curve, fov = o.fov}) Special
   ]
-  where
-    switch key isOn turn = Saved key (fromEnum . isOn) (turn . (/= 0))
+controlsOptions =
+  [ Option "sensitivity" (.sensitivity) (\sensitivity o -> o{sensitivity, fov = o.fov}) (Slider "Mouse sensitivity" (0.5, 6) 0.1)
+  , switch "toggle-ga" "Toggle GA" (.toggleGa) (\toggleGa o -> o{toggleGa})
+  , Option "keys" (toSave . (.bindings)) (\keys o -> o{bindings = fromSaved keys}) Special
+  ]
+allOptions =
+  settingsOptions
+    ++ controlsOptions
+    ++ [ Option "own-schemes" (.ownSchemes) (\ownSchemes o -> o{ownSchemes}) Special
+       , Option "recipe" (.recipe) (\recipe o -> o{recipe}) Special
+       , Option "name" (.playerName) (\playerName o -> o{playerName}) Special
+       ]
 
--- | The options that are saved together, with these names.
-data Settings = Settings {sensitivity :: Double, curve :: GaCurve}
-  deriving stock (Show, Read)
+switch :: MisoString -> MisoString -> (Options -> Bool) -> (Bool -> Options -> Options) -> Option
+switch key name isOn turn = Option key (fromEnum . isOn) (turn . (/= 0)) (Switch name)
+
+-- | Some options back to what they are in others.
+reset :: [Option] -> Options -> Options -> Options
+reset these defaults now = foldl' (\o (Option _ value set _) -> set (value defaults) o) now these
 
 -- | The saved options, and the defaults for those that aren't.
 loadOptions :: Options -> IO Options
-loadOptions defaults = foldM (\o (Saved k _ set) -> maybe o (`set` o) <$> load k) defaults saved
+loadOptions defaults = foldM (\o (Option k _ set _) -> maybe o (`set` o) <$> load k) defaults (older ++ allOptions)
+  where
+    -- What saves can have instead, for two options each.
+    older =
+      [ Option "settings" (\o -> Settings o.sensitivity o.curve) (\(Settings sensitivity curve) o -> o{sensitivity, curve, fov = o.fov}) Special
+      , Option "schemes" (\o -> (o.scheme, o.ownSchemes)) (\(scheme, ownSchemes) o -> o{scheme, ownSchemes}) Special
+      ]
+
+-- | Shares its names with 'Options', so updates of those there also name another field.
+data Settings = Settings {sensitivity :: Double, curve :: GaCurve}
+  deriving stock (Eq, Show, Read)
 
 saveOptions :: Options -> IO ()
-saveOptions o = forM_ saved $ \(Saved k value _) -> save k (value o)
+saveOptions o = forM_ allOptions $ \(Option k value _ _) -> save k (value o)
 
 -- | What 'save' saved under a name, if it is there and readable. Local storage can be
 -- unavailable (private windows, files): then nothing is remembered.

@@ -68,18 +68,6 @@ open page = Change (\m -> m{page})
 setOption :: (Options -> Options) -> Msg
 setOption f = Change (\m -> m{options = f m.options})
 
--- | Everything on the controls page back to its default.
-resetControls :: Model -> Model
-resetControls m = m{page = Controls, options = m.options{sensitivity = d.sensitivity, toggleGa = d.toggleGa, bindings = d.bindings}}
-  where
-    d = defaultOptions m.phone
-
--- | Everything on the settings page back to its default, but for the player's own schemes.
-resetSettings :: Model -> Model
-resetSettings m = m{page = Settings, options = (defaultOptions m.phone){playerName = o.playerName, recipe = o.recipe, ownSchemes = o.ownSchemes, sensitivity = o.sensitivity, toggleGa = o.toggleGa, bindings = o.bindings}}
-  where
-    o = m.options
-
 -- | The page of the menu that is open, without what is open on it, and whether a map has been
 -- picked, so that there is a run to resume.
 shownPage :: Model -> Maybe (Page, Bool)
@@ -410,22 +398,30 @@ difficultyLine g = div_ [] (text name : [span_ [class_ "completed"] [text " ✓"
 
 settings :: Put c -> View c () m Msg
 settings put =
-  div_
-    []
-    [ put "options" (\Model{options = o} -> ((o.fov, o.volume), o.showFrames, o.rain, o.showWays)) optionRows
-    , put "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows
+  optionsPage
+    put
+    "settings"
+    Settings
+    settingsOptions
+    [ put "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows
     , put "tuning" (.options.curve) curveRows
-    , put "reset settings" ((== ConfirmReset Settings) . (.page)) (resetRow Settings resetSettings)
     ]
 
--- | Resets a page, once the player has confirmed it.
-resetRow :: Page -> (Model -> Model) -> Bool -> View c () m Msg
-resetRow page reset confirming =
-  box "foot" $
-    if confirming
-      then -- Cancel is where Reset was, so that a double click resets nothing.
-        [button "" (open page) "Cancel", button "danger" (Change reset) "Yes, reset"]
-      else [button "reset" (open (ConfirmReset page)) "Reset to defaults"]
+-- | A page, by its name, with the rows of its options, then others, and a button that resets those options once the
+-- player has confirmed it.
+optionsPage :: Put c -> MisoString -> Page -> [Option] -> [View c () m Msg] -> View c () m Msg
+optionsPage put name page own others = div_ [] (mapMaybe optionRow own ++ others ++ [put ("reset " <> name) ((== ConfirmReset page) . (.page)) foot])
+  where
+    optionRow (Option key now set control) = case control of
+      Slider label range increment -> Just (put key (now . (.options)) (\value -> sliderRow label range increment value set))
+      Switch label -> Just (put key (now . (.options)) (\on -> row label [input_ [type_ "checkbox", checked_ (on /= 0), onChecked (\(Miso.Checked new) -> setOption (set (fromEnum new)))]]))
+      Special -> Nothing
+    foot confirming =
+      box "foot" $
+        if confirming
+          then -- Cancel is where Reset was, so that a double click resets nothing.
+            [button "" (open page) "Cancel", button "danger" (Change (\m -> m{page, options = reset own (defaultOptions m.phone) m.options})) "Yes, reset"]
+          else [button "reset" (open (ConfirmReset page)) "Reset to defaults"]
 
 -- | The title of a part of the settings, with something beside it.
 heading :: MisoString -> View c () m Msg -> View c () m Msg
@@ -433,20 +429,6 @@ heading title beside = box "head" [h2_ [] [text title], beside]
 
 row :: MisoString -> [View c () m Msg] -> View c () m Msg
 row name content = box "row" [span_ [] [text name], box "controls" content]
-
-optionRows :: ((Double, Double), Bool, Bool, Bool) -> View c () m Msg
-optionRows ((fov, volume), showFrames, rain, showWays) =
-  div_
-    []
-    [ sliderRow "FOV" (80, 120) 1 fov (\x o -> o{fov = x})
-    , sliderRow "Volume" (0, 100) 5 volume (\x o -> o{volume = x})
-    , switchRow "Show frame timing" showFrames (\on o -> o{showFrames = on})
-    , switchRow "Rain" rain (\on o -> o{rain = on})
-    , switchRow "Show the fastest way" showWays (\on o -> o{showWays = on})
-    ]
-
-switchRow :: MisoString -> Bool -> (Bool -> Options -> Options) -> View c () m Msg
-switchRow name on turn = row name [input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> setOption (turn new))]]
 
 schemeRows :: (String, [(String, Scheme)]) -> View c () m Msg
 schemeRows (chosen, own) =
@@ -474,8 +456,11 @@ schemeRows (chosen, own) =
 -- | The controls: another page of the menu.
 controls :: Put c -> View c () m Msg
 controls put =
-  div_
-    []
+  optionsPage
+    put
+    "controls"
+    Controls
+    controlsOptions
     [ put "capture" (\m -> [ms name | Rebinding c <- [m.page], (command, name, _) <- commands, command == c]) $ \names ->
         div_
           []
@@ -487,17 +472,13 @@ controls put =
             ]
           | name <- names
           ]
-    , put "keys" (\m -> (m.options.sensitivity, m.options.toggleGa, m.options.bindings)) controlRows
-    , put "reset controls" ((== ConfirmReset Controls) . (.page)) (resetRow Controls resetControls)
+    , put "bindings" (.options.bindings) keyRows
     ]
 
-controlRows :: (Double, Bool, Bindings) -> View c () m Msg
-controlRows (sensitivity, toggleGa, bindings) =
+keyRows :: Bindings -> View c () m Msg
+keyRows bindings =
   div_ [] $
-    [ sliderRow "Mouse sensitivity" (0.5, 6) 0.1 sensitivity (\x o -> o{sensitivity = x})
-    , switchRow "Toggle GA" toggleGa (\on o -> o{toggleGa = on})
-    ]
-      ++ [row (ms name) (map (key c) (chordsOf c bindings) ++ [add c]) | (c, name, _) <- commands]
+    [row (ms name) (map (key c) (chordsOf c bindings) ++ [add c]) | (c, name, _) <- commands]
       ++ [row "Pause" [span_ [class_ "fixed"] [text "Esc"]]]
       ++ [box "note" [text "Orange keys do more than one thing."] | any (isShared bindings . snd) bindings]
   where
