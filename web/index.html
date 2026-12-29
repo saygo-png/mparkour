@@ -209,7 +209,7 @@
       wasi.initialize(instance);
       globalThis.wand = loadWand().catch((e) => {
         console.error(e);
-        return new THREE.Group();
+        return Object.assign(new THREE.Group(), { name: "Tip" }).translateY(1);
       });
       await instance.exports.start();
     </script>

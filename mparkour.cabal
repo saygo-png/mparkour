@@ -4,7 +4,6 @@ version: 0
 build-type: Simple
 author: saygo-png
 maintainer: saygo-png <saygo.mail@proton.me>
-extra-source-files: cbits/map.h
 
 common common-options
   default-language: GHC2024
@@ -39,6 +38,8 @@ library
     Mparkour.Level
     Mparkour.MapFile
     Mparkour.Math
+    Mparkour.Player
+    Mparkour.Prelude
     Mparkour.Procedural
     Mparkour.Reach
     Mparkour.Recipe
@@ -47,6 +48,7 @@ library
     Mparkour.Section
     Mparkour.Sim
     Mparkour.Steer
+    Mparkour.Track
     Mparkour.Ways
 
   build-depends:
@@ -71,13 +73,18 @@ executable mparkour
   import: common-options
   hs-source-dirs: app
   main-is: Main.hs
+  default-extensions:
+    DuplicateRecordFields
+    OverloadedStrings
+    RecordWildCards
+
   other-modules:
     FrameStats
-    Grain
     Input
     Model
     Net
     Render
+    Shading
     Sound
     Storage
     Three

@@ -1,65 +1,30 @@
 -- | The game around the sim, with no IO: its clock, the menu's page and the options.
 -- Each frame runs the fixed-rate sim up to the frame's time.
-module Model (
-  Model (..),
-  Page (..),
-  Course (..),
-  GameMap (..),
-  Run (..),
-  Guide (..),
-  Room (..),
-  initialModel,
-  inRoom,
-  isHere,
-  goTo,
-  restart,
-  playMap,
-  invite,
-  startInfinite,
-  startProcedural,
-  newNumber,
-  mapsInOrder,
-  picked,
-  addMap,
-  addRun,
-  changeMap,
-  mapProblem,
-  respond,
-  nextFrame,
-  worked,
-  levelOf,
-  gliding,
-  pickedWay,
-) where
+module Model where
 
-import Control.Applicative ((<|>))
 import Control.Monad ((<$!>))
 import Data.Function (on)
-import Data.Ix (range)
-import Data.List (partition, sortOn, (!?))
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Map.Strict qualified as Map.Strict
-import Data.Maybe (isJust, isNothing)
 import Data.Set qualified as Set
-import FrameStats (Fps, FrameStats, countFrame, noFps, noFrames)
-import FrameStats qualified
+import FrameStats
 import Input (Raw (..), RawKind (..))
-import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Bindings
-import Mparkour.Config (glideFallSpeed, tickDt, tickMs)
-import Mparkour.Feedback (Try, mistake, noTry, watch)
-import Mparkour.Ghosts (Ghost (..), Log (..), Origin (..), Start (..), follow, record, standing)
-import Mparkour.Infinite (Infinite (..), inFront, keepAhead, newInfinite)
+import Mparkour.Feedback
+import Mparkour.Ghosts
+import Mparkour.Infinite hiding (end)
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
-import Mparkour.Math
+import Mparkour.Prelude
 import Mparkour.Procedural (Making (..), Recipe (..), Stage (..), buildMap, portionOf)
 import Mparkour.Sim
+import Mparkour.Track (Track (..))
 import Mparkour.Ways (Route (way), waysThrough)
 import Sound (Sound (..))
 import Storage (Options (..))
 import System.Random (StdGen, mkStdGen, randomR)
+import Web (MisoString, fromMisoString, ms)
 
 data Model = Model
   { playing :: Bool
@@ -76,6 +41,7 @@ data Model = Model
   , fps :: Fps
   , frames :: FrameStats
   , drawMs :: Double
+  -- ^ How long the last frame took to draw.
   , options :: Options
   , phone :: Bool
   , page :: Page
@@ -242,10 +208,10 @@ restart m = if isJust m.infinite then newRun m else startOver m
 -- | Back to the start of the course. The clock, the look and what the player holds go on, but
 -- a GA key still held doesn't start one there.
 startOver :: Model -> Model
-startOver m = inRoom (\r -> r{mine = Log start{number = r.mine.start.number + 1} mempty}) m{prev = p, cur = p, bhop = Nothing, try = noTry, wrong = Nothing}
+startOver m = inRoom (\r -> r{mine = Log (start (r.mine.start.number + 1)) mempty}) m{prev = p, cur = p, bhop = Nothing, try = noTry, wrong = Nothing}
   where
-    p = standing m.course.level start
-    start = Start{number = 0, origin = m.course.origin, yaw = m.cur.yaw, pitch = m.cur.pitch, held = Set.delete GA m.cur.held}
+    p = standing m.course.level (start 0)
+    start number = Start{number, origin = m.course.origin, yaw = m.cur.yaw, pitch = m.cur.pitch, held = Set.delete GA m.cur.held}
 
 -- | Changes the room, if there is one. At once, as it changes in every frame: a change left for later
 -- would keep the frame before it in memory.
@@ -286,21 +252,18 @@ newNumber m = m{seed = later, options = m.options{recipe = m.options.recipe{mapN
   where
     (mapNumber, later) = randomR (1, 999999) m.seed
 
+-- | Another infinite course, which starts the way the player looks.
 startInfinite :: Model -> Model
-startInfinite = newCourse
-
--- | Another infinite course, which starts the way the player looks. In a room a reset keeps the
--- course, so that the players stay together.
-newRun :: Model -> Model
-newRun m = (if isJust m.room then startOver m else newCourse m){lastScore = Just m.cur.checkpoint}
-
-newCourse :: Model -> Model
-newCourse m = startEndless m.cur.yaw number m{seed = later}
+startInfinite m = startEndless m.cur.yaw number m{seed = later}
   where
     (number, later) = randomR (1, 999999999) m.seed
 
+-- | After a reset in infinite mode. In a room the course stays, so that the players stay together.
+newRun :: Model -> Model
+newRun m = (if isJust m.room then startOver m else startInfinite m){lastScore = Just m.cur.checkpoint}
+
 startEndless :: Double -> Int -> Model -> Model
-startEndless yaw number m = startOver (setCourse (Endless yaw number) infinite.level [] m){infinite = Just infinite, lastScore = Nothing}
+startEndless yaw number m = startOver (setCourse (Endless yaw number) infinite.track.level [] m){infinite = Just infinite, lastScore = Nothing}
   where
     infinite = inFront (newInfinite yaw (mkStdGen number))
 
@@ -316,7 +279,7 @@ setCourse origin level routes m = m{course = Course (m.course.number + 1) level 
 
 -- | Tells the player that a map didn't load, and why.
 mapProblem :: MisoString -> MisoString -> Model -> Model
-mapProblem file why m = m{problem = Just (ms "The map didn't load: " <> file <> ms ": " <> why)}
+mapProblem file why m = m{problem = Just ("The map didn't load: " <> file <> ": " <> why)}
 
 -- | Swaps in a new version of a map, or adds it if no version of it loaded before. If it is
 -- being played, the place in the run stays unless its checkpoint is gone. If it doesn't load,
@@ -349,12 +312,7 @@ nextFrame t raws camera m0 = case m0.planned of
   [] | isJust m0.making -> takeInput t raws m0
   [] ->
     seekWays . moveGhosts frameMs . grow . runTicks maxTicksPerFrame $
-      m1
-        { lastFrame = Just t
-        , camera
-        , fps = countFrame t m0.fps
-        , frames = if m0.options.showFrames then FrameStats.record t m0.drawMs m0.frames else noFrames
-        }
+      m1{lastFrame = Just t, camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.drawMs m0.frames else noFrames}
   where
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
@@ -396,32 +354,31 @@ takeRaw :: Double -> Model -> Raw -> Model
 takeRaw t m r = case r.rawKind of
   LockChanged True -> m{playing = True, page = Maps Nothing}
   LockChanged False ->
-    pend (map (now . Release) (range (minBound, maxBound))) m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
+    m{playing = False, pending = m.pending ++ map (now . Release) every, page = if m.page == Starting then Maps Nothing else m.page}
   _ | isJust m.making -> m
-  Restarted -> restart m
-  WaysToggled -> m{options = m.options{showWays = not m.options.showWays}, wrong = Nothing}
-  WayPicked -> m{guide = (\g -> g{choice = g.choice + 1}) <$> m.guide, wrong = Nothing}
+  Looked -> pend [now Look]
+  Commanded c pressed -> case c of
+    -- With a toggled GA, the next press lets go of it instead.
+    Act GA | m.options.toggleGa -> pend [now (if Set.member GA m.cur.held then LetGoGa else Press GA) | pressed]
+    Act a -> pend [now ((if pressed then Press else Release) a)]
+    _ | not pressed -> m
+    TapJump -> pend [now (Press Jump), later tickMs (Release Jump)]
+    BackToCheckpoint -> pend [now Respawn]
+    RestartRun -> restart m
+    SkipBack -> skip (-1)
+    SkipForward -> skip 1
+    ShowWays -> m{options = m.options{showWays = not m.options.showWays}, wrong = Nothing}
+    NextWay -> m{guide = (\g -> g{choice = g.choice + 1}) <$> m.guide, wrong = Nothing}
   Captured chord -> case m.page of
     Rebinding c -> m{page = Controls, options = m.options{bindings = bind c chord m.options.bindings}}
     _other -> m{page = Controls}
-  Tapped a
-    | m.playing -> pend [now (Press a), later tickMs (Release a)] m
-    | otherwise -> m
-  RawEvent (Skip _) | isJust m.infinite -> m
-  RawEvent k
-    | m.playing -> pend (map now (if m.options.toggleGa then toggled k else [k])) m
-    | otherwise -> m
   where
-    pend events m' = m'{pending = m'.pending ++ events}
+    pend events = if m.playing then m{pending = m.pending ++ events} else m
+    skip n = if isJust m.infinite then m else pend [now (Skip n)]
     now = later 0
     later delay = Event (runTime + delay) r.rawYaw r.rawPitch
     -- The input's time on the run clock; never in a tick that already ran.
     runTime = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
-    -- With a toggled GA, the next press lets go of it instead.
-    toggled = \case
-      Release GA -> []
-      Press GA | Set.member GA m.cur.held -> [LetGoGa]
-      k -> [k]
 
 -- | The ticks up to the clock, but no more than so many.
 runTicks :: Int -> Model -> Model
@@ -477,7 +434,7 @@ afterTick before now m = case m.infinite of
 -- | An infinite course grows where nobody on it can see it.
 grow :: Model -> Model
 grow m = case m.infinite of
-  Just i -> m{infinite = Just longer, course = m.course{level = longer.level}}
+  Just i -> m{infinite = Just longer, course = Course m.course.number longer.track.level [] m.course.origin}
     where
       longer = foldl' (flip keepAhead) i (m.cur.pos : [g.now.pos | Just r <- [m.room], g <- Map.elems r.others, isHere m g])
   Nothing -> m

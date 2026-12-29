@@ -1,40 +1,17 @@
 -- | Infinite mode: a course of random sections that get harder. "Mparkour.Reach" checks each
 -- one, and what it can't get through with room to spare is thrown away.
-module Mparkour.Infinite (
-  Infinite (..),
-  Stage (..),
-  newInfinite,
-  inFront,
-  keepAhead,
-  extend,
+module Mparkour.Infinite where
 
-  -- * For other random courses
-  pave,
-  pick,
-  cuboid,
-  column,
-) where
-
-import Control.Monad (guard)
-import Data.List (unfoldr)
-import Data.Maybe (catMaybes, fromMaybe, listToMaybe, mapMaybe)
-import Data.Set (Set)
-import Data.Set qualified as Set
-import Mparkour.Config (fogFar)
-import Mparkour.Geometry
 import Mparkour.Level
-import Mparkour.Math
+import Mparkour.Prelude
 import Mparkour.Reach
-import Mparkour.Sim (dirOf)
+import Mparkour.Track
 import System.Random (StdGen, randomRs, splitGen)
 
 data Infinite = Infinite
-  { level :: Level
-  -- ^ The course so far. More only ever goes to the end of its lists.
+  { track :: Track
   , latest :: [Stage]
   -- ^ The last sections, newest first: those near where the next one goes.
-  , paved :: Set (Int, Int)
-  -- ^ The tiles of ground that are there.
   , ahead :: Double
   -- ^ The yaw that the course follows.
   , gen :: StdGen
@@ -54,9 +31,7 @@ data Stage = Stage
 
 -- | A new course that starts out in the direction of a yaw: a checkpoint without sections.
 newInfinite :: Double -> StdGen -> Infinite
-newInfinite ahead gen = pave 0 Infinite{level, latest = [], paved = Set.empty, ahead, gen}
-  where
-    level = emptyLevel{levelName = "Infinite", checkpoints = [circle 0 0]}
+newInfinite ahead gen = Infinite{track = begun (circleAt 0 0) emptyLevel{levelName = "Infinite"}, latest = [], ahead, gen}
 
 -- | Goes on with a new course until the rest is in the fog for a player who looks along it.
 inFront :: Infinite -> Infinite
@@ -72,46 +47,13 @@ keepAhead player i
 end :: Infinite -> Vec
 end = maybe 0 (.section.to.cpCentre) . listToMaybe . (.latest)
 
--- | What gets built this far away can't be seen from anywhere near. The fog hides what is
--- 'fogFar' in front of the camera, which is further from the eye at the edges of the screen:
--- 2.4 times as far in the corners of a 21:9 one. A section's walls can also be some
--- metres closer than where it starts.
-outOfSight :: Double
-outOfSight = 2.4 * fogFar + 30
-
--- | Makes ground around a point, further than the player can see. It is made of tiles,
--- since the GPU is too imprecise for one that is large enough for a whole course.
-pave :: Vec -> Infinite -> Infinite
-pave (V3 x _ z) i = i{paved = i.paved <> around, level = i.level{solids = i.level.solids ++ map (Solid Ground) new}}
-  where
-    new = mapMaybe tile (Set.toList (around Set.\\ i.paved))
-    around = Set.fromList [(a, b) | a <- inSight x, b <- inSight z]
-    inSight c = [index (c - outOfSight) .. index (c + outOfSight)]
-    index c = round (c / tileSize)
-    tile (a, b) = cuboid 0 (V3 (tileSize * fromIntegral a) (-1) (tileSize * fromIntegral b)) (V3 (tileSize / 2) 1 (tileSize / 2))
-
--- | How wide a tile of ground is: some lines of its grid (2 m).
-tileSize :: Double
-tileSize = 120
-
 extend :: Infinite -> Infinite
 extend i = case mapMaybe (fits i) candidates of
-  stage : _ ->
-    pave stage.section.to.cpCentre $
-      i
-        { level =
-            i.level
-              { solids = i.level.solids ++ map (Solid Ground . (.poly)) (stage.platform ++ stage.blocks)
-              , crystals = i.level.crystals ++ [Crystal stage.section.crystal (Turn (length i.level.checkpoints - 1) 0)]
-              , checkpoints = i.level.checkpoints ++ [stage.section.to]
-              }
-        , latest = take 4 (stage : i.latest)
-        , gen = later
-        }
+  stage : _ -> i{track = extended (stage.platform ++ stage.blocks) [] stage.section.crystal stage.section.to i.track, latest = take 4 (stage : i.latest), gen = later}
   -- There is no end to the candidates.
   [] -> i
   where
-    start = maybe (circle 0 0) (.section.to) (listToMaybe i.latest)
+    start = maybe (circleAt 0 0) (.section.to) (listToMaybe i.latest)
     (now, later) = splitGen i.gen
     candidates = map (candidate (hardnessOf i) i.ahead start . randomRs (0, 1)) (unfoldr (Just . splitGen) now)
 
@@ -132,18 +74,14 @@ fits i (section, platform, blocks) = do
     solids = platform ++ blocks ++ concatMap (\s -> s.platform ++ s.blocks) i.latest
     -- Too far to jump without GA.
     apart c = norm (horizontal (c.cpCentre - section.to.cpCentre)) > c.cpRadius + section.to.cpRadius + 8
-    clearOf c o = distanceTo o.poly c.cpCentre > c.cpRadius + 0.5
 
 -- | How hard the next section is: 0 for the first one, toward 1 for ones far in.
 hardnessOf :: Infinite -> Double
-hardnessOf i = 1 - exp (-(fromIntegral (length i.level.checkpoints - 1) / 15))
+hardnessOf i = 1 - exp (-(fromIntegral (length i.track.level.checkpoints - 1) / 15))
 
 -- | How far off a launch may be, by the hardness.
 slackAt :: Double -> Slack
 slackAt h = Slack{timing = lerp 0.09 0.03 h, aim = lerp 5 1.5 h * pi / 180}
-
-circle :: Double -> Vec -> Checkpoint
-circle h centre = Checkpoint{cpCentre = centre, cpRadius = lerp 3.5 2 h, cpGa = Uses 1, cpHint = ""}
 
 -- | A section made from random numbers between 0 and 1, with its platform and what is in
 -- the way. It may be impossible.
@@ -164,13 +102,8 @@ candidate h ahead start = \case
         angle = if tower then 0 else (if side < 0.5 then -1 else 1) * off * lerp 0.3 1.1 h
         crystal = place (near * sin angle) (floor0 + lerp 3.5 7 high) (near * cos angle)
         floor1 = if low < 0.2 then 0 else lerp 1 (lerp 7 14 h) ((low - 0.2) / 0.8)
-        to = circle h (place 0 floor1 distance)
-        platform
-          | low < 0.2 = []
-          -- A slab on a pole.
-          | stand < 0.4 = [column 8 yaw wide 0 to.cpCentre 0.6, column 6 yaw 0.7 0 (to.cpCentre - V3 0 0.6 0) (floor1 - 0.6)]
-          | otherwise = [column (pick stand 4 [6, 8]) yaw wide (0.25 * r3) to.cpCentre floor1]
-        wide = to.cpRadius + 0.6
+        to = circleAt h (place 0 floor1 distance)
+        platform = standOf (if stand < 0.4 then Nothing else Just (pick stand 4 [6, 8])) yaw (to.cpRadius + 0.6) (0.25 * r3) to
         -- Half way there, and about as high as the player flies by.
         wallAt = distance * lerp 0.5 0.75 r2
         middle = lerp floor0 floor1 0.5
@@ -203,27 +136,3 @@ candidate h ahead start = \case
            in column (pick shape 3 [4, 5, 8]) (yaw + 6 * size) (lerp 0.5 1.8 size) (0.2 * y) (place (lerp (-8) 8 x) tall (distance * lerp 0.25 0.8 z)) tall
      in (Section{from = start.cpCentre, crystal, to}, map obstacle (catMaybes platform), map obstacle (catMaybes blocks))
   _tooFew -> (Section start.cpCentre 0 start, [], [])
-
--- | One of these, by a number from 0 to 1.
-pick :: Double -> a -> [a] -> a
-pick r x xs = fromMaybe x (listToMaybe (drop (floor (r * fromIntegral (length xs + 1))) (x : xs)))
-
--- | An upright box, turned by a yaw: its middle, and half its size to the right, up and
--- forward.
-cuboid :: Double -> Vec -> Vec -> Maybe Poly
-cuboid yaw middle (V3 right high deep) =
-  brushPoly (concatMap sides [(V3 (cos yaw) 0 (-(sin yaw)), right), (up, high), (V3 (sin yaw) 0 (cos yaw), deep)])
-  where
-    sides (n, half) = [Plane n (dot n middle + half), Plane (negate n) (half - dot n middle)]
-
--- | A column with so many sides, turned by a yaw: how far those are from its middle at the
--- top, how much further out they go with each metre down, the middle of its top, and its
--- height.
-column :: Int -> Double -> Double -> Double -> Vec -> Double -> Maybe Poly
-column corners yaw wide slant top tall =
-  brushPoly (Plane up top.y : Plane (negate up) (tall - top.y) : map side [1 .. corners])
-  where
-    side k = Plane n (dot n (top + wide *^ out))
-      where
-        out = dirOf (yaw + 2 * pi * fromIntegral k / fromIntegral corners) 0
-        n = normalize (withY slant out)

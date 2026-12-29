@@ -1,48 +1,31 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | The page around the canvas: the HUD, the menu with its settings, and the touch buttons.
-module View (
-  Put,
-  Msg (..),
-  shownPage,
-  viewPage,
-  showLive,
-) where
+module View (Put, Msg (..), shownPage, viewPage, showLive) where
 
-import Control.Monad (guard)
-import Data.List (delete, find, (!?))
 import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe, maybeToList)
 import Data.Set qualified as Set
-import FrameStats qualified
+import FrameStats
 import Input (Raw)
 import Miso (DOMRef, View, text)
 import Miso qualified
 import Miso.CSS qualified as CSS
-import Miso.Html.Element hiding (label_)
-import Miso.Html.Element qualified as Html
-import Miso.Html.Event
+import Miso.Html hiding (label_)
+import Miso.Html qualified as Html
 import Miso.Html.Property
 import Miso.Property (textProp)
-import Miso.String (MisoString, fromMisoString, ms)
 import Miso.Svg.Element (path_, polyline_)
 import Miso.Svg.Property (d_, points_, strokeWidth_, stroke_, viewBox_)
 import Model
 import Mparkour.Bindings
-import Mparkour.Config (gaCooldown)
 import Mparkour.Ghosts (Ghost (..), Log (..), Origin (..), Start (..))
 import Mparkour.Level
-import Mparkour.Math
 import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, marginsOf, techName)
 import Mparkour.Scheme
 import Mparkour.Sim
 import Mparkour.Ways (Route (..), describe)
 import Render (Scene3D)
-import Storage (Options (..), Switch (..), defaultOptions, gaSwitch, schemeOf, switches)
-import Text.Printf (printf)
-import Text.Read (readMaybe)
-import Web qualified
+import Storage hiding (Settings (..))
+import Web
 
 -- | Puts a part in the page: its name, what it shows of the game, and how. Miso only builds a
 -- part again when what it shows changes: building all of the page takes longer than a frame.
@@ -102,16 +85,11 @@ resetSettings m = m{page = Settings, options = (defaultOptions m.phone){playerNa
 shownPage :: Model -> Maybe (Page, Bool)
 shownPage m =
   (,picked m) <$> case m.page of
-    _ | m.playing || isJust m.making -> Nothing
-    Starting -> Nothing
-    Invited -> Nothing
-    Controls -> Just Controls
+    page | m.playing || isJust m.making || page `elem` [Starting, Invited] -> Nothing
     Maps _ -> Just (Maps Nothing)
     Rebinding _ -> Just Controls
     ConfirmReset page -> Just page
-    Procedural -> Just Procedural
-    Multiplayer -> Just Multiplayer
-    Settings -> Just Settings
+    page -> Just page
 
 -- | Everything. The menu's pages stay, hidden, so that opening one is fast.
 viewPage :: Put c -> Maybe (Page, Bool) -> View c () m Msg
@@ -149,7 +127,7 @@ problems m = maybeToList m.problem ++ ["Your browser blocks storage for this pag
 
 -- | Shows what changes in almost every frame, without miso: 'hud' leaves these empty.
 showLive :: Model -> IO ()
-showLive m = Web.showNumbers (ms (clock (runSeconds p))) (round m.fps.average) (isJust p.ga) (p.cooldown > 0) (round (100 * clamp01 gaFill))
+showLive m = showNumbers (ms (clock (runSeconds p))) (round m.fps.average) (isJust p.ga) (p.cooldown > 0) (round (100 * clamp01 gaFill))
   where
     -- The GA meter: charge while flying, else the cooldown. Empty with no GA left.
     p = m.cur
@@ -181,7 +159,8 @@ touchButtons =
 -- menu the HUD would hold up the answer to a click.
 data Hud = Hud
   { gaReady :: Bool
-  , progress :: Progress
+  , score :: ((MisoString, MisoString), MisoString)
+  -- ^ What is above the time, with its class, and what is below it.
   , notices :: [(MisoString, MisoString)]
   -- ^ Boxes, each with its class.
   , hint :: Maybe (String, Bindings)
@@ -192,7 +171,7 @@ data Hud = Hud
   -- ^ What was the most off in the last try at one.
   , friends :: [MisoString]
   -- ^ The others in the room, and where they are.
-  , timing :: Maybe FrameStats.FrameStats
+  , timing :: Maybe FrameStats
   , touch :: Bool
   , invited :: Bool
   -- ^ Whether a click anywhere starts the map.
@@ -202,26 +181,11 @@ data Hud = Hud
   }
   deriving stock (Eq)
 
--- | The numbers around the time.
-data Progress
-  = Infinite {reached :: Int, best :: Int}
-  | OnMap {checkpoint :: Int, skippedFrom :: Maybe Int, checkpoints :: Int, deaths :: Int}
-  deriving stock (Eq)
-
 hudOf :: Model -> Hud
 hudOf m =
   Hud
     { gaReady = canGa (levelOf m) p
-    , progress =
-        if isJust m.infinite
-          then Infinite{reached = p.checkpoint, best = m.bestScore}
-          else
-            OnMap
-              { checkpoint = p.checkpoint + 1
-              , skippedFrom = (+ 1) . (.checkpoint) <$> p.skippedFrom
-              , checkpoints = length m.course.level.checkpoints
-              , deaths = p.deaths
-              }
+    , score
     , notices
     , hint = (hint, m.options.bindings) <$ guard m.playing
     , ways = waysOf m.options.bindings <$> (guard m.playing >> m.guide)
@@ -234,6 +198,10 @@ hudOf m =
     }
   where
     p = m.cur
+    score
+      | isJust m.infinite = (("score", ms p.checkpoint), "Best " <> ms m.bestScore)
+      | otherwise = (("", "Checkpoint " <> ms (p.checkpoint + 1) <> skippedFrom <> " / " <> ms (length m.course.level.checkpoints)), "Deaths " <> ms p.deaths)
+    skippedFrom = maybe "" (\was -> " (" <> ms (was.checkpoint + 1) <> ")") p.skippedFrom
     notices =
       [("gaunlimited", "∞") | p.gaLeft == Unlimited]
         ++ [("orbnotice", missingOrbs n) | Just n <- [p.orbNotice]]
@@ -263,10 +231,7 @@ hud :: Hud -> View c () m Msg
 hud h =
   box "hud" $
     [ box ("crosshair" <> if h.gaReady then " ready" else "") []
-    , box "status" $
-        [notice above, div_ [id_ "time"] [], line below, div_ [id_ "fps"] []]
-          ++ map line h.friends
-          ++ [FrameStats.view f | Just f <- [h.timing]]
+    , box "status" ([notice above, div_ [id_ "time"] [], line below, div_ [id_ "fps"] []] ++ map line h.friends ++ [frameTiming f | Just f <- [h.timing]])
     , div_ [id_ "gameter"] [div_ [id_ "gafill"] []]
     ]
       ++ map notice h.notices
@@ -281,11 +246,7 @@ hud h =
          ]
   where
     notice (class', content) = box class' [text content]
-    (above, below) = case h.progress of
-      Infinite{reached, best} -> (("score", ms reached), "Best " <> ms best)
-      OnMap{checkpoint, skippedFrom, checkpoints, deaths} ->
-        let from = maybe "" (\n -> " (" <> ms n <> ")") skippedFrom
-         in (("", "Checkpoint " <> ms checkpoint <> from <> " / " <> ms checkpoints), "Deaths " <> ms deaths)
+    (above, below) = h.score
     onKeys bindings = \case
       "Shift" -> shortNames (Act GA) bindings
       "Space" -> shortNames (Act Jump) bindings
@@ -451,7 +412,7 @@ settings :: Put c -> View c () m Msg
 settings put =
   div_
     []
-    [ put "options" (\Model{options = o} -> (o.fov, o.volume, map (`isOn` o) switches)) optionRows
+    [ put "options" (\Model{options = o} -> ((o.fov, o.volume), o.showFrames, o.rain, o.showWays)) optionRows
     , put "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows
     , put "tuning" (.options.curve) curveRows
     , put "reset settings" ((== ConfirmReset Settings) . (.page)) (resetRow Settings resetSettings)
@@ -473,16 +434,19 @@ heading title beside = box "head" [h2_ [] [text title], beside]
 row :: MisoString -> [View c () m Msg] -> View c () m Msg
 row name content = box "row" [span_ [] [text name], box "controls" content]
 
-optionRows :: (Double, Double, [Bool]) -> View c () m Msg
-optionRows (fov, volume, areOn) =
-  div_ [] $
+optionRows :: ((Double, Double), Bool, Bool, Bool) -> View c () m Msg
+optionRows ((fov, volume), showFrames, rain, showWays) =
+  div_
+    []
     [ sliderRow "FOV" (80, 120) 1 fov (\x o -> o{fov = x})
     , sliderRow "Volume" (0, 100) 5 volume (\x o -> o{volume = x})
+    , switchRow "Show frame timing" showFrames (\on o -> o{showFrames = on})
+    , switchRow "Rain" rain (\on o -> o{rain = on})
+    , switchRow "Show the fastest way" showWays (\on o -> o{showWays = on})
     ]
-      ++ zipWith switchRow switches areOn
 
-switchRow :: Switch -> Bool -> View c () m Msg
-switchRow s on = row s.label [input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> setOption (s.turn new))]]
+switchRow :: MisoString -> Bool -> (Bool -> Options -> Options) -> View c () m Msg
+switchRow name on turn = row name [input_ [type_ "checkbox", checked_ on, onChecked (\(Miso.Checked new) -> setOption (turn new))]]
 
 schemeRows :: (String, [(String, Scheme)]) -> View c () m Msg
 schemeRows (chosen, own) =
@@ -512,7 +476,7 @@ controls :: Put c -> View c () m Msg
 controls put =
   div_
     []
-    [ put "capture" (\m -> [name | Rebinding c <- [m.page], Just name <- [lookup c commandNames]]) $ \names ->
+    [ put "capture" (\m -> [ms name | Rebinding c <- [m.page], (command, name, _) <- commands, command == c]) $ \names ->
         div_
           []
           [ -- Over the whole menu, so that a mouse button being bound clicks nothing.
@@ -531,35 +495,15 @@ controlRows :: (Double, Bool, Bindings) -> View c () m Msg
 controlRows (sensitivity, toggleGa, bindings) =
   div_ [] $
     [ sliderRow "Mouse sensitivity" (0.5, 6) 0.1 sensitivity (\x o -> o{sensitivity = x})
-    , switchRow gaSwitch toggleGa
+    , switchRow "Toggle GA" toggleGa (\on o -> o{toggleGa = on})
     ]
-      ++ [row name (map (key c) (chordsOf c bindings) ++ [add c]) | (c, name) <- commandNames]
+      ++ [row (ms name) (map (key c) (chordsOf c bindings) ++ [add c]) | (c, name, _) <- commands]
       ++ [row "Pause" [span_ [class_ "fixed"] [text "Esc"]]]
       ++ [box "note" [text "Orange keys do more than one thing."] | any (isShared bindings . snd) bindings]
   where
     key c chord =
       button (if isShared bindings chord then "key shared" else "key") (setOption (\o -> o{bindings = delete (c, chord) o.bindings})) (ms (chordName chord))
     add c = button "add" (open (Rebinding c)) "+"
-
--- | What the menu calls each command, in order.
-commandNames :: [(Command, MisoString)]
-commandNames =
-  [ (Act Forward, "Forward")
-  , (Act StrafeLeft, "Left")
-  , (Act Back, "Back")
-  , (Act StrafeRight, "Right")
-  , (Act GA, "GA")
-  , (Act Jump, "Jump")
-  , (TapJump, "Tap jump")
-  , (Act Crouch, "Crouch")
-  , (Act Beam, "Beam")
-  , (BackToCheckpoint, "Reset to checkpoint")
-  , (RestartRun, "Restart run")
-  , (SkipBack, "Previous checkpoint")
-  , (SkipForward, "Next checkpoint")
-  , (ShowWays, "Show or hide the fastest way")
-  , (NextWay, "Another way")
-  ]
 
 -- | Sliders for the GA curve.
 curveRows :: GaCurve -> View c () m Msg

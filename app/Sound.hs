@@ -1,32 +1,13 @@
-{-# LANGUAGE DuplicateRecordFields #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | Sound effects with WebAudio, mostly from samples.
-module Sound (
-  Sound (..),
-  Audio,
-  new,
-  resume,
-  play,
-  setGa,
-  setGlide,
-  setVolume,
-) where
+module Sound (Sound (..), Audio, new, resume, play, setGa, setGlide, setVolume) where
 
-import Control.Exception (evaluate)
-import Control.Monad (forM, forM_, guard, join, unless, void, when)
+import Control.Monad (join)
 import Data.Fixed (mod')
-import Data.IORef
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isNothing)
-import Miso.DSL (Function (..), JSVal, isUndefined, jsg, setField, (!))
 import Miso.FFI (addEventListener)
-import Miso.String (MisoString)
-import Mparkour.Config (chargeTime)
 import System.Random (randomRIO)
-import Web hiding (new)
-import Web qualified
+import Web
 
 -- | README.md credits the recordings.
 data Sound
@@ -87,7 +68,7 @@ resume :: Audio -> IO ()
 resume audio@(Audio ref) = do
   synth <- readIORef ref
   when (isNothing synth) $ do
-    ctx <- Web.new "AudioContext" ()
+    ctx <- newJS "AudioContext" ()
     -- Without it, the game is silent.
     missing <- isUndefined ctx
     unless missing $ writeIORef ref . Just =<< makeSynth ctx

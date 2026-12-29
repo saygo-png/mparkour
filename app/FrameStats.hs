@@ -1,27 +1,14 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | Frame timing for the HUD: how long frames take against the screen's
 -- refresh, and how many miss it. The average fps hides single slow frames;
 -- this shows them.
-module FrameStats (
-  Fps (..),
-  noFps,
-  countFrame,
-  FrameStats,
-  noFrames,
-  record,
-  view,
-) where
+module FrameStats where
 
-import Data.List (sort)
-import Data.Maybe (fromMaybe, listToMaybe)
 import Miso (View, text)
 import Miso.Html.Element (div_)
 import Miso.Html.Property (class_)
-import Miso.String (ms)
 import Miso.Svg.Element (polyline_, svg_)
 import Miso.Svg.Property (fill_, points_, stroke_, viewBox_)
-import Text.Printf (printf)
+import Web
 
 -- | Counts the frames of each second.
 data Fps = Fps
@@ -62,8 +49,8 @@ noFrames = FrameStats{gaps = [], missed = [], missedTotal = 0, drawMs = 0}
 
 -- | A frame that started at this time (the animation frame's timestamp, ms),
 -- and how long the one before took to draw.
-record :: Double -> Double -> FrameStats -> FrameStats
-record t draw s =
+recordFrame :: Double -> Double -> FrameStats -> FrameStats
+recordFrame t draw s =
   FrameStats
     { gaps = takeWhile ((> t - 2000) . fst) ((t, gap) : s.gaps)
     , missed = takeWhile (> t - 10000) (if miss then t : s.missed else s.missed)
@@ -83,8 +70,8 @@ budget s = fromMaybe (1000 / 60) (listToMaybe (drop (length gs `div` 2) (sort gs
   where
     gs = map snd s.gaps
 
-view :: FrameStats -> View a b model action
-view s =
+frameTiming :: FrameStats -> View a b model action
+frameTiming s =
   div_
     [class_ "frames"]
     [ row (printf "budget %.2f ms (%.0f Hz)" b (1000 / b))

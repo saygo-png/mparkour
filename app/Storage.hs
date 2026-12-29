@@ -1,34 +1,15 @@
-{-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE MagicHash #-}
-{-# LANGUAGE OverloadedStrings #-}
 
 -- | The options, and what the game remembers between visits.
-module Storage (
-  Options (..),
-  defaultOptions,
-  schemeOf,
-  Switch (..),
-  switches,
-  gaSwitch,
-  same,
-  loadOptions,
-  saveOptions,
-  load,
-  save,
-  works,
-) where
+module Storage where
 
-import Control.Monad (foldM, forM_)
-import Data.Maybe (fromMaybe)
+import Control.Monad (foldM)
 import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
-import Miso.DSL (fromJSValUnchecked, jsg)
-import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Bindings (Bindings, defaultBindings, fromSaved, toSave)
 import Mparkour.Level (GaCurve, defaultGaCurve)
 import Mparkour.Procedural (Recipe, defaultRecipe)
 import Mparkour.Scheme (Scheme, builtIn, defaultScheme)
-import Text.Read (readMaybe)
-import Web qualified
+import Web
 
 data Options = Options
   { sensitivity :: Double
@@ -37,7 +18,6 @@ data Options = Options
   , volume :: Double
   -- ^ From 0 to 100.
   , showFrames :: Bool
-  , noise :: Bool
   , rain :: Bool
   , showWays :: Bool
   -- ^ The ways to the next checkpoint.
@@ -68,7 +48,6 @@ defaultOptions phone =
     , fov = 103
     , volume = 50
     , showFrames = False
-    , noise = False
     , rain = True
     , showWays = False
     , toggleGa = phone
@@ -84,26 +63,6 @@ defaultOptions phone =
 schemeOf :: Options -> Scheme
 schemeOf o = fromMaybe (concat (lookup defaultScheme builtIn)) (lookup o.scheme (builtIn ++ o.ownSchemes))
 
--- | An on/off option: what it is saved as, what the menu calls it, and how to get and set it.
-data Switch = Switch
-  { key :: MisoString
-  , label :: MisoString
-  , isOn :: Options -> Bool
-  , turn :: Bool -> Options -> Options
-  }
-
-switches :: [Switch]
-switches =
-  [ Switch "frames" "Show frame timing" (.showFrames) (\showFrames o -> o{showFrames})
-  , Switch "noise" "Noise effects" (.noise) (\noise o -> o{noise})
-  , Switch "rain" "Rain" (.rain) (\rain o -> o{rain})
-  , Switch "ways" "Show the fastest way" (.showWays) (\showWays o -> o{showWays})
-  ]
-
--- | This one is with the controls instead of the settings.
-gaSwitch :: Switch
-gaSwitch = Switch "toggle-ga" "Toggle GA" (.toggleGa) (\toggleGa o -> o{toggleGa})
-
 -- | What is saved under one key, and how to get and set it.
 data Saved = forall a. (Show a, Read a) => Saved MisoString (Options -> a) (a -> Options -> Options)
 
@@ -116,8 +75,13 @@ saved =
   , Saved "name" (.playerName) (\playerName o -> o{playerName})
   , Saved "keys" (toSave . (.bindings)) (\keys o -> o{bindings = fromSaved keys})
   , Saved "schemes" (\o -> (o.scheme, o.ownSchemes)) (\(scheme, ownSchemes) o -> o{scheme, ownSchemes})
+  , switch "frames" (.showFrames) (\showFrames o -> o{showFrames})
+  , switch "rain" (.rain) (\rain o -> o{rain})
+  , switch "ways" (.showWays) (\showWays o -> o{showWays})
+  , switch "toggle-ga" (.toggleGa) (\toggleGa o -> o{toggleGa})
   ]
-    ++ [Saved s.key (fromEnum . s.isOn) (s.turn . (/= 0)) | s <- gaSwitch : switches]
+  where
+    switch key isOn turn = Saved key (fromEnum . isOn) (turn . (/= 0))
 
 -- | The options that are saved together, with these names.
 data Settings = Settings {sensitivity :: Double, curve :: GaCurve}
@@ -128,17 +92,17 @@ loadOptions :: Options -> IO Options
 loadOptions defaults = foldM (\o (Saved k _ set) -> maybe o (`set` o) <$> load k) defaults saved
 
 saveOptions :: Options -> IO ()
-saveOptions o = forM_ saved $ \(Saved k get _) -> save k (get o)
+saveOptions o = forM_ saved $ \(Saved k value _) -> save k (value o)
 
 -- | What 'save' saved under a name, if it is there and readable. Local storage can be
 -- unavailable (private windows, files): then nothing is remembered.
 load :: (Read a) => MisoString -> IO (Maybe a)
 load k = do
-  found <- (fromJSValUnchecked =<< Web.call (jsg "localStorage") "getItem" ["mparkour." <> k]) `Web.orElse` pure Nothing
+  found <- (fromJSValUnchecked =<< call (jsg "localStorage") "getItem" ["mparkour." <> k]) `orElse` pure Nothing
   pure (readMaybe . fromMisoString =<< found)
 
 save :: (Show a) => MisoString -> a -> IO ()
-save k v = Web.call_ (jsg "localStorage") "setItem" ("mparkour." <> k, ms (show v)) `Web.orElse` pure ()
+save k v = call_ (jsg "localStorage") "setItem" ("mparkour." <> k, ms (show v)) `orElse` pure ()
 
 -- | Whether what is saved is there afterwards.
 works :: IO Bool
