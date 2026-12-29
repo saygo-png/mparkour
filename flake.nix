@@ -50,7 +50,7 @@
       mparkour = self.callCabal2nix "mparkour" (lib.fileset.toSource {
         root = ./.;
         # web/maps for the tests, which check that the game's maps load.
-        fileset = lib.fileset.unions [./mparkour.cabal ./src ./app ./test ./web/maps];
+        fileset = lib.fileset.unions [./mparkour.cabal ./src ./cbits ./app ./test ./web/maps];
       }) {};
     };
     wasmHaskellPackagesWith = pkgs: overrides:

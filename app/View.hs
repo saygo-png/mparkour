@@ -14,10 +14,12 @@ import Data.List (delete, find, (!?))
 import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe, maybeToList)
+import Data.Set qualified as Set
 import FrameStats qualified
 import Input (Raw)
 import Miso (DOMRef, View, text)
 import Miso qualified
+import Miso.CSS qualified as CSS
 import Miso.Html.Element hiding (label_)
 import Miso.Html.Element qualified as Html
 import Miso.Html.Event
@@ -31,10 +33,13 @@ import Mparkour.Bindings
 import Mparkour.Config (gaCooldown)
 import Mparkour.Level
 import Mparkour.Math
+import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, techName)
 import Mparkour.Scheme
 import Mparkour.Sim
+import Mparkour.Ways (Route (..), describe)
 import Render (Scene3D)
 import Storage (Options (..), Switch (..), defaultOptions, gaSwitch, schemeOf, switches)
+import Text.Printf (printf)
 import Text.Read (readMaybe)
 import Web qualified
 
@@ -53,6 +58,8 @@ data Msg
     Draw Double
   | -- | That is done, and took so many ms.
     Drawn Double Double
+  | -- | Some work on the procedural map is done: how far it is now, and the work to come.
+    Worked [Making]
   | -- | Brings the page and the browser up to date with the game.
     Tell
   | -- | A new canvas, for this colorscheme.
@@ -78,7 +85,7 @@ resetControls m = m{page = Controls, options = m.options{sensitivity = d.sensiti
 
 -- | Everything on the settings page back to its default, but for the player's own schemes.
 resetSettings :: Model -> Model
-resetSettings m = m{page = Settings, options = (defaultOptions m.phone){ownSchemes = o.ownSchemes, sensitivity = o.sensitivity, toggleGa = o.toggleGa, bindings = o.bindings}}
+resetSettings m = m{page = Settings, options = (defaultOptions m.phone){recipe = o.recipe, ownSchemes = o.ownSchemes, sensitivity = o.sensitivity, toggleGa = o.toggleGa, bindings = o.bindings}}
   where
     o = m.options
 
@@ -93,6 +100,7 @@ shownPage m =
     Maps _ -> Just (Maps Nothing)
     Rebinding _ -> Just Controls
     ConfirmReset page -> Just page
+    Procedural -> Just Procedural
     Settings -> Just Settings
 
 -- | Everything. The menu's pages stay, hidden, so that opening one is fast.
@@ -109,6 +117,7 @@ viewPage put shown =
   where
     pages =
       [ (Maps Nothing, mapSelection put)
+      , (Procedural, procedural put)
       , (Settings, settings put)
       , (Controls, controls put)
       ]
@@ -118,7 +127,7 @@ navigation :: Put c -> Maybe (Page, Bool) -> View c () m Msg
 navigation put shown =
   box "nav" $
     (if any snd shown then [button "" (Play id) "Resume", to (Maps Nothing) "Maps"] else [to (Maps Nothing) "Play"])
-      ++ [button "" (Play startInfinite) "Infinite", to Controls "Controls", to Settings "Settings"]
+      ++ [to Procedural "Procedural", to Controls "Controls", to Settings "Settings"]
       ++ [put "problems" problems (div_ [] . map (box "problem" . pure . text))]
   where
     to page = button (if fmap fst shown == Just page then "picked" else "") (open page)
@@ -166,8 +175,13 @@ data Hud = Hud
   -- ^ Boxes, each with its class.
   , hint :: Maybe (String, Bindings)
   -- ^ With the keys to put in it.
+  , ways :: Maybe ([(MisoString, Bool)], [MisoString])
+  -- ^ The ways to the next checkpoint, with the one the player looks at, and more about them.
   , timing :: Maybe FrameStats.FrameStats
   , touch :: Bool
+  , loading :: Maybe (Int, Int, Double)
+  -- ^ How many checkpoints there are of a map in the making, how many it will have, and how
+  -- full the bar is, up to 1.
   }
   deriving stock (Eq)
 
@@ -193,8 +207,10 @@ hudOf m =
               }
     , notices
     , hint = (hint, m.options.bindings) <$ guard m.playing
+    , ways = waysOf m.options.bindings <$> (guard m.playing >> m.guide)
     , timing = m.frames <$ guard (m.playing && m.options.showFrames)
     , touch = m.playing && m.phone
+    , loading = (\made -> (length made.made + 1, m.options.recipe.sections + 1, m.loaded)) <$> (listToMaybe =<< m.making)
     }
   where
     p = m.cur
@@ -213,6 +229,16 @@ hudOf m =
       | isJust m.infinite = maybe "" (\n -> "You reached " <> checkpointCount n <> ". ") m.lastScore <> "How far can you get? One reset ends the run."
       | otherwise = maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint)
 
+waysOf :: Bindings -> Guide -> ([(MisoString, Bool)], [MisoString])
+waysOf bindings g = case pickedWay g of
+  Just (i, _) ->
+    ( [(ms (printf "%.2f s  %s" r.seconds (describe r.way) :: String), i == k) | (k, r) <- zip [0 ..] found]
+    , [mconcat [keysFor NextWay bindings <> " for another way, " | length found > 1] <> keysFor ShowWays bindings <> " to hide"]
+    )
+  Nothing -> ([], [if null (drop 1 g.ways) then "Found no way with one GA." else "Looking for ways..."])
+  where
+    found = concat (take 1 g.ways)
+
 hud :: Hud -> View c () m Msg
 hud h =
   box "hud" $
@@ -224,7 +250,13 @@ hud h =
     ]
       ++ map notice h.notices
       ++ [notice ("hint", ms (unwords (map (onKeys bindings) (words hint)))) | Just (hint@(_ : _), bindings) <- [h.hint]]
+      ++ [ box "ways" ([div_ [class_ (if chosen then "picked" else "")] [text way] | (way, chosen) <- ways] ++ map (box "more" . pure . text) more)
+         | Just (ways, more) <- [h.ways]
+         ]
       ++ [touchButtons | h.touch]
+      ++ [ box "loading" [div_ [] [text ("Making the map: " <> ms made <> " / " <> ms wanted <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []]]
+         | Just (made, wanted, done) <- [h.loading]
+         ]
   where
     notice (class', content) = box class' [text content]
     (above, below) = case h.progress of
@@ -251,6 +283,44 @@ clock s = show minutes <> ":" <> twoDigits seconds <> "." <> twoDigits hundredth
     (wholeSeconds, hundredths) = (round (100 * s) :: Int) `quotRem` 100
     (minutes, seconds) = wholeSeconds `quotRem` 60
     twoDigits n = [c | n < 10, c <- "0"] <> show n
+
+-- | The infinite mode, and maps made of random sections as the player wants them.
+procedural :: Put c -> View c () m Msg
+procedural put =
+  div_
+    []
+    [ put "infinite" (.bestScore) $ \best ->
+        div_ [] [row "Infinite mode" [button "" (Play startInfinite) "Play", span_ [] [text ("Best " <> ms best)]], line "Random sections that get harder and never end. One reset ends the run."]
+    , put "recipe" (.options.recipe) recipeRows
+    , row "" [button "" (Play startProcedural) "Play"]
+    ]
+
+recipeRows :: Recipe -> View c () m Msg
+recipeRows r =
+  div_
+    []
+    [ heading "Your own map" (button "reset" (change (\old -> defaultRecipe{mapNumber = old.mapNumber})) "Reset")
+    , knob "Checkpoints" (2, 40) (fromIntegral (r.sections + 1)) (\x old -> old{sections = round x - 1})
+    , knob "Difficulty at the start" (1, 25) r.easiest (\easiest old -> old{easiest})
+    , knob "Difficulty at the end" (1, 25) r.hardest (\hardest old -> old{hardest})
+    , percent "Turns (%)" r.turns (\turns old -> old{turns})
+    , percent "Heights (%)" r.heights (\heights old -> old{heights})
+    , percent "Obstacles (%)" r.obstacles (\obstacles old -> old{obstacles})
+    , row
+        "Techs"
+        [ Html.label_ [] [input_ [type_ "checkbox", checked_ (Set.member tech r.allowed), onChecked (\(Miso.Checked new) -> change (\old -> old{allowed = (if new then Set.insert else Set.delete) tech old.allowed}))], text (ms (techName tech))]
+        | tech <- Set.toList defaultRecipe.allowed
+        ]
+    , row
+        "Seed"
+        [ input_ [type_ "number", min_ "0", value_ (ms r.mapNumber), onChange (\typed -> change (\old -> old{mapNumber = fromMaybe old.mapNumber (readMaybe (fromMisoString typed))}))]
+        , button "" (Change newNumber) "Another map"
+        ]
+    ]
+  where
+    change f = setOption (\o -> o{recipe = f o.recipe})
+    knob name range value set = sliderRow name range 1 value (\x o -> o{recipe = set x o.recipe})
+    percent name value set = sliderRow name (0, 200) 10 (100 * value) (\x o -> o{recipe = set (x / 100) o.recipe})
 
 -- | The maps to choose from, and beside them the details of one.
 mapSelection :: Put c -> View c () m Msg
@@ -424,6 +494,8 @@ commandNames =
   , (RestartRun, "Restart run")
   , (SkipBack, "Previous checkpoint")
   , (SkipForward, "Next checkpoint")
+  , (ShowWays, "Show or hide the fastest way")
+  , (NextWay, "Another way")
   ]
 
 -- | Sliders for the GA curve.

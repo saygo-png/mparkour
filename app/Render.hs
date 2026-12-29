@@ -32,6 +32,7 @@ import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Math
 import Mparkour.Scheme
+import Mparkour.Ways (Route (..))
 import System.Random (mkStdGen, randomRs, uniformR)
 import Three
 import Web hiding (new)
@@ -69,6 +70,8 @@ data Drawn = Drawn
   , props :: Maybe Props
   -- ^ Once a map has been picked.
   , levelView :: Maybe LevelView
+  , wayView :: (Maybe Route, Object)
+  -- ^ The way that is drawn.
   , motion :: Motion
   }
 
@@ -95,6 +98,8 @@ data Frame = Frame
   , bhopStored :: Bool
   , skipped :: Bool
   -- ^ The run stands still, after skipping checkpoints.
+  , way :: Maybe Route
+  -- ^ To the next checkpoint, for the player to follow.
   , fov :: Double
   -- ^ How many degrees wide a 16:9 window sees. Every window sees the same height.
   , noise :: Bool
@@ -134,7 +139,8 @@ setupWith colour canvas ctx = do
   rainfall <- makeRain (colour Blue) (blend 0.5 (colour Blue) (colour Fg))
   mapM_ (add scene) [camera, rainfall.drops]
   time <- Miso.FFI.now
-  drawn <- newIORef Drawn{window = (0, 0), lens = 0, noisy = Nothing, props = Nothing, levelView = Nothing, motion = motionless (time / 1000)}
+  noWay <- new "Group" ()
+  drawn <- newIORef Drawn{window = (0, 0), lens = 0, noisy = Nothing, props = Nothing, levelView = Nothing, wayView = (Nothing, noWay), motion = motionless (time / 1000)}
   pure Scene3D{renderer, scene, camera, colour, rainfall, drawn}
 
 makeProps :: Scene3D -> IO Props
@@ -295,6 +301,39 @@ levelFor scene paints f = \case
         , settled = Nothing
         , reached = (f.checkpoint, -1000)
         }
+
+-- | The way that the frame shows: a thin line, yellow while GA pulls, orange after the launch and
+-- green after a bhop, with a crystal where each starts.
+wayFor :: Scene3D -> Frame -> (Maybe Route, Object) -> IO (Maybe Route, Object)
+wayFor s f (was, old)
+  | was == f.way = pure (was, old)
+  | otherwise = do
+      call_ s.scene "remove" [old] >> dispose old
+      group <- new "Group" ()
+      forM_ (zip3 [Yellow, Orange, Green] [0 :: Int ..] (maybe [] (.trail) f.way)) $ \(role, i, points) -> do
+        paint <- sheer (s.colour role) ["opacity" := (0.8 :: Double), "side" := doubleSide]
+        let joints = thinned points
+        add group =<< (`newMesh` paint) =<< polygons (concat (zipWith (rod 0.03) joints (drop 1 joints)) ++ concat [gem 0.2 p | i > 0, p <- take 1 points])
+      add s.scene group
+      setGrain group f.noise
+      pure (f.way, group)
+  where
+    -- No joints closer together than this.
+    thinned = \case
+      a : b : rest@(_ : _) | norm (b - a) < 0.4 -> thinned (a : rest)
+      a : rest -> a : thinned rest
+      [] -> []
+
+-- | The sides of a line this wide between two points, and an octahedron around one.
+rod :: Double -> Vec -> Vec -> [[Vec]]
+rod wide a b = [[a + p, b + p, b + q, a + q] | (p, q) <- zip corners (drop 1 corners ++ corners)]
+  where
+    side = wide *^ normOr (V3 1 0 0) (cross (b - a) up)
+    above = wide *^ normOr up (cross side (b - a))
+    corners = [side, above, negate side, negate above]
+
+gem :: Double -> Vec -> [[Vec]]
+gem size p = [[p + size *^ V3 x 0 0, p + size *^ V3 0 0 z, p + size *^ V3 0 y 0] | x <- [-1, 1], y <- [-1.6, 1.6], z <- [-1, 1]]
 
 -- | The meshes of a level, or of what was added to one after so many checkpoints, and which
 -- of them come and go.
@@ -1161,7 +1200,8 @@ drawLevel s f time old now = do
         where
           way = end - start
   place p.beam (beamTo <$> f.beamed)
-  pure now{props = Just p, levelView = Just lv, motion}
+  wayView <- wayFor s f old.wayView
+  pure now{props = Just p, levelView = Just lv, wayView, motion}
 
 -- | Draws the first frame, without the wand, as the data URL of a WebP image.
 picture :: Scene3D -> Frame -> IO MisoString

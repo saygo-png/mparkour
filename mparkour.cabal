@@ -4,6 +4,7 @@ version: 0
 build-type: Simple
 author: saygo-png
 maintainer: saygo-png <saygo.mail@proton.me>
+extra-source-files: cbits/map.h
 
 common common-options
   default-language: GHC2024
@@ -36,14 +37,28 @@ library
     Mparkour.Level
     Mparkour.MapFile
     Mparkour.Math
+    Mparkour.Procedural
     Mparkour.Reach
     Mparkour.Scheme
     Mparkour.Sim
+    Mparkour.Steer
+    Mparkour.Ways
 
   build-depends:
     base >=4.18 && <5,
     containers >=0.6 && <0.9,
     random,
+
+  -- The generator of procedural maps plays a lot in the sim, so this is fast in every build.
+  ghc-options: -O2
+  c-sources: cbits/steer.c
+  cc-options:
+    -O3
+    -Wno-psabi
+    -fno-math-errno
+
+  if arch(wasm32)
+    cc-options: -msimd128
 
 -- The browser game: a miso app around the sim, rendering with three.js.
 executable mparkour

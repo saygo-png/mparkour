@@ -34,6 +34,8 @@ data RawKind
   | -- | Pressed for one tick.
     Tapped Action
   | Restarted
+  | WaysToggled
+  | WayPicked
   | LockChanged Bool
   | -- | The keys pressed after 'captureKeys'; none when cancelled with Escape.
     Captured Chord
@@ -94,6 +96,8 @@ command t pressed = \case
   RestartRun -> once Restarted
   SkipBack -> once (RawEvent (Skip (-1)))
   SkipForward -> once (RawEvent (Skip 1))
+  ShowWays -> once WaysToggled
+  NextWay -> once WayPicked
   where
     once kind = if pressed then push t kind else id
 

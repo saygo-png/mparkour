@@ -13,11 +13,14 @@ import Mparkour.Infinite
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
-import Mparkour.Reach
+import Mparkour.Procedural hiding (steps)
+import Mparkour.Reach hiding (Move (..))
 import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim
+import Mparkour.Steer
+import Mparkour.Ways hiding (plain)
 import System.Directory (listDirectory)
-import System.Random (mkStdGen)
+import System.Random (mkStdGen, randomRs)
 import Test.Tasty
 import Test.Tasty.HUnit
 import Text.Printf (printf)
@@ -45,6 +48,8 @@ main = do
       , testGroup "crystals and beams" crystalTests
       , testGroup "course sections clear" [testCase ("layer " <> show i) (sectionClears course i events) | (i, events) <- sectionRuns]
       , testGroup "infinite mode" infiniteTests
+      , testGroup "procedural maps" proceduralTests
+      , testGroup "ways" wayTests
       ]
 
 loadMap :: FilePath -> IO Level
@@ -796,3 +801,55 @@ appearsInFog seed = go (0 :: Int) 0 (iterate (keepAhead 0) (inFront (newInfinite
             <> [norm (c.cpCentre - next) - c.cpRadius | c <- new (.checkpoints)]
         new :: (Level -> [a]) -> [a]
         new things = drop (length (things i.level)) (things longer.level)
+
+proceduralTests :: [TestTree]
+proceduralTests =
+  [ testCase ("every section can be passed the way it was made, map " <> show recipe.mapNumber) $
+      forM_ (zip [0 ..] (reverse whole.made)) $ \(n, stage) ->
+        assertBool (show n <> ": " <> describe stage.route.way) (stage.route.way.after `elem` launches whole.soFar.level n stage)
+  | recipe <- [defaultRecipe, defaultRecipe{mapNumber = 2, easiest = 10, hardest = 25}, defaultRecipe{mapNumber = 3, turns = 2, obstacles = 2}]
+  , let whole = last (buildMap defaultGaCurve recipe)
+  ]
+    ++ [ testCase "the hardest sections need the exact tick" $
+           forM_ (sectionsAt 25) $
+             \(level, stage) -> assertBool (describe stage.route.way) (length (launches level 0 stage) <= 2)
+       , testCase "the search misses no superjump of a player who steers at random" $
+           [ (describe stage.route.way, tick)
+           | (level, stage) <- concatMap sectionsAt [8, 13, 20]
+           , (tick, p) <- drop 40 (pulledBy level 0 stage)
+           , not (superjumpWorks (launchesFor Room{window = 1, aim = 1}) level (map (obstacle . (.poly)) level.solids) stage.crystal stage.route.way.start tick)
+           , any (isJust . arrives . (\(yaw, forward, end) -> flown level yaw (Superjump forward) [(end, Release Jump)] p)) (steering stage tick)
+           ]
+             @?= []
+       , testCase "the ways only need what is allowed" $
+           [ describe s.route.way
+           | (tech, other) <- [(Slingshot, "SJ"), (SuperJump, "sling"), (CancelGa, "sling")]
+           , Just s <- sectionsOf defaultGaCurve defaultRecipe{sections = 3, allowed = Set.singleton tech}
+           , any (`isInfixOf` describe s.route.way) [other, "crouch", "bhop"]
+           ]
+             @?= []
+       ]
+  where
+    -- Some sections of a difficulty, each alone in a level.
+    sectionsAt n = [(level, s) | Just s <- sectionsOf defaultGaCurve defaultRecipe{sections = 3, easiest = n, hardest = n}, let level = (scene (ground : map ((Ground,) . (.poly)) (s.platform <> s.blocks)) [s.crystal] []){checkpoints = [s.from, s.to]}]
+    -- The ticks at which the launch of a section's way works.
+    launches level n stage = [tick | (tick, p) <- pulledBy level n stage, isJust (arrives (flownOn level stage.route.way p))]
+    pulledBy level n stage = zip [1 :: Int ..] (gaFrom level (standingAt level n) stage.crystal stage.route.way.start)
+    steering stage tick = take 40 [(atan2 (-to.x) (-to.z) + turn, 1 + floor (60 * forward), floor (200 * end)) | (turn, forward, end) <- zip3 (numbers (-0.5, 0.5) 1) (numbers (0, 1 :: Double) 2) (numbers (0, 1 :: Double) 3)]
+      where
+        to = stage.to.cpCentre - stage.from.cpCentre
+        numbers range n = randomRs range (mkStdGen (3 * tick + n))
+
+wayTests :: [TestTree]
+wayTests =
+  [ testCase "there are several ways over open ground, the fastest first" $ do
+      let times = map (.seconds) (found [] (V3 0 0 (-25)))
+      assertBool "several" (length times > 3)
+      assertBool "in order" (and (zipWith (<=) times (drop 1 times)))
+  , testCase "a tall tower takes a superjump" $ filter (not . isInfixOf "SJ") (map (describe . (.way)) (found [tower 16] (V3 0 16 (-22)))) @?= []
+  , testCase "none is too far" $ map (describe . (.way)) (found [] (V3 0 0 (-200))) @?= []
+  , testCase "none goes through a wall" $ map (describe . (.way)) (found [box (V3 0 20 (-19)) (V3 100 20 1)] (V3 0 0 (-25))) @?= []
+  ]
+  where
+    found solids to = last (waysThrough (scene (map (Ground,) solids <> [ground]) [V3 0 5 (-14)] [0, to]){checkpoints = map (circle 2.5 (Uses 1)) [0, to]} 0)
+    tower high = box (V3 0 (high / 2) (-22)) (V3 3 (high / 2) 3)

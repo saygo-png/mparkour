@@ -9,6 +9,7 @@ module Mparkour.Reach (
   Slack (..),
   Obstacle (..),
   obstacle,
+  margin,
   solve,
   forgiving,
   offBy,

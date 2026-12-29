@@ -7,6 +7,12 @@ module Mparkour.Infinite (
   inFront,
   keepAhead,
   extend,
+
+  -- * For other random courses
+  pave,
+  pick,
+  cuboid,
+  column,
 ) where
 
 import Control.Monad (guard)

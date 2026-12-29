@@ -250,10 +250,40 @@ async function runRemembered(page) {
   return /date = "\d{4}-\d\d-\d\d \d\d:\d\d"/.test(saved) && /^Tutorial.*✓.*Best time \d+:[\d.]+$/.test(shown);
 }
 
+/* Makes a procedural map, plays it and walks out of the checkpoint; true if the
+clock only runs from then on, the way to the next checkpoint is there at once, and walking out only
+resets the player, on the same map. */
+async function proceduralMap(page) {
+  await page.click("button:text-is('Procedural')");
+  await page.clock.runFor(100);
+  await page.locator("button:text-is('Play'):visible").last().click();
+  for (let i = 0; i < 100 && (await page.locator(".loading").count()) === 0; i++) await page.clock.runFor(20);
+  if (!/Making the map: \d \/ 9/.test(await page.locator(".loading").textContent())) return false;
+  for (let i = 0; i < 600 && (await page.locator(".loading").count()) > 0; i++) await page.clock.runFor(100);
+  await page.clock.runFor(500);
+  const status = () => page.locator(".status").textContent();
+  if (!/Checkpoint 1 \/ 9.*0:00\..*Deaths 0/.test(await status())) return false;
+  const pressT = () => page.evaluate(() => ["keydown", "keyup"].forEach((e) => window.dispatchEvent(new KeyboardEvent(e, { code: "KeyT" }))));
+  await pressT();
+  await page.clock.runFor(100);
+  if (!/launch after/.test(await page.locator(".ways").textContent())) return false;
+  await pressT();
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" })));
+  await page.clock.runFor(1500);
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyW" })));
+  const reset = /Checkpoint 1 \/ 9.*Deaths [1-9]/.test(await status());
+  await page.evaluate(() => document.exitPointerLock());
+  await menuShown(page, true);
+  return reset;
+}
+
 /* Starts infinite mode from the menu and walks out of the checkpoint; true if that
 ends the run and starts another. */
 async function infiniteRun(page) {
-  await page.click("button:text-is('Infinite')");
+  await page.click("button:text-is('Procedural')");
+  await page.clock.runFor(100);
+  await page.clock.runFor(100);
+  await page.locator(".row", { hasText: "Infinite mode" }).locator("button").click();
   await menuShown(page, false);
   await page.clock.runFor(500);
   const hint = page.locator(".hint");
@@ -328,6 +358,8 @@ async function main() {
     }
     if (await runRemembered(page)) console.log("ok: the map selection shows the finished run");
     else fail("the map selection doesn't show the finished run");
+    if (await proceduralMap(page)) console.log("ok: a procedural map starts once it is loaded, knows its ways, and a reset keeps it");
+    else fail("a procedural map doesn't start in time, doesn't know its ways, or doesn't survive a reset");
     if (await infiniteRun(page)) console.log("ok: infinite mode starts, and leaving the checkpoint on foot ends the run");
     else fail("infinite mode doesn't start, or doesn't end the run at a reset");
   } finally {

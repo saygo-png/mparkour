@@ -29,11 +29,17 @@
       .charge #gafill { background: var(--orange); }
       .gaunlimited { left: calc(50% + 40px); top: 50%; margin-top: -11px; font-size: 18px; color: var(--yellow); }
       .status { top: 12px; right: 16px; text-align: right; color: var(--fg4); }
+      .ways { top: 12px; left: 16px; color: var(--fg4); white-space: pre; }
+      .ways .picked { color: var(--orange); }
+      .ways .more { font-size: 12px; }
       .score { font-size: 40px; line-height: 1; font-weight: 700; color: var(--yellow); }
       .frames { margin-top: 6px; font-size: 12px; }
       .frames svg { display: block; width: 300px; height: 30px; margin-top: 2px; background: color-mix(in srgb, var(--bg) 69%, transparent); }
       .hint { bottom: 18px; left: 50%; transform: translateX(-50%); max-width: 64ch; text-align: center; background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 6px 12px; }
       .orbnotice { top: 25%; left: 50%; transform: translate(-50%, -50%); font-size: 26px; font-weight: 700; color: var(--purple); background: color-mix(in srgb, var(--bg) 82%, transparent); border: 1px solid var(--bg2); padding: 8px 18px; }
+      .hud > .loading { inset: 0; z-index: 1; display: grid; place-content: center; gap: 12px; background: var(--bg); color: var(--fg); font-size: 20px; }
+      .loading .bar { height: 8px; background: var(--bg2); }
+      .loading .bar div { height: 100%; background: var(--yellow); transform-origin: left; }
       .problem { color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
       .hud > .problem { top: 64px; left: 50%; transform: translateX(-50%); max-width: 80ch; background: color-mix(in srgb, var(--bg) 91%, transparent); border: 1px solid; padding: 6px 12px; }
       .menu { inset: 0; z-index: 1; --side: max(2.4rem, (100vw - 116rem) / 2); --top: clamp(2.4rem, 14vh, 14rem); display: grid; grid-template: 100% / 15rem 1fr; padding-left: var(--side); background: color-mix(in srgb, var(--bg) 93%, transparent); color: var(--fg4); font-size: 1.5rem; text-shadow: none !important; -webkit-user-select: text; user-select: text; }
@@ -77,6 +83,7 @@
       .menu input::-webkit-slider-thumb { appearance: none; width: 0.8rem; height: 1.8rem; background: var(--yellow); }
       .menu input::-moz-range-thumb { width: 0.8rem; height: 1.8rem; border: none; border-radius: 0; background: var(--yellow); }
       .menu input[type="checkbox"] { width: 1.6rem; height: 1.6rem; }
+      .menu input[type="number"] { width: 8rem; padding: 0 0.8rem; border: none; font: inherit; color: var(--fg); background: var(--bg1); cursor: text; }
       .menu input[type="checkbox"]:checked { background: var(--yellow); }
       .menu input[type="color"] { width: 2.8rem; height: 1.8rem; padding: 0; border: none; }
       .menu input::-webkit-color-swatch-wrapper { padding: 0; } .menu input::-webkit-color-swatch { border: none; border-radius: 0; } .menu input::-moz-color-swatch { border: none; border-radius: 0; }
