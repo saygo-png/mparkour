@@ -230,6 +230,23 @@ async function playSection(page, section, events, look) {
   return { look, reached };
 }
 
+/* Shows the ways of the first section, and lets go of a GA too early to get anywhere; true if the
+game says what was off about it. */
+async function mistakeTold(page) {
+  let look = [0, 0];
+  const send = async (e) => (look = await page.evaluate(dispatch, { e, look, codes: keyCodes, sensitivity }));
+  const pressT = () => page.evaluate(() => ["keydown", "keyup"].forEach((e) => window.dispatchEvent(new KeyboardEvent(e, { code: "KeyT" }))));
+  await pressT();
+  await page.clock.runFor(1000);
+  await send({ yaw: -0.124, pitch: 0.145, kind: "Press GA" });
+  await page.clock.runFor(400);
+  await send({ kind: "Release GA" });
+  await page.clock.runFor(3000);
+  const told = /Last try: \S+/.test(await page.locator(".ways").textContent());
+  await pressT();
+  return { look, told };
+}
+
 /* Waits until the menu is there or gone. The browser stamps pointer lock changes with
 the real time, which the page's clock may have to catch up with. */
 async function menuShown(page, shown) {
@@ -352,7 +369,9 @@ async function main() {
     if (await tipHitsCrystal(page)) console.log("ok: the wand's tip points at the targeted crystal");
     else fail("the wand's tip doesn't point at the targeted crystal");
 
-    let look = [0, 0];
+    let { look, told } = await mistakeTold(page);
+    if (told) console.log("ok: a failed try at a way says what was off");
+    else fail("a failed try at a way doesn't say what was off");
     for (const { section, events } of runs) {
       if (errors.length > 0) break;
       const played = await playSection(page, section, events, look);

@@ -1,0 +1,209 @@
+-- | What went wrong when the player tried a way and didn't get there.
+module Mparkour.Feedback (
+  Try,
+  noTry,
+  watch,
+  mistake,
+) where
+
+import Control.Monad (guard)
+import Data.Bifunctor (first)
+import Data.Char (toUpper)
+import Data.List (find, sortOn, uncons, (!?))
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
+import Data.Ord (Down (..))
+import Data.Set qualified as Set
+import Mparkour.Config
+import Mparkour.Level
+import Mparkour.Math
+import Mparkour.Sim
+import Mparkour.Ways
+import Text.Printf (printf)
+
+-- | The player's latest GA and what they did after it.
+data Try = Try
+  { crouch :: Crouching
+  -- ^ Until now.
+  , pulled :: Maybe (Int, PlayerState, Crouching)
+  -- ^ The first tick of the GA, the player before it, and the crouch until then.
+  , launched :: Maybe Launched
+  , landed :: Maybe Int
+  -- ^ The tick in which they stood on the ground again.
+  }
+
+-- | When the player last pressed crouch and let go of it.
+data Crouching = Crouching {pressed :: Maybe Double, released :: Maybe Double}
+
+-- | How they left GA.
+data Launched = Launched
+  { tick :: Int
+  , place :: Vec
+  , event :: Maybe Event
+  -- ^ None if GA ended by itself.
+  , later :: [Event]
+  -- ^ The keys since then, newest first. Those that were held count as pressed at the launch.
+  }
+
+noTry :: Try
+noTry = Try{crouch = Crouching Nothing Nothing, pulled = Nothing, launched = Nothing, landed = Nothing}
+
+-- | A try after another tick, from the tick's number, its events, and the player before and after it.
+watch :: Int -> [Event] -> PlayerState -> PlayerState -> Try -> Try
+watch tick now before after t0
+  | isJust after.ga && (isNothing t.pulled || isJust t.landed) = noTry{crouch, pulled = Just (tick, before, crouch)}
+  | isNothing t.pulled || isJust t.landed = t
+  | otherwise = t{launched, landed = tick <$ guard (after.grounded && isNothing after.ga)}
+  where
+    t = t0{crouch}
+    crouch = foldl' noted t0.crouch now
+    noted c e = case e.evKind of
+      Press Crouch -> c{pressed = Just e.evTime}
+      Release Crouch -> c{released = Just e.evTime}
+      _other -> c
+    launched = case t.launched of
+      Just l -> Just l{later = foldl' (flip (:)) l.later now}
+      Nothing -> left <$ guard (isJust before.ga && isNothing after.ga)
+    left = Launched{tick, place = before.pos, event, later = foldl' (flip (:)) [Event at after.yaw after.pitch (Press a) | a <- Set.toList before.held] rest}
+    (event, rest) = maybe (Nothing, now) (first Just) (uncons (dropWhile (not . leaves . (.evKind)) now))
+    at = maybe (fromIntegral tick * tickMs) (.evTime) event
+    leaves = (`elem` [Press Jump, Press Crouch, Release GA, LetGoGa])
+
+-- | A GA and what comes after it.
+data Flight = Flight
+  { from :: PlayerState
+  , begin :: Start
+  , launchAt :: Int
+  , turned :: Double
+  -- ^ How far left of the way's heading, as seen from the launch to the checkpoint.
+  , tilt :: Double
+  , keys :: [(Int, EventKind)]
+  -- ^ By their ticks after the launch, which is the first of them.
+  }
+
+-- | What was the most off when the player tried a way from a checkpoint and failed in some tick. Each
+-- difference is played alone, with everything else as in the way. The worst one is that which ends the
+-- furthest from where the way does, first of those that miss the checkpoint. If the way works with all of
+-- them together, the steering was off.
+mistake :: Level -> Int -> Way -> Int -> Try -> Maybe String
+mistake whole n w now t = do
+  (gaTick, player, crouch) <- t.pulled
+  crystal <- listToMaybe (activeCrystals whole middle)
+  goal <- level.checkpoints !? (n + 1)
+  let
+    bearing at = yawTo (goal.cpCentre - at)
+    launchOf f = let pulls = take f.launchAt (gaFrom level f.from crystal f.begin) in (length pulls == f.launchAt, foldl' (\_ p -> p) f.from pulls)
+    -- If GA ends before the launch, there is none.
+    fly f = let (inTime, q) = launchOf f in q : playedKeys level (bearing q.pos + f.turned) f.tilt (if inTime then f.keys else drop 1 f.keys) q
+    straight = Flight{from = middle, begin = w.start, launchAt = w.after, turned = 0, tilt = pitchOf w.move, keys = keysOf w}
+    aimed = straight{turned = w.heading - bearing (snd (launchOf straight)).pos}
+    flown' = let states = fly aimed in fromMaybe states (arrives states)
+    -- The last glide ends in the checkpoint at the latest. From the end of the boost on, GA isn't needed.
+    way = aimed{keys = map (first (min (length flown'))) aimed.keys <> [(ticksIn boostTime, Release GA) | isNothing w.bhop, w.move /= Cancel]}
+    -- Whether it misses the checkpoint, and how far from the end of the way it ends.
+    missed f = (isNothing there, norm (endOf (fromMaybe states there) - endOf flown'))
+      where
+        states = take (2 * length flown' + ticksIn 1) (fly f)
+        there = arrives states
+    endOf = foldl' (\_ p -> p.pos) 0
+    beginning = place <> crouching
+      where
+        place = [(printf "GA from %.1f m off the middle" away, \f -> f{from = middle{pos = player.pos, vel = player.vel, grounded = player.grounded}}) | let away = norm (player.pos - middle.pos), away > 0.05]
+        crouching = [(said, \f -> f{begin = begun}) | let begun = startOf gaTick player crouch, Just said <- [crouchOff gaTick crouch w.start begun]]
+    -- From the launch key on.
+    differences l event = launching <> looking <> concat (zipWith (keyOff l) [1 ..] (drop 1 way.keys))
+      where
+        launching = [(said, \f -> f{launchAt = l.tick - gaTick}) | Just said <- [timing (techOf w) (gaTick + w.after) event.evTime]]
+        looking = case w.move of
+          Sling at ->
+            [(degrees up' "high" "low", \f -> f{tilt = event.evPitch}) | let { up' = event.evPitch - at }, off up'] <> sideways event
+          Superjump _ -> sideways (fromMaybe event (find ((== Press Forward) . (.evKind)) (reverse l.later)))
+          Cancel -> []
+        sideways e = [(degrees left "far left" "far right", \f -> f{turned = way.turned + left}) | let left = wrapped (e.evYaw - bearing l.place - way.turned), off left]
+        off angle = abs angle > 0.002
+    degrees :: Double -> String -> String -> String
+    degrees angle more less = printf "aimed %.1f° too %s" (abs angle * 180 / pi) (if angle > 0 then more else less)
+    keyOff l i (k, kind) = case sortOn (distance k) [e | e <- l.later, same e.evKind kind, all (\other -> distance k e <= distance other e) [k' | (k', kind') <- way.keys, kind' == kind]] of
+      e : _ -> [(said, moved (floor (e.evTime / tickMs) - l.tick)) | Just said <- [timing name (l.tick + k) e.evTime]]
+      [] -> case kind of
+        _ | over <= l.tick + k -> []
+        Press _ -> [("no " <> name, moved maxBound)]
+        _release -> [(said, moved maxBound) | Just said <- [timing name (l.tick + k) (fromIntegral over * tickMs)]]
+      where
+        distance at e = abs (fromIntegral (l.tick + at) * tickMs - e.evTime)
+        moved to f = f{keys = [if j == i then (to, kind) else key | (j, key) <- zip [0 :: Int ..] f.keys]}
+        name = case kind of
+          Press Forward -> "forward"
+          Press _ -> if Just k == (snd <$> w.bhop) then "bhop" else "glide"
+          Release Jump -> "glide end"
+          _letGo -> "GA release"
+    -- The worst of some differences.
+    worst found = listToMaybe (sortOn (Down . fst) [(m, said) | (said, change) <- found, let m = missed (change way), snd m > 0.01])
+    launch =
+      t.launched >>= \l -> case l.event of
+        Just event -> Just (l, event)
+        -- The key came after the end of GA.
+        Nothing -> do
+          event <- find (\e -> Just e.evKind == (snd <$> listToMaybe way.keys) && e.evTime > fromIntegral l.tick * tickMs) (reverse l.later)
+          Just (l{tick = floor (event.evTime / tickMs), later = filter (/= event) l.later}, event)
+  capital <$> case launch of
+    Nothing
+      | Just ((True, _), said) <- worst beginning -> Just said
+      | otherwise -> "no " <> techOf w <$ guard (over > gaTick + w.after)
+    Just (l, event)
+      | Just other <- otherTech event.evKind -> Just (other <> " instead of " <> techOf w)
+      | Just (_, said) <- worst found, fst (missed (foldl' (\f (_, change) -> change f) way found)) -> Just said
+      | otherwise -> Just "steering in the air"
+      where
+        found = beginning <> differences l event
+  where
+    over = fromMaybe now t.landed
+    level = nearby whole n
+    middle = standingAt whole n
+    same a b = a == b || a == LetGoGa && b == Release GA
+    otherTech kind = case (kind, w.move) of
+      (Press Jump, Sling _) -> Nothing
+      (Press Crouch, Superjump _) -> Nothing
+      (Press Jump, _) -> Just "sling"
+      (Press _, _) -> Just "SJ"
+      (_, Cancel) -> Nothing
+      _letGo -> Just "cancel"
+
+-- | How the player started a GA, from its first tick.
+startOf :: Int -> PlayerState -> Crouching -> Start
+startOf gaTick player c
+  | isJust c.pressed && c.pressed > c.released = Start (since c.pressed) 0
+  | isNothing c.pressed && isNothing c.released && Set.member Crouch player.held = Start settled 0
+  | since c.released < settled = Start (max 1 (since c.pressed - since c.released)) (since c.released)
+  | otherwise = plain
+  where
+    -- With the tick of the key and that of the GA.
+    since = maybe settled (\at -> min settled (gaTick - floor (at / tickMs) + 1))
+
+-- | What was off about the crouch before a GA, from how it should have been and how it was.
+crouchOff :: Int -> Crouching -> Start -> Start -> Maybe String
+crouchOff gaTick c wanted was
+  | wanted == was = Nothing
+  | wanted.downFor == 0 = Just "crouched before GA"
+  | was.downFor == 0 = Just "no crouch before GA"
+  | wanted.upFor == 0 && was.upFor > 0 = Just "stood up before GA"
+  | wanted.upFor > 0 && was.upFor == 0 = Just "still crouched at GA"
+  | wanted.upFor /= was.upFor = timing "standing up" (gaTick - wanted.upFor + 1) =<< c.released
+  | otherwise = timing "crouch" (gaTick - begins wanted) =<< c.pressed
+
+-- | How far a key was from the tick that it should have been in.
+timing :: String -> Int -> Double -> Maybe String
+timing name tick at
+  | at < from = Just (printf "%s %d ms early" name (ceiling (from - at) :: Int))
+  | at >= to = Just (printf "%s %d ms late" name (max 1 (ceiling (at - to)) :: Int))
+  | otherwise = Nothing
+  where
+    from = fromIntegral tick * tickMs
+    to = from + tickMs
+
+wrapped :: Double -> Double
+wrapped angle = atan2 (sin angle) (cos angle)
+
+capital :: String -> String
+capital = \case
+  c : rest -> toUpper c : rest
+  [] -> []
