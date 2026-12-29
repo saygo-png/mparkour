@@ -8,6 +8,7 @@ import Data.Maybe (fromJust, isJust, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Mparkour.Bindings
 import Mparkour.Config
+import Mparkour.Feedback
 import Mparkour.Geometry
 import Mparkour.Infinite
 import Mparkour.Level
@@ -19,6 +20,7 @@ import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim
 import Mparkour.Steer
 import Mparkour.Ways hiding (plain)
+import Mparkour.Ways qualified
 import System.Directory (listDirectory)
 import System.Random (mkStdGen, randomRs)
 import Test.Tasty
@@ -50,6 +52,7 @@ main = do
       , testGroup "infinite mode" infiniteTests
       , testGroup "procedural maps" proceduralTests
       , testGroup "ways" wayTests
+      , testGroup "feedback" feedbackTests
       ]
 
 loadMap :: FilePath -> IO Level
@@ -853,3 +856,49 @@ wayTests =
   where
     found solids to = last (waysThrough (scene (map (Ground,) solids <> [ground]) [V3 0 5 (-14)] [0, to]){checkpoints = map (circle 2.5 (Uses 1)) [0, to]} 0)
     tower high = box (V3 0 (high / 2) (-22)) (V3 3 (high / 2) 3)
+
+-- | Tries at the ways of hard sections, each with one thing off.
+feedbackTests :: [TestTree]
+feedbackTests =
+  [ testCase name $ do
+      let told = [(describe w, was, said w) | (level, w) <- sections, needs w, Just was <- [failure level w (change w)]]
+      assertBool "some fail" (not (null told))
+      [t | t@(_, was, wanted) <- told, was /= Just wanted] @?= []
+  | (name, needs, change, said) <-
+      [ ("an early launch", const True, \w -> fromLaunch w (later (-26)), (<> " 18 ms early") . named)
+      , ("a late launch", const True, \w -> fromLaunch w (later 26), (<> " 18 ms late") . named)
+      , ("no launch", const True, \w -> filter ((< launchTime w) . (.evTime)), ("No " <>) . techOf)
+      , ("another launch", isSj, \w -> fromLaunch w (\e -> if e.evKind == Press Crouch then e{evKind = Press Jump} else e), const "Sling instead of SJ")
+      , ("no forward", isSj, const (filter ((/= Press Forward) . (.evKind))), const "No forward")
+      , ("aimed to the left", const True, \w -> fromLaunch w (\e -> e{evYaw = e.evYaw + 0.6}), const "Aimed 34.4° too far left")
+      , ("no crouch", \w -> w.start == crouchGa, \w -> filter (\e -> e.evTime > launchTime w || e.evKind == Press GA), const "No crouch before GA")
+      ]
+  ]
+    ++ [testCase "nothing is off" $ [describe w | (level, w) <- sections, isJust (failure level w id)] @?= []]
+  where
+    sections = [(level, s.route.way) | Just s <- sectionsOf defaultGaCurve defaultRecipe{sections = 5, easiest = 17, hardest = 20}, s.route.way.start `elem` [Mparkour.Ways.plain, crouchGa], let level = (scene (ground : stand s.from.cpCentre : map ((Ground,) . (.poly)) (s.platform <> s.blocks)) [s.crystal] []){checkpoints = [s.from, s.to]}]
+    -- The platform of the section before.
+    stand to = (Ground, box (to - V3 0 0.5 0) (V3 1 0.5 1))
+    isSj w = techOf w == "SJ"
+    named w = if isSj w then "SJ" else "Sling"
+    launchTime w = fromIntegral (begins w.start + w.after) * tickMs
+    later by e = e{evTime = e.evTime + by}
+    fromLaunch w f = map (\e -> if e.evTime > launchTime w then f e else e)
+    -- What is said about a try, if it doesn't get there.
+    failure level w change = go 0 (standingAt level 0) noTry (change (keysFor level w))
+      where
+        go tick p try events
+          | next.checkpoint > 0 = Nothing
+          | tick > ticksIn 16 || next.deaths > 0 = Just (mistake level 0 w tick now')
+          | otherwise = go (tick + 1) next now' rest
+          where
+            (now, rest) = span ((< fromIntegral (tick + 1) * tickMs) . (.evTime)) events
+            next = tickPlayer level now p
+            now' = watch tick now p next try
+    -- The keys of a way, in the middle of their ticks.
+    keysFor level w = crouching <> [key (begins w.start) toCrystal (Press GA)] <> [key (begins w.start + 1) toCrystal (Release Crouch) | w.start == crouchGa] <> [key (begins w.start + w.after + k) (w.heading, pitchOf w.move) kind | (k, kind) <- keysOf w, k < ticksIn 16]
+      where
+        crouching = [key 0 toCrystal (Press Crouch) | w.start == crouchGa]
+        toCrystal = let d = normalize ((head level.crystals).crystalPos - eyePos (standingAt level 0)) in (yawTo d, asin d.y)
+        key :: Int -> (Double, Double) -> EventKind -> Event
+        key tick (yaw, pitch) = Event ((fromIntegral tick + 0.5) * tickMs) yaw pitch

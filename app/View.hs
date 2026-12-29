@@ -177,11 +177,13 @@ data Hud = Hud
   -- ^ With the keys to put in it.
   , ways :: Maybe ([(MisoString, Bool)], [MisoString])
   -- ^ The ways to the next checkpoint, with the one the player looks at, and more about them.
+  , wrong :: Maybe String
+  -- ^ What was the most off in the last try at one.
   , timing :: Maybe FrameStats.FrameStats
   , touch :: Bool
   , loading :: Maybe (Int, Int, Double)
   -- ^ How many checkpoints there are of a map in the making, how many it will have, and how
-  -- full the bar is, up to 1.
+  --     full the bar is, up to 1.
   }
   deriving stock (Eq)
 
@@ -208,6 +210,7 @@ hudOf m =
     , notices
     , hint = (hint, m.options.bindings) <$ guard m.playing
     , ways = waysOf m.options.bindings <$> (guard m.playing >> m.guide)
+    , wrong = guard m.playing >> m.wrong
     , timing = m.frames <$ guard (m.playing && m.options.showFrames)
     , touch = m.playing && m.phone
     , loading = (\made -> (length made.made + 1, m.options.recipe.sections + 1, m.loaded)) <$> (listToMaybe =<< m.making)
@@ -250,7 +253,7 @@ hud h =
     ]
       ++ map notice h.notices
       ++ [notice ("hint", ms (unwords (map (onKeys bindings) (words hint)))) | Just (hint@(_ : _), bindings) <- [h.hint]]
-      ++ [ box "ways" ([div_ [class_ (if chosen then "picked" else "")] [text way] | (way, chosen) <- ways] ++ map (box "more" . pure . text) more)
+      ++ [ box "ways" ([div_ [class_ (if chosen then "picked" else "")] [text way] | (way, chosen) <- ways] ++ [box "wrong" [text ("Last try: " <> ms wrong)] | Just wrong <- [h.wrong]] ++ map (box "more" . pure . text) more)
          | Just (ways, more) <- [h.ways]
          ]
       ++ [touchButtons | h.touch]

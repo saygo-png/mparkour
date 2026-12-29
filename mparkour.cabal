@@ -32,6 +32,7 @@ library
     Mparkour.Bindings
     Mparkour.Clearance
     Mparkour.Config
+    Mparkour.Feedback
     Mparkour.Geometry
     Mparkour.Infinite
     Mparkour.Level

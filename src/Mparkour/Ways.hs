@@ -15,10 +15,15 @@ module Mparkour.Ways (
   begins,
   flown,
   flownOn,
-  launchKeys,
+  playedKeys,
+  pitchOf,
+  keysOf,
+  yawTo,
+  nearby,
   arrives,
   routeOf,
   describe,
+  techOf,
   waysThrough,
 ) where
 
@@ -121,14 +126,23 @@ launchKeys = \case
 
 -- | The player after each tick from a launch on, until they die.
 flown :: Level -> Double -> Move -> [(Int, EventKind)] -> PlayerState -> [PlayerState]
-flown level yaw move keys p = takeWhile ((== p.deaths) . (.deaths)) (runLog level p (keysAt yaw pitch (launchKeys move ++ keys)) (ticksIn 16))
-  where
-    pitch = case move of
-      Sling at -> at
-      _other -> 0
+flown level yaw move keys = playedKeys level yaw (pitchOf move) (launchKeys move ++ keys)
+
+-- | The same from all of the keys.
+playedKeys :: Level -> Double -> Double -> [(Int, EventKind)] -> PlayerState -> [PlayerState]
+playedKeys level yaw pitch keys p = takeWhile ((== p.deaths) . (.deaths)) (runLog level p (keysAt yaw pitch keys) (ticksIn 16))
+
+pitchOf :: Move -> Double
+pitchOf = \case
+  Sling at -> at
+  _other -> 0
+
+-- | The keys of a way from its launch on, which is the first of them.
+keysOf :: Way -> [(Int, EventKind)]
+keysOf w = launchKeys w.move ++ concat [[(ends, Release Jump), (again, Release GA), (again, Press Jump)] | Just (ends, again) <- [w.bhop]] ++ [(w.end, Release Jump)]
 
 flownOn :: Level -> Way -> PlayerState -> [PlayerState]
-flownOn level w = flown level w.heading w.move (concat [[(ends, Release Jump), (again, Release GA), (again, Press Jump)] | Just (ends, again) <- [w.bhop]] ++ [(w.end, Release Jump)])
+flownOn level w = playedKeys level w.heading (pitchOf w.move) (keysOf w)
 
 -- | A flight up to the next checkpoint, if it gets there.
 arrives :: [PlayerState] -> Maybe [PlayerState]
@@ -145,16 +159,30 @@ routeOf way pulled flight = Route{way, seconds = tickDt * fromIntegral (begins w
 
 -- | The techs of a way, and when to launch.
 describe :: Way -> String
-describe w = begun <> " + " <> moved <> concat [" + bhop" | isJust w.bhop] <> printf ", launch after %.2f s" (tickDt * fromIntegral w.after)
+describe w = begun <> " + " <> techOf w <> angle <> concat [" + bhop" | isJust w.bhop] <> printf ", launch after %.2f s" (tickDt * fromIntegral w.after)
   where
     begun = case w.start of
       Start 0 _ -> "GA"
       Start _ 0 -> "crouch GA"
       _up -> "reverse crouch GA"
-    moved = case w.move of
-      Sling pitch -> (if w.end <= 1 && pitch < 0 then "slingdown " else "sling ") <> show (round (pitch * 180 / pi) :: Int) <> "°"
-      Superjump _ -> "SJ"
-      Cancel -> "cancel"
+    angle = case w.move of
+      Sling pitch -> " " <> show (round (pitch * 180 / pi) :: Int) <> "°"
+      _other -> ""
+
+-- | The name of a way's launch.
+techOf :: Way -> String
+techOf w = case w.move of
+  Sling pitch -> if w.end <= 1 && pitch < 0 then "slingdown" else "sling"
+  Superjump _ -> "SJ"
+  Cancel -> "cancel"
+
+-- | A level with only the solids around the way from a checkpoint to the next. The sim checks every
+-- solid in each tick.
+nearby :: Level -> Int -> Level
+nearby level n = level{solids = filter (close . (.poly)) level.solids}
+  where
+    close poly = and [any ((> axis poly.polyMin - 12) . axis) places && any ((< axis poly.polyMax + 12) . axis) places | axis <- [(.x), (.z)]]
+    places = take 1 (activeCrystals level (standingAt level n)) ++ map (.cpCentre) (take 2 (drop n level.checkpoints))
 
 -- | The ways to the next checkpoint: the fastest of each kind that is known after each step of a search. It
 -- tries launches some ticks apart that aim at the checkpoint, and glides that end where the fall leads there.
@@ -162,22 +190,18 @@ waysThrough :: Level -> Int -> [[Route]]
 waysThrough level n = map (sortOn (.seconds) . Map.elems) (scanl (\known -> maybe known (\(kind, r) -> Map.insertWith faster kind r known)) Map.empty found)
   where
     p = standingAt level n
-    -- The sim checks every solid in each tick.
-    near = level{solids = filter (close . (.poly)) level.solids}
-    close poly = and [any ((> axis poly.polyMin - 12) . axis) places && any ((< axis poly.polyMax + 12) . axis) places | axis <- [(.x), (.z)]]
-    places = crystals ++ map (.cpCentre) (take 2 (drop n level.checkpoints))
-    crystals = take 1 (activeCrystals level p)
+    around = nearby level n
     faster a b = if a.seconds < b.seconds then a else b
     found =
-      [ ((start, kind),) <$> listToMaybe (mapMaybe (\end -> let w = way{end} in routeOf w pulled <$> arrives (flownOn near w q)) ends)
+      [ ((start, kind),) <$> listToMaybe (mapMaybe (\end -> let w = way{end} in routeOf w pulled <$> arrives (flownOn around w q)) ends)
       | Just goal <- [level.checkpoints !? (n + 1)]
-      , crystal <- crystals
+      , crystal <- take 1 (activeCrystals level p)
       , start <- [plain, crouchGa, reverseCrouchGa]
-      , let pulled = gaFrom near p crystal start
+      , let pulled = gaFrom around p crystal start
       , (after, q) <- drop 2 (every (ticksIn 0.08) (zip [1 ..] pulled))
       , (kind, move) <- [(0 :: Int, Sling (k * pi / 18)) | k <- [0 .. 5]] ++ [(1, Superjump (ticksIn 0.5)), (2, Cancel), (3, Sling (-(pi / 4)))]
       , let way = Way{start, after, heading = yawTo (goal.cpCentre - q.pos), move, bhop = Nothing, end = maxBound}
-            ends = if kind == 3 then [1] else take 3 (every (ticksIn 0.05) [t | (t, s) <- zip [1 ..] (flownOn near way q), falls goal s]) ++ [maxBound]
+            ends = if kind == 3 then [1] else take 3 (every (ticksIn 0.05) [t | (t, s) <- zip [1 ..] (flownOn around way q), falls goal s]) ++ [maxBound]
       ]
     -- Whether a fall from there lands in a checkpoint.
     falls goal s = down >= 0 && norm (horizontal (s.pos + time *^ s.vel - goal.cpCentre)) < goal.cpRadius

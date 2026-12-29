@@ -360,6 +360,11 @@ Still open:
   down without a glide. [USER]
 - It tries launches in the sim, from the middle of the checkpoint and straight to the next, and only lists what gets there.
   There may be faster ways that it doesn't know.
+- When the player tries the way shown and dies or goes back to the checkpoint, the game says what was the most off, such
+  as "SJ 2 ms early". [USER] It compares where GA started, the crouch, the launch, the aim and each key after it. Each
+  difference is played alone in the sim, with the rest as in the way. The worst is the one that ends the furthest from
+  where the way does, first of those that miss the checkpoint. If the way still works with all of them, it was the steering
+  in the air.
 - A procedural section is made around a way, so there the game shows that one at once and searches for nothing. [USER]
 
 ---
@@ -402,7 +407,7 @@ Still open:
   The fps change once a second, to be readable: the average of that second. [USER]
 - The fastest way: on request (a key or a setting), a thin line shows the predicted flight (10.3) to
   the next checkpoint: yellow while GA pulls, orange from the launch on, green after a bhop. The top left lists the
-  techs and the time of every way found, and when to launch. A key switches to another way. [USER]
+  techs and the time of every way found, and when to launch, and below them what was the most off in the last try. A key switches to another way. [USER]
 - Viewmodel: a branchy wooden wand coming from the bottom-right corner. The GA beam is
   thick and comes from the wand tip.
 - Target hover: the crystal under the crosshair gets a soft glow around it (a halo

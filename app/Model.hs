@@ -27,6 +27,7 @@ module Model (
   pickedWay,
 ) where
 
+import Control.Applicative ((<|>))
 import Data.Function (on)
 import Data.Ix (range)
 import Data.List (partition, sortOn, (!?))
@@ -40,13 +41,14 @@ import Input (Raw (..), RawKind (..))
 import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Bindings
 import Mparkour.Config (glideFallSpeed, tickDt, tickMs)
+import Mparkour.Feedback (Try, mistake, noTry, watch)
 import Mparkour.Infinite (Infinite (..), inFront, keepAhead, newInfinite)
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
 import Mparkour.Procedural (Making (..), Recipe (..), Stage (..), buildMap, portionOf)
 import Mparkour.Sim
-import Mparkour.Ways (Route, waysThrough)
+import Mparkour.Ways (Route (way), waysThrough)
 import Sound (Sound (..))
 import Storage (Options (..))
 import System.Random (StdGen, randomR, splitGen)
@@ -73,7 +75,7 @@ data Model = Model
   -- ^ By file name. They load once the menu is there.
   , mapName :: MisoString
   -- ^ The file being played, or before the infinite mode. Empty before the first and on a
-  -- procedural map.
+  --     procedural map.
   , walked :: Double
   -- ^ Since the last footstep, in metres.
   , bhop :: Maybe (Double, Int)
@@ -88,6 +90,9 @@ data Model = Model
   -- ^ How full its loading bar is, up to 1. It follows the work, which goes in leaps.
   , guide :: Maybe Guide
   -- ^ For the player who asks for the fastest way.
+  , try :: Try
+  , wrong :: Maybe String
+  -- ^ What was the most off when the player last failed at a way.
   , lastScore :: Maybe Int
   -- ^ The checkpoints reached in the last infinite run, and the most in any.
   , bestScore :: Int
@@ -188,6 +193,8 @@ initialModel phone options seed bestScore =
     , making = Nothing
     , loaded = 0
     , guide = Nothing
+    , try = noTry
+    , wrong = Nothing
     , lastScore = Nothing
     , bestScore
     , problem = Nothing
@@ -211,7 +218,7 @@ restart m = if isJust m.infinite then newRun m else startOver m
 -- | Back to the start of the course. The clock, the look and what the player holds go on, but
 -- a GA key still held doesn't start one there.
 startOver :: Model -> Model
-startOver m = m{prev = p, cur = p, bhop = Nothing}
+startOver m = m{prev = p, cur = p, bhop = Nothing, try = noTry, wrong = Nothing}
   where
     p = (newPlayer m.course.level){yaw = m.cur.yaw, pitch = m.cur.pitch, held = Set.delete GA m.cur.held}
 
@@ -334,8 +341,8 @@ takeRaw t m r = case r.rawKind of
     pend (map (now . Release) (range (minBound, maxBound))) m{playing = False, making = Nothing, page = if isJust m.making then Procedural else if m.page == Starting then Maps Nothing else m.page}
   _ | isJust m.making -> m
   Restarted -> restart m
-  WaysToggled -> m{options = m.options{showWays = not m.options.showWays}}
-  WayPicked -> m{guide = (\g -> g{choice = g.choice + 1}) <$> m.guide}
+  WaysToggled -> m{options = m.options{showWays = not m.options.showWays}, wrong = Nothing}
+  WayPicked -> m{guide = (\g -> g{choice = g.choice + 1}) <$> m.guide, wrong = Nothing}
   Captured chord -> case m.page of
     Rebinding c -> m{page = Controls, options = m.options{bindings = bind c chord m.options.bindings}}
     _other -> m{page = Controls}
@@ -370,7 +377,7 @@ tickEnd m = fromIntegral (m.simTick + 1) * tickMs
 
 runTick :: Model -> Model
 runTick m =
-  afterTick m now $
+  judge m now . afterTick m now $
     m
       { prev = m.cur
       , cur = next
@@ -386,12 +393,27 @@ runTick m =
     next = tickPlayer (levelOf m) now m.cur
     (walked, steps) = walk m.walked next
 
+-- | Follows the player's try, and once it fails, says what was the most off about it. Takes the game before
+-- the tick, the tick's events, and the game after it.
+judge :: Model -> [Event] -> Model -> Model
+judge before now m
+  | failed before now m = m{try = noTry, wrong = (told =<< pickedWay =<< before.guide) <|> before.wrong}
+  | m.cur.checkpoint /= before.cur.checkpoint = m{try = noTry, wrong = Nothing}
+  | otherwise = m{try}
+  where
+    try = watch before.simTick now before.cur m.cur before.try
+    told (_, r) = mistake (levelOf before) before.cur.checkpoint r.way before.simTick try
+
+-- | Whether a tick put the player back at a checkpoint.
+failed :: Model -> [Event] -> Model -> Bool
+failed before now m = m.cur.deaths > before.cur.deaths || any ((== Respawn) . (.evKind)) now
+
 -- | In infinite mode a reset ends the run, and the course grows where the player can't see
 -- it. Takes the game before the tick, the tick's events, and the game after it.
 afterTick :: Model -> [Event] -> Model -> Model
 afterTick before now m = case m.infinite of
   Just i
-    | m.cur.deaths > before.cur.deaths || any ((== Respawn) . (.evKind)) now -> newRun m
+    | failed before now m -> newRun m
     | otherwise ->
         let longer = keepAhead m.cur.pos i
          in m{infinite = Just longer, course = Course m.course.number longer.level [], bestScore = max m.bestScore m.cur.checkpoint}
