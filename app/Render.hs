@@ -13,7 +13,7 @@ module Render (
 ) where
 
 import Control.Exception (evaluate)
-import Control.Monad (forM, forM_, guard, mfilter, unless, when, zipWithM, zipWithM_)
+import Control.Monad (forM, forM_, guard, mfilter, unless, when, zipWithM, zipWithM_, (<=<))
 import Data.Char (toLower)
 import Data.IORef
 import Data.Ix (range)
@@ -110,7 +110,7 @@ data Frame = Frame
 installShaders :: IO ()
 installShaders = do
   installGrain
-  extendChunk "map_fragment" (<> gridFragment)
+  extendChunk "map_fragment" (<> gridFragment <> fadeFragment)
   extendChunk "fog_pars_vertex" (<> "#ifdef STARS\nattribute float twinkle;\nvarying float vTwinkle;\n#endif\n")
   extendChunk "fog_vertex" (<> "#ifdef STARS\nvTwinkle = twinkle;\n#endif\n")
   extendChunk "fog_pars_fragment" (<> "#ifdef STARS\nvarying float vTwinkle;\n#endif\n")
@@ -122,7 +122,7 @@ setup colour canvas = do
   -- Made here to ask for a fast GPU and a desynchronized canvas.
   ctx <-
     call canvas "getContext" . ("webgl2" :: MisoString,)
-      =<< object ["antialias" := True, "desynchronized" := True, "powerPreference" := ("high-performance" :: MisoString)]
+      =<< object ["antialias" := True, "stencil" := True, "desynchronized" := True, "powerPreference" := ("high-performance" :: MisoString)]
   missing <- isNull ctx
   if missing then pure Nothing else Just <$> setupWith colour canvas ctx
 
@@ -153,7 +153,7 @@ makeProps Scene3D{scene, camera, colour} = do
   wand <- makeWand colour
   -- A unit open cylinder, stretched each frame.
   cylinder <- new "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
-  beam <- newMesh cylinder =<< sheer (colour Yellow) ["opacity" := (0.8 :: Double)]
+  beam <- newMesh cylinder =<< sheer (colour Yellow) ["opacity" := (0.8 :: Double), "depthWrite" := True] -- Not under what is merged behind it.
   setField beam "frustumCulled" False
   halo <- glowSprite (colour Yellow)
   bhopWave <- makeWave (colour Green)
@@ -211,7 +211,7 @@ makePaints :: (Role -> Colour) -> IO Paints
 makePaints colour = do
   ground <- solidPaint colour Ground
   slippery <- solidPaint colour Slippery
-  killZone <- basic (colour Red) ["transparent" := True, "opacity" := (0.35 :: Double)]
+  killZone <- mergingWith [] (colour Red) ["opacity" := (0.35 :: Double)]
   crystalShape <- new "OctahedronGeometry" [1 :: Double]
   call_ crystalShape "scale" (0.45 :: Double, 0.75 :: Double, 0.45 :: Double)
   yellowCrystal <- scattering (colour Yellow) []
@@ -311,9 +311,9 @@ wayFor s f (was, old)
       call_ s.scene "remove" [old] >> dispose old
       group <- new "Group" ()
       forM_ (zip3 [Yellow, Orange, Green] [0 :: Int ..] (maybe [] (.trail) f.way)) $ \(role, i, points) -> do
-        paint <- sheer (s.colour role) ["opacity" := (0.8 :: Double), "side" := doubleSide]
+        paint <- mergingWith ["FADES_NEAR" := True] (s.colour role) ["opacity" := (0.8 :: Double), "side" := doubleSide]
         let joints = thinned points
-        add group =<< (`newMesh` paint) =<< polygons (concat (zipWith (rod 0.03) joints (drop 1 joints)) ++ concat [gem 0.2 p | i > 0, p <- take 1 points])
+        addMerged group 2 paint =<< polygons (concat (zipWith (rod 0.03) joints (drop 1 joints)) ++ concat [gem 0.2 p | i > 0, p <- take 1 points])
       add s.scene group
       setGrain group f.noise
       pure (f.way, group)
@@ -340,11 +340,10 @@ gem size p = [[p + size *^ V3 x 0 0, p + size *^ V3 0 0 z, p + size *^ V3 0 y 0]
 buildLevel :: Paints -> Int -> Level -> IO (Object, [Dissolve])
 buildLevel paints before level = do
   group <- new "Group" ()
-  let shapes paint polys = unless (null polys) $ do
-        shape <- polygons (concatMap polyFaces polys)
-        add group =<< newMesh shape paint
-  forM_ (range (minBound, maxBound)) $ \m -> shapes (paints.solid m) [s.poly | s <- level.solids, s.material == m]
-  shapes paints.killZone (map (.poly) level.killZones)
+  let shapes with polys = unless (null polys) $ with =<< polygons (concatMap polyFaces polys)
+  forM_ (range (minBound, maxBound)) $ \m -> shapes (add group <=< (`newMesh` paints.solid m)) [s.poly | s <- level.solids, s.material == m]
+  -- After the ways, which would be hidden behind them.
+  shapes (addMerged group 4 paints.killZone) (map (.poly) level.killZones)
   orbs <- zipWithM (makeOrb paints group) [0 ..] level.orbs
   crystals <- mapM (makeCrystal paints group) level.crystals
   checkpoints <- zipWithM (makeCheckpoint paints group) [before ..] level.checkpoints
@@ -506,11 +505,35 @@ doubleSide = 2
 basicWith :: [Field] -> Colour -> [Field] -> IO Paint
 basicWith defines colour fields = grained defines =<< new "MeshBasicMaterial" =<< object ("color" := colour : fields)
 
+-- | For 'addMerged': colours each pixel once, also where surfaces are equally near. The numbers
+-- are three.js's NotEqualStencilFunc and ReplaceStencilOp.
+mergingWith :: [Field] -> Colour -> [Field] -> IO Paint
+mergingWith defines colour fields =
+  basicWith defines colour (["transparent" := True, "forceSinglePass" := True, "depthWrite" := False, "alphaTest" := (0.001 :: Double), "stencilWrite" := True, "stencilFunc" := (517 :: Int), "stencilZPass" := (7681 :: Int)] ++ fields)
+
 basic, sheer, scattering :: Colour -> [Field] -> IO Paint
 basic = basicWith []
 
 -- | For what is see-through all over.
 sheer colour fields = basic colour (["transparent" := True, "depthWrite" := False] ++ fields)
+
+-- | Adds a see-through mesh that never adds up with others of the same order, nor with itself:
+-- where they overlap, only the nearest shows. It hides what is behind it and drawn later.
+addMerged :: Object -> Int -> Paint -> Geometry -> IO ()
+addMerged group order paint shape = do
+  -- First the depth of all of them, without holes from the noise, and not where they fade: what
+  -- is behind has to show there. As a copy it has the same shader, and so exactly the same depth.
+  depth <- copyOf paint
+  setField depth "colorWrite" False
+  setField depth "stencilWrite" False
+  setField depth "depthWrite" True
+  setField depth "alphaTest" (1 :: Double)
+  setOpacity depth 1
+  setField paint "stencilRef" order
+  forM_ [(depth, order), (paint, order + 1)] $ \(m, turn) -> do
+    mesh <- newMesh shape m
+    setField mesh "renderOrder" turn
+    add group mesh
 
 -- | For a 'Dissolve'. The inside shows when the grains fly past the eye. Three.js draws it
 -- before the outside; in one pass they would cover each other in patches with the noise off.
@@ -536,6 +559,16 @@ solidPaint colour = \case
     lambert defines palette looks paint = do
       material <- new "MeshLambertMaterial" =<< object ["color" := paint, "flatShading" := True]
       shaded ("GRAIN_RAMP" := True : defines) palette looks material
+
+-- | Fades what is near the eye.
+fadeFragment :: MisoString
+fadeFragment =
+  """
+  #ifdef FADES_NEAR
+    diffuseColor.a *= smoothstep( 1.0, 8.0, vFogDepth );
+  #endif
+
+  """
 
 -- | The ground grid: a line every 2 m and a stronger one every 10 m.
 gridFragment :: MisoString
@@ -1041,7 +1074,7 @@ data Leaf = Leaf
 makeLeaf :: Colour -> IO Leaf
 makeLeaf green = do
   blade <- new "Group" ()
-  setField blade "renderOrder" (2 :: Int) -- Over the waves.
+  setField blade "renderOrder" (6 :: Int) -- Over the waves and what is merged.
   growth <- linearMask [(0.4, 0), (0.6, 1)]
   halves <- forM [(1, green), (-1, blend 0.2 green 0)] $ \(side, colour) -> do
     paint <- sheer colour ["alphaMap" := growth, "side" := doubleSide, "forceSinglePass" := True]

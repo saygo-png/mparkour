@@ -280,7 +280,7 @@ Still open:
 
   Touching Ground while a GA is active (flight or coast) never returns you. Only standing on it after the
   GA has ended does. Checkpoints and required orbs work as usual. [USER]
-  Kill zones also return you, anywhere. [USER]
+  Kill zones also return you, anywhere. They are see-through, and never add up where they overlap. [USER]
 - Checkpoint: a flat circle on the ground, radius per checkpoint (2.8 m on the main course). It counts only
   when you land on the ground inside it, not while passing above it, and not on a roof over it or under its
   platform. It is drawn as the circle plus a short cylinder wall whose colour fades upward to 10% opacity. [USER]
@@ -422,6 +422,8 @@ Still open:
 - The fastest way: on request (a key or a setting), a thin line shows the predicted flight (10.3) to
   the next checkpoint: yellow while GA pulls, orange from the launch on, green after a bhop. The top left lists the
   techs and the time of every way found, and when to launch, and below them what was the most off in the last try. A key switches to another way. [USER]
+  The line is see-through, but never adds up where it overlaps itself: only its nearest part shows. It fades out near the
+  camera, so that it doesn't block the view. [USER]
 - Viewmodel: a branchy wooden wand coming from the bottom-right corner. The GA beam is
   thick and comes from the wand tip.
 - Target hover: the crystal under the crosshair gets a soft glow around it (a halo
