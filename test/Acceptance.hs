@@ -4,7 +4,7 @@ module Main (main) where
 import Control.Monad (forM_, void)
 import CourseRuns (sectionRuns)
 import Data.List (group, isInfixOf, isSuffixOf)
-import Data.Maybe (fromJust, isJust, isNothing, listToMaybe)
+import Data.Maybe (catMaybes, fromJust, isJust, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Mparkour.Bindings
 import Mparkour.Config
@@ -15,6 +15,7 @@ import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
 import Mparkour.Procedural hiding (steps)
+import Mparkour.Procedural qualified as Procedural (Making (steps), Stage)
 import Mparkour.Reach hiding (Move (..))
 import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim
@@ -814,16 +815,23 @@ proceduralTests =
   , let whole = last (buildMap defaultGaCurve recipe)
   ]
     ++ [ testCase "a launch works for no longer than the menu says" $
-           forM_ [(n, section) | n <- [10, 14, 25], section <- sectionsAt n] $ \(n, (level, stage)) ->
+           forM_ [(n, section) | n <- [10, 14, 25], section <- sectionsFrom 3 n n] $ \(n, (level, stage)) ->
              assertBool (show n <> ": " <> describe stage.route.way) (fromIntegral (length (launches level 0 stage)) * tickMs <= fst (marginsOf defaultRecipe n))
        , testCase "the search misses no superjump of a player who steers at random" $
            [ (describe stage.route.way, tick)
-           | (level, stage) <- concatMap sectionsAt [8, 13, 20]
+           | (level, stage) <- concatMap (\n -> sectionsFrom 3 n n) [8, 13, 20]
            , (tick, p) <- drop 40 (pulledBy level 0 stage)
            , not (superjumpWorks (launchesFor Room{window = 1, aim = 1}) level (map (obstacle . (.poly)) level.solids) stage.crystal stage.route.way.start tick)
-           , any (isJust . arrives . (\(yaw, forward, end) -> flown level yaw (Superjump forward) [(end, Release Jump)] p)) (steering stage tick)
+           , any (maybe False (unlifted stage) . arrives . (\(yaw, forward, end) -> flown level yaw (Superjump forward) [(end, Release Jump)] p)) (steering stage tick)
            ]
              @?= []
+       , testCase "maps need several techs, stay low, and have short sections" $
+           forM_ [5, 20] $ \n -> do
+             let sections = catMaybes (sectionsOf defaultGaCurve defaultRecipe{sections = 5, easiest = n, hardest = n})
+                 techs s = takeWhile (/= ',') (filter (`notElem` ("-°" <> ['0' .. '9'])) (describe s.route.way))
+             assertBool (unlines (map (describe . (.route.way)) sections)) (Set.size (Set.fromList (map techs sections)) >= 3)
+             assertBool "low" (length (filter (\s -> s.to.cpCentre.y > s.from.cpCentre.y + 1) sections) <= 3)
+             assertBool "short" (all ((< 2.8) . (.route.seconds)) sections)
        , testCase "the ways only need what is allowed" $
            [ describe s.route.way
            | (tech, other) <- [(Slingshot, "SJ"), (SuperJump, "sling"), (CancelGa, "sling")]
@@ -833,15 +841,26 @@ proceduralTests =
              @?= []
        ]
   where
-    -- Some sections of a difficulty, each alone in a level.
-    sectionsAt n = [(level, s) | Just s <- sectionsOf defaultGaCurve defaultRecipe{sections = 3, easiest = n, hardest = n}, let level = (scene (ground : map ((Ground,) . (.poly)) (s.platform <> s.blocks)) [s.crystal] []){checkpoints = [s.from, s.to]}]
     -- The ticks at which the launch of a section's way works.
     launches level n stage = [tick | (tick, p) <- pulledBy level n stage, isJust (arrives (flownOn level stage.route.way p))]
+    -- The search doesn't know that the edge of an obstacle can push a player up, only that of the checkpoint.
+    unlifted stage flight = and [q.vel.y <= p.vel.y + 0.1 | (p, q) <- zip (drop 2 flight) (drop 3 flight), norm (horizontal (q.pos - stage.to.cpCentre)) > stage.to.cpRadius + 1]
     pulledBy level n stage = zip [1 :: Int ..] (gaFrom level (standingAt level n) stage.crystal stage.route.way.start)
     steering stage tick = take 40 [(atan2 (-to.x) (-to.z) + turn, 1 + floor (60 * forward), floor (200 * end)) | (turn, forward, end) <- zip3 (numbers (-0.5, 0.5) 1) (numbers (0, 1 :: Double) 2) (numbers (0, 1 :: Double) 3)]
       where
         to = stage.to.cpCentre - stage.from.cpCentre
         numbers range n = randomRs range (mkStdGen (3 * tick + n))
+
+-- | So many sections from one difficulty to another, each in a level that ends with it, but only with its own
+-- checkpoints.
+sectionsFrom :: Int -> Double -> Double -> [(Level, Procedural.Stage)]
+sectionsFrom sections easiest hardest =
+  [ (level{crystals = [Crystal stage.crystal (Turn 0 0)], checkpoints = [stage.from, stage.to]}, stage)
+  | m <- buildMap defaultGaCurve defaultRecipe{sections, easiest, hardest}
+  , m.steps == 0
+  , let level = m.soFar.level
+  , stage : _ <- [m.made]
+  ]
 
 wayTests :: [TestTree]
 wayTests =
@@ -876,9 +895,7 @@ feedbackTests =
   ]
     ++ [testCase "nothing is off" $ [describe w | (level, w) <- sections, isJust (failure level w id)] @?= []]
   where
-    sections = [(level, s.route.way) | Just s <- sectionsOf defaultGaCurve defaultRecipe{sections = 5, easiest = 17, hardest = 20}, s.route.way.start `elem` [Mparkour.Ways.plain, crouchGa], let level = (scene (ground : stand s.from.cpCentre : map ((Ground,) . (.poly)) (s.platform <> s.blocks)) [s.crystal] []){checkpoints = [s.from, s.to]}]
-    -- The platform of the section before.
-    stand to = (Ground, box (to - V3 0 0.5 0) (V3 1 0.5 1))
+    sections = [(level, s.route.way) | (level, s) <- sectionsFrom 5 17 20, s.route.way.start `elem` [Mparkour.Ways.plain, crouchGa]]
     isSj w = techOf w == "SJ"
     named w = if isSj w then "SJ" else "Sling"
     launchTime w = fromIntegral (begins w.start + w.after) * tickMs

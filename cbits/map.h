@@ -158,12 +158,13 @@ static void MAP(free)(const Scene *s, Map *m) {
 
 // * Flights
 
-// Cuts out the solids at some heights.
-static int MAP(block)(const Scene *s, const Map *m, Area *a, float lowest, float highest) {
+// Cuts out the solids at some heights. Says whether any is left, and that it isn't whole if some was cut.
+static int MAP(block)(const Scene *s, const Map *m, Area *a, float lowest, float highest, int *whole) {
   for (int k = 0; k < (int)s->w.solids; k++) {
     const Area *b = &m->solid[k];
-    if (highest < m->top[k] && lowest > m->bottom[k])
-      for (int i = a->first > b->first ? a->first : b->first; i <= a->last && i <= b->last; i++) a->rows[i] &= ~b->rows[i];
+    if (highest >= m->top[k] || lowest <= m->bottom[k] || !MAP(meets)(a, b)) continue;
+    *whole = 0;
+    for (int i = a->first > b->first ? a->first : b->first; i <= a->last && i <= b->last; i++) a->rows[i] &= ~b->rows[i];
   }
   return MAP(trim)(a);
 }
@@ -186,7 +187,7 @@ static void MAP(fall)(const Scene *s, Map *m, int g, float lowest, float highest
     float then = n * step, down = fallen(s, then, shift, early);
     Area *b = a == one ? one + 1 : one;
     MAP(grow)(m, a, travelled(s, &t, now) - travelled(s, &t, then), b);
-    if (!MAP(block)(s, m, b, lowest - down, highest - down)) return;
+    if (!MAP(block)(s, m, b, lowest - down, highest - down, &(int){0})) return;
     a = b, now = then;
   }
   MAP(unite)(out, a);
@@ -232,7 +233,7 @@ static const Area *MAP(hop)(const Scene *s, Map *m, int g, int speed) {
     float height = since < 0 ? from + jump * then - w->gravity * then * then / 2 : peak - look(s->t.glide, since / w->tick);
     if (since >= 0 && height > w->target) MAP(unite)(out, MAP(end)(s, m, LAST, height, pace(s, &t, then)));
     if (n == before) MAP(fall)(s, m, -1, peak, peak, 0, 0, speed, out, m->spare + 2);
-    if (n > 0) MAP(block)(s, m, out, height, height);
+    if (n > 0) MAP(block)(s, m, out, height, height, &(int){0});
     now = then;
   }
   for (int i = out->first; i <= out->last; i++) out->rows[i] &= m->floor[g].rows[i];
@@ -259,11 +260,13 @@ static int MAP(flies)(const Scene *s, Map *m, const float *pull, const Arc *arcs
   Circle behind = {pull[0], pull[2], t->spread + 0.001f};
   if (!MAP(round)(m, &behind, here)) return 0;
   enum { CLIMBS, GLIDES, OVER } phase[TOGETHER] = {CLIMBS};
+  int whole = 1;  // until something is cut out, it is a circle
   for (int n = 0;; n++) {
     float now = n * step, then = now + step, before = far, lowest = FAR, highest = -FAR;
     float height[TOGETHER];
     far = travelled(s, t, then);
-    MAP(grow)(m, here, far - before, next);
+    if (whole) MAP(round)(m, &(Circle){pull[0], pull[2], t->spread + far}, next);
+    else MAP(grow)(m, here, far - before, next);
     for (int k = 0; k < count; k++) {
       const Arc *a = arcs + k;
       // Without a glide it falls from the summit. A slingdown always does.
@@ -284,7 +287,7 @@ static int MAP(flies)(const Scene *s, Map *m, const float *pull, const Arc *arcs
       if (phase[k] != OVER) lowest = lower(lowest, height[k]), highest = higher(highest, height[k]);
     }
     behind.radius = t->spread + far;
-    if (lowest > highest || !MAP(keep)(m, next, &behind) || !MAP(keep)(m, next, &(Circle){w->x, w->z, radius + last - far}) || !MAP(block)(s, m, next, lowest, highest)) return 0;
+    if (lowest > highest || !MAP(keep)(m, next, &behind) || !MAP(keep)(m, next, &(Circle){w->x, w->z, radius + last - far}) || !MAP(block)(s, m, next, lowest, highest, &whole)) return 0;
     for (int k = 0; k < count; k++)
       if (phase[k] == GLIDES && MAP(meets)(next, MAP(end)(s, m, GLIDE, height[k], pace(s, t, then)))) return 1;
     Area *swap = here;

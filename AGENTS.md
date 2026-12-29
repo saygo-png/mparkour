@@ -336,18 +336,24 @@ Still open:
   are made, with a bar that moves smoothly. It stays until the map is drawn, and only then the run starts. [USER] Escape
   goes back to the options.
 - It plays like any other map: a reset or a restart keeps it. [USER] It is made for the player's own GA curve.
-- Sections are varied. [USER] Some land on the ground or on a platform, with walls, towers, V-shaped wings, deep blocks
-  or beams on random sides of the flight. Others climb to a top at the end of what a launch reaches, or go far under a low
-  roof. Sections in a row look different.
+- Sections are varied and need different techs, and a map doesn't just go higher and higher. [USER] Some land on the
+  ground or on a platform, with walls, towers, V-shaped wings, deep blocks or beams on random sides of the flight.
+  Others go as far as a slingshot gets under a low roof, with a bhop or over a red floor that kills, or climb to a top
+  at the end of what a launch reaches. Sections in a row look different.
+- Hard sections are short and low: the farthest launch under a roof needs the exact tick too. [USER] In a hard map
+  only the last section climbs, because from high up the player glides too far.
+- Sections are over fast, so that maps are snappy and good to speedrun [USER]: a way takes at most about 2.5 s from
+  the start of its GA.
 - Difficulty is the margin of error: the smaller it is, the harder the section. [USER] The way that a section is made
   around works at about 17 ticks in a row at most at difficulty 1, at 7 at 10, and at 1 from 18 on. The aim, the
   checkpoints and the gaps shrink with it.
 - The difficulty sliders say what their number means: how many milliseconds too early or too late a launch may be, and
   how wide the checkpoint is. [USER]
-- A player who does something else has it no easier. [USER] From difficulty 8 on a search looks for launches of any kind
-  that work at too many ticks in a row: 24 at 10, 7 at 14, and 2 from 19 on. It leaves none out, whatever the timing of
-  the crouch, the steering in the air, the glides and a bhop on the way. [USER] A launch counts if it leaves 5 cm of room
-  beside solids and at the checkpoint's edge. It is C with SIMD. [USER]
+- A player who does something else has it no easier. [USER] From difficulty 8 on a search looks for launches of any
+  kind that work at too many ticks in a row: 24 at 10, 8 at 14, and 4 from 17 on, with 2 degrees of aim. It leaves
+  none out, whatever the timing of the crouch, the steering in the air, the glides and a bhop on the way. [USER] A
+  launch counts if it leaves 5 cm of room beside solids and at the checkpoint's edge. It doesn't know that the edge of
+  an obstacle can push a player up. It is C with SIMD. [USER]
 - Some options leave an easier way nearly everywhere, so what is allowed grows with the tries for a section. Without
   slingshots and superjumps, or without heights, a map doesn't get harder than at about 5.
 - Long glides are no fun, so the ways only have short ones [USER]: at most a second at difficulty 1, and less in harder sections.

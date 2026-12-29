@@ -13,6 +13,7 @@ import Foreign
 import Foreign.C.Types
 import Mparkour.Clearance (Block (..))
 import Mparkour.Config
+import Mparkour.Geometry (Poly (..))
 import Mparkour.Infinite (cuboid)
 import Mparkour.Level
 import Mparkour.Math
@@ -127,25 +128,31 @@ mapsOf level solids crystal l = unsafePerformIO $ withForeignPtr tables $ \t -> 
     places = crystal : map (.cpCentre) level.checkpoints
     near = foldl' vmin crystal places - V3 8 0 8
     far = foldl' vmax crystal places + V3 8 0 8
-    heights = nubOrd (map (.block.top) solids)
+    heights = nubOrd [y | o <- solids, let y = o.block.top, y < highest, all ((> 0.1) . abs . subtract y . (.poly.polyMax.y)) level.killZones]
+    -- Nobody gets onto what is higher, also with a bhop at the peak, or bhops where the floor kills.
+    highest = foldl' max 0 (map (.y) places) + standHeight + ((slingMax * (1 + steepBonus)) ^ (2 :: Int) + jumpVelocity * jumpVelocity) / (2 * gravity)
     blocks = concat [[o.block.top, o.block.bottom + margin, fromIntegral (length o.faces)] <> concat [[out.x, out.z, offset - margin] | (out, offset) <- o.faces] | o <- solids]
 
 -- | Every step of the search for launches with that much room, from a level with only this section. Says whether
--- there could be one.
-easily :: Launches -> Level -> [Obstacle] -> Vec -> [Bool]
-easily l level solids crystal =
+-- there could be one. An easier way is mostly much like the section's own, so it begins with those.
+easily :: Way -> Launches -> Level -> [Obstacle] -> Vec -> [Bool]
+easily way l level solids crystal =
   [ unsafePerformIO (searching l maps b (\m s p n -> steerSearch m s p n kind (fromIntegral after) (-1)))
-  | kind <- [1, 2, 0]
-  , (b, after) <- concat (transpose (chunksOf 16 [(b, after) | b <- map (begun level crystal bends) starts, after <- takeWhile (<= b.ticks) [l.room.window, 2 * l.room.window ..]]))
+  | kind <- own : filter (/= own) [1, 2, 0]
+  , (b, after) <- concat (take 1 looks) <> concat (transpose (drop 1 looks))
   ]
   where
+    looks = [[(b, after) | after <- reverse (takeWhile (<= b.ticks) [l.room.window, 2 * l.room.window ..])] | s <- starts, let b = begun level crystal bends s]
     maps = mapsOf level solids crystal l
     bends = bendsOf level crystal
     -- Neighbours are much alike, so they aren't looked at in a row.
     apart = max 3 l.room.window
     downs = takeWhile (< settled) [apart, 2 * apart ..] <> [settled]
-    starts = nubOrd ([plain, crouchGa, reverseCrouchGa] <> [Start d u | d <- downs, u <- 0 : takeWhile (< settled - 1) [apart, 2 * apart ..]])
-    chunksOf n = takeWhile (not . null) . map (take n) . iterate (drop n)
+    own = case way.move of
+      Sling _ -> 0
+      Superjump _ -> 1
+      Cancel -> 2
+    starts = nubOrd ([way.start, plain, crouchGa, reverseCrouchGa] <> [Start d u | d <- downs, u <- 0 : takeWhile (< settled - 1) [apart, 2 * apart ..]])
 
 -- | Whether a player who steers could get through with a superjump after so many ticks of a GA.
 superjumpWorks :: Launches -> Level -> [Obstacle] -> Vec -> Start -> Int -> Bool
