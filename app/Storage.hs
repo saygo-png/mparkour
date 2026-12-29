@@ -25,6 +25,7 @@ import Miso.DSL (fromJSValUnchecked, jsg)
 import Miso.String (MisoString, fromMisoString, ms)
 import Mparkour.Bindings (Bindings, defaultBindings, fromSaved, toSave)
 import Mparkour.Level (GaCurve, defaultGaCurve)
+import Mparkour.Procedural (Recipe, defaultRecipe)
 import Mparkour.Scheme (Scheme, builtIn, defaultScheme)
 import Text.Read (readMaybe)
 import Web qualified
@@ -38,10 +39,14 @@ data Options = Options
   , showFrames :: Bool
   , noise :: Bool
   , rain :: Bool
+  , showWays :: Bool
+  -- ^ The ways to the next checkpoint.
   , toggleGa :: Bool
   -- ^ A GA press starts it and the next one cancels it, instead of holding.
   , bindings :: Bindings
   , curve :: GaCurve
+  , recipe :: Recipe
+  -- ^ For procedural maps.
   , scheme :: String
   -- ^ By name, from the ones that come with the game and the player's own.
   , ownSchemes :: [(String, Scheme)]
@@ -63,9 +68,11 @@ defaultOptions phone =
     , showFrames = False
     , noise = False
     , rain = True
+    , showWays = False
     , toggleGa = phone
     , bindings = defaultBindings
     , curve = defaultGaCurve
+    , recipe = defaultRecipe
     , scheme = defaultScheme
     , ownSchemes = []
     }
@@ -87,6 +94,7 @@ switches =
   [ Switch "frames" "Show frame timing" (.showFrames) (\showFrames o -> o{showFrames})
   , Switch "noise" "Noise effects" (.noise) (\noise o -> o{noise})
   , Switch "rain" "Rain" (.rain) (\rain o -> o{rain})
+  , Switch "ways" "Show the fastest way" (.showWays) (\showWays o -> o{showWays})
   ]
 
 -- | This one is with the controls instead of the settings.
@@ -101,6 +109,7 @@ saved =
   [ Saved "settings" (\o -> Settings o.sensitivity o.curve) (\(Settings sensitivity curve) o -> o{sensitivity, curve, volume = o.volume})
   , Saved "fov" (.fov) (\fov o -> o{fov})
   , Saved "volume" (.volume) (\volume o -> o{volume})
+  , Saved "recipe" (.recipe) (\recipe o -> o{recipe})
   , Saved "keys" (toSave . (.bindings)) (\keys o -> o{bindings = fromSaved keys})
   , Saved "schemes" (\o -> (o.scheme, o.ownSchemes)) (\(scheme, ownSchemes) o -> o{scheme, ownSchemes})
   ]

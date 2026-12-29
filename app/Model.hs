@@ -6,10 +6,13 @@ module Model (
   Course (..),
   GameMap (..),
   Run (..),
+  Guide (..),
   initialModel,
   restart,
   playMap,
   startInfinite,
+  startProcedural,
+  newNumber,
   mapsInOrder,
   picked,
   addMap,
@@ -18,13 +21,15 @@ module Model (
   mapProblem,
   respond,
   nextFrame,
+  worked,
   levelOf,
   gliding,
+  pickedWay,
 ) where
 
 import Data.Function (on)
 import Data.Ix (range)
-import Data.List (partition, sortOn)
+import Data.List (partition, sortOn, (!?))
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Maybe (isJust, isNothing)
@@ -39,10 +44,12 @@ import Mparkour.Infinite (Infinite (..), inFront, keepAhead, newInfinite)
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
+import Mparkour.Procedural (Making (..), Recipe (..), Stage (..), buildMap, portionOf)
 import Mparkour.Sim
+import Mparkour.Ways (Route, waysThrough)
 import Sound (Sound (..))
 import Storage (Options (..))
-import System.Random (StdGen, splitGen)
+import System.Random (StdGen, randomR, splitGen)
 
 data Model = Model
   { playing :: Bool
@@ -65,7 +72,8 @@ data Model = Model
   , maps :: Map MisoString GameMap
   -- ^ By file name. They load once the menu is there.
   , mapName :: MisoString
-  -- ^ The file being played, or before the infinite mode. Empty before the first.
+  -- ^ The file being played, or before the infinite mode. Empty before the first and on a
+  -- procedural map.
   , walked :: Double
   -- ^ Since the last footstep, in metres.
   , bhop :: Maybe (Double, Int)
@@ -73,7 +81,13 @@ data Model = Model
   , course :: Course
   , infinite :: Maybe Infinite
   , seed :: StdGen
-  -- ^ For the next infinite course.
+  -- ^ For the next random course.
+  , making :: Maybe [Making]
+  -- ^ The procedural map that the player waits for: how far it is, and after each step of work.
+  , loaded :: Double
+  -- ^ How full its loading bar is, up to 1. It follows the work, which goes in leaps.
+  , guide :: Maybe Guide
+  -- ^ For the player who asks for the fastest way.
   , lastScore :: Maybe Int
   -- ^ The checkpoints reached in the last infinite run, and the most in any.
   , bestScore :: Int
@@ -92,6 +106,8 @@ data Page
   = Controls
   | -- | The maps, with the file name of the one whose details the player opened.
     Maps (Maybe MisoString)
+  | -- | The infinite mode, and procedural maps.
+    Procedural
   | Settings
   | -- | The controls, waiting for a new key for a command.
     Rebinding Command
@@ -102,10 +118,25 @@ data Page
   deriving stock (Eq)
 
 -- | The course being played, numbered per load (levels can't be compared).
-data Course = Course {number :: Int, level :: Level}
+data Course = Course
+  { number :: Int
+  , level :: Level
+  , routes :: [Route]
+  -- ^ On a procedural map the ways that its sections are made around.
+  }
 
 instance Eq Course where
   a == b = a.number == b.number
+
+-- | The ways through a section.
+data Guide = Guide
+  { place :: (Int, Int, GaCurve)
+  -- ^ The number of the course, that of the checkpoint, and how GA flies.
+  , ways :: [[Route]]
+  -- ^ What is known now, and after each step of work.
+  , choice :: Int
+  -- ^ Which one the player looks at.
+  }
 
 -- | A map to choose.
 data GameMap = GameMap
@@ -151,9 +182,12 @@ initialModel phone options seed bestScore =
     , mapName = mempty
     , walked = 0
     , bhop = Nothing
-    , course = Course 0 emptyLevel
+    , course = Course 0 emptyLevel []
     , infinite = Nothing
     , seed
+    , making = Nothing
+    , loaded = 0
+    , guide = Nothing
     , lastScore = Nothing
     , bestScore
     , problem = Nothing
@@ -185,6 +219,16 @@ startOver m = m{prev = p, cur = p, bhop = Nothing}
 playMap :: MisoString -> Model -> Model
 playMap file m = maybe m (\g -> restart (setLevel g.mapLevel m{mapName = file, infinite = Nothing, problem = Nothing})) (Map.lookup file m.maps)
 
+-- | Starts making a map from the player's options. It is played once all of it is there.
+startProcedural :: Model -> Model
+startProcedural m = m{making = Just (buildMap m.options.curve m.options.recipe), loaded = 0}
+
+-- | Another procedural map with the same options.
+newNumber :: Model -> Model
+newNumber m = m{seed = later, options = m.options{recipe = m.options.recipe{mapNumber}}}
+  where
+    (mapNumber, later) = randomR (1, 999999) m.seed
+
 startInfinite :: Model -> Model
 startInfinite m = (newRun m){lastScore = Nothing}
 
@@ -200,7 +244,10 @@ picked :: Model -> Bool
 picked m = m.course.number > 0
 
 setLevel :: Level -> Model -> Model
-setLevel level m = m{course = Course (m.course.number + 1) level}
+setLevel level = setCourse level []
+
+setCourse :: Level -> [Route] -> Model -> Model
+setCourse level routes m = m{course = Course (m.course.number + 1) level routes}
 
 -- | Tells the player that a map didn't load, and why.
 mapProblem :: MisoString -> MisoString -> Model -> Model
@@ -234,9 +281,9 @@ respond t raws f m0 = m{planned = if null m.planned then [id] else m.planned}
 nextFrame :: Double -> [Raw] -> (Double, Double) -> Model -> Model
 nextFrame t raws camera m0 = case m0.planned of
   f : later -> takeInput t raws (f m0{planned = later})
+  [] | isJust m0.making -> takeInput t raws m0
   [] ->
-    runTicks
-      maxTicksPerFrame
+    seekWays . runTicks maxTicksPerFrame $
       m1
         { lastFrame = Just t
         , camera
@@ -247,6 +294,35 @@ nextFrame t raws camera m0 = case m0.planned of
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
 
+-- | After some work on the procedural map. Once all of it is there, it starts.
+worked :: [Making] -> Model -> Model
+worked progress m = case progress of
+  _ | isNothing m.making -> m
+  [whole] -> restart (setCourse whole.soFar.level (map (.route) (reverse whole.made)) m{making = Nothing, mapName = mempty, infinite = Nothing, problem = Nothing})
+  now : _ -> m{making = Just progress, loaded = lerp m.loaded (portionOf m.options.recipe now) 0.1}
+  [] -> m
+
+-- | A frame's work on the ways to the next checkpoint.
+seekWays :: Model -> Model
+seekWays m
+  | not (m.options.showWays && m.playing) = m{guide = Nothing}
+  | otherwise = case m.guide of
+      Just g | g.place == place -> m{guide = Just g{ways = onward 6 g.ways}}
+      -- A section of a procedural map is made around a way through it.
+      _elsewhere -> m{guide = Just Guide{place, ways = maybe (waysThrough level m.cur.checkpoint) (\r -> [[r]]) (m.course.routes !? m.cur.checkpoint), choice = 0}}
+  where
+    level = levelOf m
+    place = (m.course.number, m.cur.checkpoint, level.gaCurve)
+    onward n = \case
+      _ : later@(_ : _) | n > (0 :: Int) -> onward (n - 1) later
+      ways -> ways
+
+-- | The way that the player looks at, by its place in the list.
+pickedWay :: Guide -> Maybe (Int, Route)
+pickedWay g = (\i -> (i,) <$> known !? i) =<< if null known then Nothing else Just (g.choice `mod` length known)
+  where
+    known = concat (take 1 g.ways)
+
 -- | What the input until a time does, before the ticks that it is for.
 takeInput :: Double -> [Raw] -> Model -> Model
 takeInput t raws m = foldl' (takeRaw t) m raws
@@ -255,8 +331,11 @@ takeRaw :: Double -> Model -> Raw -> Model
 takeRaw t m r = case r.rawKind of
   LockChanged True -> m{playing = True, page = Maps Nothing}
   LockChanged False ->
-    pend (map (now . Release) (range (minBound, maxBound))) m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
+    pend (map (now . Release) (range (minBound, maxBound))) m{playing = False, making = Nothing, page = if isJust m.making then Procedural else if m.page == Starting then Maps Nothing else m.page}
+  _ | isJust m.making -> m
   Restarted -> restart m
+  WaysToggled -> m{options = m.options{showWays = not m.options.showWays}}
+  WayPicked -> m{guide = (\g -> g{choice = g.choice + 1}) <$> m.guide}
   Captured chord -> case m.page of
     Rebinding c -> m{page = Controls, options = m.options{bindings = bind c chord m.options.bindings}}
     _other -> m{page = Controls}
@@ -315,7 +394,7 @@ afterTick before now m = case m.infinite of
     | m.cur.deaths > before.cur.deaths || any ((== Respawn) . (.evKind)) now -> newRun m
     | otherwise ->
         let longer = keepAhead m.cur.pos i
-         in m{infinite = Just longer, course = Course m.course.number longer.level, bestScore = max m.bestScore m.cur.checkpoint}
+         in m{infinite = Just longer, course = Course m.course.number longer.level [], bestScore = max m.bestScore m.cur.checkpoint}
   _other -> m
 
 -- | The level that the sim plays. Infinite courses are made for the default GA curve.

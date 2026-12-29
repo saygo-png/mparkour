@@ -17,11 +17,16 @@ nix flake check      # the acceptance tests, the end-to-end test, hlint, stan an
 The menu shows the controls and changes them. Phones get a joystick and
 buttons, and dragging on the right half of the screen looks around.
 
-You play one of the maps, or the infinite mode: a random course that gets harder, where
-one reset ends the run. There is one crystal; it moves on when you reach a checkpoint or
+You play one of the maps, or something random from the Procedural page: the infinite mode, a course that
+gets harder, where one reset ends the run, or a map made with your choice of length, difficulty and
+techs, which plays like the others. There is one crystal; it moves on when you reach a checkpoint or
 pick up a refresh orb. Most sections allow one GA. The last checkpoint stops the timer and
 starts free mode: the ground is safe everywhere, every crystal can be used and GA is
 unlimited, until you restart the run.
+
+**The fastest way.** `T` shows how to get to the next checkpoint: a line along the predicted flight, and
+a list of the tech combinations that work with the time each takes. `Y` switches to another one.
+Sections of a procedural map are made around a way, so there it shows that one.
 
 **Tuning the GA curve.** Pause (`Esc`) and open the settings: the sliders under "GA curve"
 change the flight live. When it feels right, copy their values into `gaSpeed`, `gaAccel`,
@@ -42,7 +47,10 @@ your colorschemes.
 | `src/Mparkour/Level.hs` | Level records: solids, crystals, checkpoints, orbs. |
 | `src/Mparkour/MapFile.hs` | Reads a TrenchBroom `.map` into a level. |
 | `src/Mparkour/Infinite.hs` | Infinite mode's courses: random sections that get harder, kept only if they can be done. |
-| `src/Mparkour/Reach.hs` | The passability checker: finds a launch that gets through a section. |
+| `src/Mparkour/Procedural.hs` | Procedural maps: sections built around a random way through each, as the player's options say. |
+| `src/Mparkour/Reach.hs` | Infinite mode's passability checker: finds a launch that gets through a section. |
+| `src/Mparkour/Ways.hs` | Ways to get from a checkpoint to the next, played in the sim, and the fastest ones it finds. |
+| `src/Mparkour/Steer.hs`, `cbits/steer.c`, `cbits/map.h` | The search for easy ways through a procedural section, for a player who steers. |
 | `src/Mparkour/Clearance.hs` | Its collision maths: whether a whole flight misses a block. |
 | `web/maps/` | The courses, as TrenchBroom maps, which the map selection shows. The tests play `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
@@ -83,6 +91,17 @@ or below it at both ends of the time that it is within the solid's sides.
 (for real numbers: rounding is not covered). The tests play the launches it finds in
 the sim.
 
+**Procedural maps** (`Mparkour.Procedural`) are made backwards. The generator plays a random way in the sim, puts the next
+checkpoint where that lands, and builds obstacles around the flight. It keeps the section if the way
+works with the margin that the difficulty asks for and not with more, and if no other launch is easier.
+
+`easily` (`Mparkour.Steer`) looks for such launches, also for a player who steers in the air. How high a flight is
+doesn't depend on the steering. So `cbits/steer.c` keeps a bitmap of everywhere over the ground that the player can be,
+with a row of cells in a SIMD vector. Every four ticks it grows the area by what the player can move, and cuts out what
+is solid at that height. From the other end it works out from where a fall, a glide or a bhop still gets to the
+checkpoint, and keeps that for all launches. A launch may work where the two meet. The physics are tables that the sim fills, so
+it follows `Config.hs`.
+
 **Exact colliders.** Every solid is a convex polyhedron built from one record
 (a brush from the map: the space inside its planes). The physics uses its exact
 signed distance; the renderer draws `polyFaces` of the same polyhedron.
@@ -92,12 +111,13 @@ without miso drawing anything. Each animation frame is a message with the
 input events that arrived (`Input.drain`); it moves the game on with `Model.nextFrame`.
 That is a pure function: it maps their browser timestamps onto the run clock,
 runs as many sim ticks as the clock has passed, and keeps the last two states and the
-sounds to play. `Render.draw` draws the scene on the `<canvas>`,
+sounds to play. The next frame is only asked for after that, so frames can't pile up. `Render.draw` draws the scene on the `<canvas>`,
 interpolated between those states, with the latest mouse look, so turning never
 waits for a tick. The page (`app/View.hs`) is made of small components that each pick
 what they show from the game, and miso builds one again only when that changes. A redraw makes
 miso wait for the next animation frame, so `showLive` writes the GA meter and the
-clocks, which change all the time, straight to the page.
+clocks, which change all the time, straight to the page. While a procedural map is made, each frame
+does a few of its steps (`workOn`) in place of drawing the game.
 
 **Drawing** (`app/Render.hs`). What moves by itself in every level (the wand's sway,
 the leaf) is one value, `Motion`, which the pure `advance` moves on to the frame's time.

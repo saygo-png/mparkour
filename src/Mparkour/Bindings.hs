@@ -29,6 +29,10 @@ data Command
   | RestartRun
   | SkipBack
   | SkipForward
+  | -- | Shows or hides the ways to the next checkpoint.
+    ShowWays
+  | -- | Picks another of them.
+    NextWay
   deriving stock (Show, Read, Eq, Ord)
 
 -- | A key by its place on the keyboard, as in the browser's @event.code@, or
@@ -58,6 +62,8 @@ defaultBindings =
   , (RestartRun, ["ShiftRight", "KeyF", "KeyE"])
   , (SkipBack, ["KeyC", "KeyF", "Mouse1"])
   , (SkipForward, ["KeyC", "KeyF", "Mouse3"])
+  , (ShowWays, ["KeyT"])
+  , (NextWay, ["KeyY"])
   ]
 
 -- | A command without a binding is saved with no keys, because one that isn't saved at all is

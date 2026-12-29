@@ -51,7 +51,7 @@ Definitions [SITE]:
 Default inputs (all rebindable): GA = Shift (hold to fly, release to cancel), jump/glide = Space, tap
 jump = right click (a jump held for one tick, however long the key is), crouch = C, beam = left click, move = WASD,
 look = mouse, R = back to the last checkpoint, Shift+F+E = restart the whole run, C+F+left click = skip to the
-previous checkpoint, C+F+right click = skip to the next one.
+previous checkpoint, C+F+right click = skip to the next one, T = show or hide the fastest way, Y = another way.
 Ctrl is avoided because it collides with browser shortcuts such as Ctrl+W. [USER]
 A setting makes GA a toggle: one press starts or buffers it, the next cancels it. When GA
 ends, also with a launch, the toggle is off again, and the launch goes as far as with GA held. It is the default
@@ -326,6 +326,42 @@ Still open:
   before [USER]. Walls, windows, doors, bars, towers and pillars are in the way.
 - The course is built further ahead than the fog lets the player see, so nothing appears in view. [USER]
 
+### 10.2 Procedural maps
+
+- The player sets what a map should be like, and the game makes it: the number of checkpoints, the difficulty of the
+  first and the last section, how much there is of turns, heights and obstacles, and which techs the ways through it
+  may need (slingshot, slingdown, superjump, cancel, crouch GA, reverse crouch GA, bhop). [USER] The same options and
+  seed always make the same map. They are remembered.
+- The map is made once the player clicks Play. Until it is there, a loading screen shows how many of its checkpoints
+  are made, with a bar that moves smoothly. It stays until the map is drawn, and only then the run starts. [USER] Escape
+  goes back to the options.
+- It plays like any other map: a reset or a restart keeps it. [USER] It is made for the player's own GA curve.
+- Sections are varied. [USER] Some land on the ground or on a platform, with walls, towers, V-shaped wings, deep blocks
+  or beams on random sides of the flight. Others climb to a top at the end of what a launch reaches, or go far under a low
+  roof. Sections in a row look different.
+- Difficulty is the margin of error: the smaller it is, the harder the section. [USER] The way that a section is made
+  around works at about 19 ticks in a row at most at difficulty 1, at 9 at 10, and at 1 or 2 from 20 on. The aim, the
+  checkpoints and the gaps shrink with it.
+- A player who does something else has it no easier. [USER] From difficulty 8 on a search looks for launches of any kind
+  that work at too many ticks in a row: 24 at 10, 7 at 14, and 2 from 19 on. It leaves none out, whatever the timing of
+  the crouch, the steering in the air, the glides and a bhop on the way. [USER] A launch counts if it leaves 5 cm of room
+  beside solids and at the checkpoint's edge. It is C with SIMD. [USER]
+- Some options leave an easier way nearly everywhere, so what is allowed grows with the tries for a section. Without
+  slingshots and superjumps, or without heights, a map doesn't get harder than at about 5.
+- Long glides are no fun, so the ways only have short ones [USER]: at most a second at difficulty 1, and less in harder sections.
+- The generator and the search have no rules or constants of their own: ways are played in the sim, and the search gets its
+  numbers from it, so a change of a constant (3) changes both. [USER] The tests compare the search with random play.
+
+### 10.3 The ways through a section
+
+- On request the game lists the ways to the next checkpoint, the fastest first, each kind once. [USER] It knows a
+  slingshot, slingdown, superjump or cancel out of a normal, crouch or reverse crouch GA, a glide of any length, and a bhop
+  on the way. A slingdown is a slingshot that looks far down. Its jump is held for one tick only, so that the player goes
+  down without a glide. [USER]
+- It tries launches in the sim, from the middle of the checkpoint and straight to the next, and only lists what gets there.
+  There may be faster ways that it doesn't know.
+- A procedural section is made around a way, so there the game shows that one at once and searches for nothing. [USER]
+
 ---
 
 ## 11. Web implementation notes
@@ -339,18 +375,19 @@ Still open:
 
 ### 11.1 Presentation [USER]
 
-- Menu: clean and minimal, without a title or outlines. Its buttons (play, infinite mode, controls and settings)
+- Menu: clean and minimal, without a title or outlines. Its buttons (play, procedural, controls and settings)
   stay in a column beside the page they open, and nothing moves or changes size when a page shows something else.
   Until the player picks a map, only the rain is behind it. [USER]
   It fills every window the same way, in the font that comes with the game. Its text can be selected. [USER]
   Problems show in red below its buttons, such as a browser that blocks storage, so that nothing is saved. [USER]
+- Procedural: one page starts infinite mode, and has the sliders and options for a procedural map. [USER]
 - Loading: the page is very fast to load. [USER] The menu appears first. The maps load after it, and the
   scene, but for the rain, is made when the player picks the first map.
 - Controls: one page lists every action with its keys, and changes them. [USER] Every action takes
   any number of bindings, each a key, a mouse button, or several held together. Mouse sensitivity and toggling GA
   are there too. The controls and the settings each have a button that resets that page to its defaults. [USER]
 - Settings: the FOV (in degrees across a 16:9 window as in Overwatch, 103 by default [USER]), volume, frame timing,
-  noise effects (off by default), rain (on by default), the colorscheme and the GA curve.
+  noise effects (off by default), rain (on by default), showing the fastest way (off by default), the colorscheme and the GA curve.
 - Maps: the menu opens on the map selection [USER], a grid that has room for many maps. Each
   shows a preview picture that the build draws, its title, difficulty and whether it has been completed. Clicking
   a map plays it. The tutorial is always the first one, then the easiest. [USER] Beside the maps are the
@@ -363,6 +400,9 @@ Still open:
 - HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. It is empty
   when no GA is left. A finish banner shows the time and that free mode is on.
   The fps change once a second, to be readable: the average of that second. [USER]
+- The fastest way: on request (a key or a setting), a thin line shows the predicted flight (10.3) to
+  the next checkpoint: yellow while GA pulls, orange from the launch on, green after a bhop. The top left lists the
+  techs and the time of every way found, and when to launch. A key switches to another way. [USER]
 - Viewmodel: a branchy wooden wand coming from the bottom-right corner. The GA beam is
   thick and comes from the wand tip.
 - Target hover: the crystal under the crosshair gets a soft glow around it (a halo

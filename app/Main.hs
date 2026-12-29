@@ -5,7 +5,7 @@
 -- moves the "Model" on to the frame's time and draws it.
 module Main (main) where
 
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (MVar, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Monad (forM_, unless, void, when)
 import Data.Char (toLower)
 import Data.List (find)
@@ -49,7 +49,12 @@ data World = World
 instance Eq World where
   _ == _ = True
 
-data Devices = Devices {input :: Input, audio :: Sound.Audio}
+data Devices = Devices
+  { input :: Input
+  , audio :: Sound.Audio
+  , moved :: MVar ()
+  -- ^ Full once the game has moved on to the last frame, so that the next one may come.
+  }
 
 -- | Miso may take several messages at once, all with the context from before them. So the
 -- game is only moved on inside of 'modifyContext', and shown by later messages.
@@ -65,10 +70,16 @@ update devices name pick = \case
     sync (pure (Draw t))
   Draw t -> do
     w <- getContext
-    -- Not for a frame that only did what was planned, nor for one that already has a later one.
-    if w.now.lastFrame == Just t
-      then sync (Drawn t <$> draw devices w)
-      else sync (pure Tell)
+    sync $ case w.now.making of
+      Just progress -> Worked <$> workOn progress <* putMVar devices.moved ()
+      Nothing -> do
+        putMVar devices.moved ()
+        -- Not for a frame that only did what was planned, nor for one that already has a later one.
+        if w.now.lastFrame == Just t then Drawn t <$> draw devices w else pure Tell
+  Worked progress -> do
+    modifyContext (\w -> w{now = worked progress w.now})
+    -- The loading screen stays until the map is drawn.
+    unless (null (drop 1 progress)) $ sync (pure Tell)
   Drawn t drawMs -> do
     w <- getContext
     modifyContext (\w' -> w'{now = w'.now{drawMs, sounds = []}})
@@ -107,17 +118,33 @@ inMenu = topic "menu"
 
 -- | The browser's frames, and when it locks or frees the pointer. Miso's 'Miso.rAFSub' has a
 -- synchronous callback, which leaves miso's thread asleep unless it is drawing the page.
-browserSub :: Input -> Sub a Msg
-browserSub input sink _ = do
+browserSub :: Devices -> Sub a Msg
+browserSub Devices{input, moved} sink _ = do
   -- After the listener in "Input".
   document <- jsg "document"
   Function onLock <- addEventListener document "pointerlockchange" (\_ -> sink (Change id))
   onFrame <- fixIO $ \onFrame -> asyncCallback1 $ \time -> do
-    _ <- requestAnimationFrame onFrame
     t <- fromJSValUnchecked time
     sink =<< Frame t <$> Input.drain input t <*> Input.currentLook input
+    -- Frames that come faster than the game can keep up with would pile up.
+    takeMVar moved
+    void (requestAnimationFrame onFrame)
   mapM_ Web.keepForever [onLock, onFrame]
   void (requestAnimationFrame onFrame)
+
+-- | Works on a map for a while, but not for so long that the page stops responding.
+workOn :: [a] -> IO [a]
+workOn steps = do
+  start <- Miso.FFI.now
+  let go n = \case
+        _ : later@(_ : _) -> do
+          t <- Miso.FFI.now
+          if t - start < 45 && n < most then go (n + 1) later else pure later
+        done -> pure done
+  go 1 steps
+  where
+    -- For a clock that stands still, as in the browser test.
+    most = 1000 :: Int
 
 -- | Shows and plays the game as it is now. How long the drawing took, in ms.
 draw :: Devices -> World -> IO Double
@@ -167,6 +194,7 @@ frame m =
     , bhop = (\(ground, at) -> (ground, (fromIntegral (m.simTick - at) - 1 + m.alpha) * tickDt)) <$> m.bhop
     , bhopStored = m.cur.bhopStored
     , skipped = isJust m.cur.skippedFrom
+    , way = snd <$> (pickedWay =<< m.guide)
     , fov = m.options.fov
     , noise = m.options.noise
     , rain = m.options.rain
@@ -220,15 +248,16 @@ play = do
   options <- Storage.loadOptions (Storage.defaultOptions phone)
   applyOptions input options
   bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"
+  moved <- newEmptyMVar
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
   canSave <- Storage.works
   let start = (initialModel phone options seed bestScore){canSave}
-      devices = Devices{input, audio}
+      devices = Devices{input, audio, moved}
       page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
   startAppWithContext
     (Map.insert "input" BUBBLE defaultEvents)
     World{now = start, told = start, scene = Nothing}
-    page{Miso.subs = [browserSub input, loadMaps]}
+    page{Miso.subs = [browserSub devices, loadMaps]}
 
 -- | Sends the maps as they load. The menu is there before them, so that the page loads fast.
 loadMaps :: Sub a Msg
