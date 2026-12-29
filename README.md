@@ -52,7 +52,10 @@ your colorschemes.
 | `src/Mparkour/Level.hs` | Level records: solids, crystals, checkpoints, orbs. |
 | `src/Mparkour/MapFile.hs` | Reads a TrenchBroom `.map` into a level. |
 | `src/Mparkour/Infinite.hs` | Infinite mode's courses: random sections that get harder, kept only if they can be done. |
-| `src/Mparkour/Procedural.hs` | Procedural maps: sections built around a random way through each, as the player's options say. |
+| `src/Mparkour/Procedural.hs` | Procedural maps: deals the kinds of sections, and keeps those that have no easier way. |
+| `src/Mparkour/Recipe.hs` | The player's options for a procedural map, and what its difficulty means. |
+| `src/Mparkour/Section.hs` | The kinds of sections, each built around a random way through it. |
+| `src/Mparkour/Scenery.hs` | Random obstacles around the flights through a section. |
 | `src/Mparkour/Reach.hs` | Infinite mode's passability checker: finds a launch that gets through a section. |
 | `src/Mparkour/Ways.hs` | Ways to get from a checkpoint to the next, played in the sim, and the fastest ones it finds. |
 | `src/Mparkour/Steer.hs`, `cbits/steer.c`, `cbits/map.h` | The search for easy ways through a procedural section, for a player who steers. |

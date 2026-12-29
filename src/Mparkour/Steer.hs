@@ -17,7 +17,7 @@ import Mparkour.Geometry (Poly (..))
 import Mparkour.Infinite (cuboid)
 import Mparkour.Level
 import Mparkour.Math
-import Mparkour.Reach (Obstacle (..), margin)
+import Mparkour.Reach (Obstacle (..), margin, obstacle)
 import Mparkour.Sim
 import Mparkour.Ways
 import System.IO.Unsafe (unsafePerformIO)
@@ -120,7 +120,7 @@ mapsOf level solids crystal l = unsafePerformIO $ withForeignPtr tables $ \t -> 
         <> [max (slingMax * (1 + steepBonus)) level.gaCurve.gcSpeed + runSpeed]
         <> [fromIntegral l.room.window, fromIntegral l.count, fromIntegral charged]
         <> concat [[goal.y + 0.01, goal.x, goal.z, c.cpRadius] | c <- drop 1 level.checkpoints, let goal = c.cpCentre]
-        <> map fromIntegral [length solids, length heights]
+        <> map fromIntegral [length solids + length kills, length heights]
         <> [near.x, near.z, max (far.x - near.x) (far.z - near.z)]
     glided n = sum (take 1 (drop n (depths (falling [Jump]))))
     half = known `div` 2
@@ -131,7 +131,9 @@ mapsOf level solids crystal l = unsafePerformIO $ withForeignPtr tables $ \t -> 
     heights = nubOrd [y | o <- solids, let y = o.block.top, y < highest, all ((> 0.1) . abs . subtract y . (.poly.polyMax.y)) level.killZones]
     -- Nobody gets onto what is higher, also with a bhop at the peak, or bhops where the floor kills.
     highest = foldl' max 0 (map (.y) places) + standHeight + ((slingMax * (1 + steepBonus)) ^ (2 :: Int) + jumpVelocity * jumpVelocity) / (2 * gravity)
-    blocks = concat [[o.block.top, o.block.bottom + margin, fromIntegral (length o.faces)] <> concat [[out.x, out.z, offset - margin] | (out, offset) <- o.faces] | o <- solids]
+    blocks = concat [[o.block.top, o.block.bottom + margin, fromIntegral (length o.faces)] <> concat [[out.x, out.z, offset - margin] | (out, offset) <- o.faces] | o <- solids <> kills]
+    -- Nobody gets lifted onto what kills.
+    kills = [o{block = o.block{top = o.block.top + lift}} | k <- level.killZones, let o = obstacle k.poly]
 
 -- | Every step of the search for launches with that much room, from a level with only this section. Says whether
 -- there could be one. An easier way is mostly much like the section's own, so it begins with those.

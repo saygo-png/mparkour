@@ -159,7 +159,7 @@ workOn steps = do
   go 1 steps
   where
     -- For a clock that stands still, as in the browser test.
-    most = 1000 :: Int
+    most = 200 :: Int
 
 -- | Shows and plays the game as it is now. How long the drawing took, in ms.
 draw :: Devices -> World -> IO Double
