@@ -121,6 +121,7 @@
       .menu input::-moz-range-thumb { width: 0.8rem; height: 1.8rem; border: none; border-radius: 0; background: var(--yellow); }
       .menu input[type="checkbox"] { width: 1.6rem; height: 1.6rem; }
       .menu input[type="number"] { width: 8rem; padding: 0 0.8rem; border: none; font: inherit; color: var(--fg); background: var(--bg1); cursor: text; }
+      .menu input[type="text"] { width: 20ch; padding: 0 0.8rem; border: none; font: inherit; color: var(--fg); background: var(--bg1); cursor: text; }
       .menu input[type="checkbox"]:checked { background: var(--yellow); }
       .menu input[type="color"] { width: 2.8rem; height: 1.8rem; padding: 0; border: none; }
       .menu input::-webkit-color-swatch-wrapper { padding: 0; } .menu input::-webkit-color-swatch { border: none; border-radius: 0; } .menu input::-moz-color-swatch { border: none; border-radius: 0; }
@@ -156,6 +157,22 @@
         const { GLTFLoader } = await import("./vendor/three/addons/loaders/GLTFLoader.js");
         return (await new GLTFLoader().loadAsync("models/wand.glb")).scene;
       };
+
+      // For app/Net.hs: connects to everyone else with the secret, through relays that only see hashes
+      // of it and what is encrypted with it.
+      globalThis.joinRoom = async (secret, onJoin, onHeard, onLeave, onTrouble) => {
+        const { joinRoom } = await import("./vendor/trystero.js");
+        const room = joinRoom({ appId: "saygo-png/mparkour", password: secret, identity: "none" }, secret);
+        const run = room.makeAction("run");
+        run.onMessage((text, { peerId }) => onHeard(peerId, text));
+        room.onPeerJoin(onJoin);
+        room.onPeerLeave(({ peerId }) => onLeave(peerId));
+        room.onError(() => onTrouble("Can't connect to the other players: a network doesn't allow it, or no relay is there."));
+        // One after another, so that they arrive in order.
+        let last = Promise.resolve();
+        globalThis.tellRoom = (text) => (last = last.then(() => run.send(text)).catch(console.error));
+      };
+      addEventListener("hashchange", () => location.reload());
 
       // Standard GHC wasm JSFFI loader; `start` is the game's `main`.
       const stdio = [new OpenFile(new File([])), ConsoleStdout.lineBuffered(console.log), ConsoleStdout.lineBuffered(console.error)];

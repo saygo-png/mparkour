@@ -45,6 +45,8 @@ data Options = Options
   -- ^ A GA press starts it and the next one cancels it, instead of holding.
   , bindings :: Bindings
   , curve :: GaCurve
+  , playerName :: String
+  -- ^ For the others in a room.
   , recipe :: Recipe
   -- ^ For procedural maps.
   , scheme :: String
@@ -72,6 +74,7 @@ defaultOptions phone =
     , toggleGa = phone
     , bindings = defaultBindings
     , curve = defaultGaCurve
+    , playerName = "Player"
     , recipe = defaultRecipe
     , scheme = defaultScheme
     , ownSchemes = []
@@ -110,6 +113,7 @@ saved =
   , Saved "fov" (.fov) (\fov o -> o{fov})
   , Saved "volume" (.volume) (\volume o -> o{volume})
   , Saved "recipe" (.recipe) (\recipe o -> o{recipe})
+  , Saved "name" (.playerName) (\playerName o -> o{playerName})
   , Saved "keys" (toSave . (.bindings)) (\keys o -> o{bindings = fromSaved keys})
   , Saved "schemes" (\o -> (o.scheme, o.ownSchemes)) (\(scheme, ownSchemes) o -> o{scheme, ownSchemes})
   ]

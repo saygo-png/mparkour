@@ -16,6 +16,7 @@ module Three (
   add,
   floats,
   copyOf,
+  copyOfObject,
   keep,
   dispose,
   setGrain,
@@ -75,6 +76,10 @@ copyOf paint = do
   copy <- paint # "clone" $ ()
   setField copy "defines" (paint ! "defines")
   pure (Obj copy)
+
+-- | The same object once more, with the same geometries and materials.
+copyOfObject :: Object -> IO Object
+copyOfObject o = Obj <$> (o # "clone" $ ())
 
 -- | Marks a geometry or material as used by more than one group.
 keep :: Obj kind -> IO ()

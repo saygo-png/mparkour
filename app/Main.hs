@@ -6,8 +6,10 @@
 module Main (main) where
 
 import Control.Concurrent (MVar, newEmptyMVar, putMVar, takeMVar, threadDelay)
-import Control.Monad (forM_, unless, void, when)
+import Control.Exception (evaluate)
+import Control.Monad (forM_, mfilter, unless, void, when)
 import Data.Char (toLower)
+import Data.IORef (newIORef)
 import Data.List (find)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, maybeToList)
@@ -22,11 +24,14 @@ import Miso.String (MisoString, fromMisoString, ms)
 import Miso.String qualified
 import Model
 import Mparkour.Config (tickDt)
+import Mparkour.Ghosts (Log (..), Origin (..), Start (..))
+import Mparkour.Ghosts qualified as Ghosts (Ghost (..))
 import Mparkour.Level (Checkpoint (..), Level (..), emptyLevel)
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
 import Mparkour.Scheme (colourOf, toHex)
 import Mparkour.Sim
+import Net qualified
 import Render qualified
 import Sound qualified
 import Storage (Options (..), same, schemeOf)
@@ -52,6 +57,7 @@ instance Eq World where
 data Devices = Devices
   { input :: Input
   , audio :: Sound.Audio
+  , sent :: Net.Sent
   , moved :: MVar ()
   -- ^ Full once the game has moved on to the last frame, so that the next one may come.
   }
@@ -95,6 +101,15 @@ update devices name pick = \case
     sync_ (Sound.resume devices.audio >> Sound.setVolume devices.audio w.now.options.volume >> Input.requestLock devices.input)
     sync (changed devices (\m -> m{page = Starting, planned = [id, f]}))
   Change f -> sync (changed devices f)
+  Heard f -> modifyContext (\w -> w{now = f w.now})
+  -- Another address loads the page again.
+  EnterRoom new -> sync_ $ do
+    secret <- if new then ("room=" <>) <$> (fromJSValUnchecked =<< Web.call (jsg "crypto") "randomUUID" ()) else pure ""
+    setField (jsg "location") "hash" (secret :: MisoString)
+  CopyLink link -> sync $ do
+    clipboard <- jsg "navigator" ! ("clipboard" :: MisoString)
+    -- 'Web.await' is lazy.
+    (Heard (inRoom (\r -> r{copied = True})) <$ (evaluate =<< Web.await =<< Web.call clipboard "writeText" [link])) `Web.orElse` pure Tell
   Changed t raws f -> modifyContext (\w -> w{now = respond t raws f w.now}) >> sync (pure Tell)
   where
     refresh w = do
@@ -156,6 +171,7 @@ draw devices w = do
   mapM_ (`Render.draw` frame m) w.scene
   end <- Miso.FFI.now
   showLive m
+  Net.tell devices.sent m
   pure (end - start)
   where
     m = w.now
@@ -183,10 +199,10 @@ frame m =
     , levelNumber = m.course.number
     , picked = picked m
     , -- Respawns jump; the rest is interpolated.
-      eye = if norm (eyePos m.cur - eyePos m.prev) > 3 then eyePos m.cur else lerpV (eyePos m.prev) (eyePos m.cur) m.alpha
+      eye = partWay (eyePos m.prev) (eyePos m.cur) m.alpha
     , view = if m.playing then uncurry look m.camera else look m.cur.yaw m.cur.pitch
     , crystals = activeCrystals (levelOf m) m.cur
-    , target = maybe (gaTarget (levelOf m) m.cur) (Just . (.gaGoal)) m.cur.ga
+    , target = aimOf m.cur
     , beamed = fst <$> m.cur.beam
     , checkpoint = m.cur.checkpoint
     , collected = m.cur.collected
@@ -194,13 +210,31 @@ frame m =
     , bhop = (\(ground, at) -> (ground, (fromIntegral (m.simTick - at) - 1 + m.alpha) * tickDt)) <$> m.bhop
     , bhopStored = m.cur.bhopStored
     , skipped = isJust m.cur.skippedFrom
+    , others =
+        [ Render.Ghost{name = ms g.name, feet = between (.pos), sees}
+        | Just r <- [m.room]
+        , g <- Map.elems r.others
+        , isHere m g
+        , let between at = partWay (at g.before) (at g.now) (g.time - fromIntegral g.played + 1)
+              sees =
+                (frame m{room = Nothing})
+                  { Render.eye = between eyePos
+                  , Render.view = look g.now.yaw g.now.pitch
+                  , Render.target = aimOf g.now
+                  , Render.beamed = fst <$> g.now.beam
+                  , Render.sinceGa = (.gaTime) <$> g.now.ga
+                  , Render.bhop = (\(ground, at) -> (ground, (g.time - fromIntegral at) * tickDt)) <$> g.bhop
+                  , Render.bhopStored = g.now.bhopStored
+                  }
+        ]
     , way = snd <$> (pickedWay =<< m.guide)
     , fov = m.options.fov
     , noise = m.options.noise
     , rain = m.options.rain
     }
   where
-    lerpV a b t = a + t *^ (b - a)
+    aimOf p = maybe (gaTarget (levelOf m) p) (Just . (.gaGoal)) p.ga
+    partWay a b t = if norm (b - a) > 3 then b else a + t *^ (b - a)
 
 main :: IO ()
 main = do
@@ -250,15 +284,20 @@ play linked = do
   applyOptions input options
   bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"
   moved <- newEmptyMVar
+  sent <- newIORef Net.notYet
+  link <- Web.get (jsg "location") "href"
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
   canSave <- Storage.works
-  let start = (initialModel phone options seed bestScore){canSave, page = if isJust linked then Starting else Maps Nothing}
-      devices = Devices{input, audio, moved}
+  let start = (initialModel phone options seed bestScore){canSave, page = if isJust linked then Starting else maybe (Maps Nothing) (const Multiplayer) secret, room}
+      -- 122 random bits. What is shorter could be guessed.
+      secret = mfilter ((== 36) . Miso.String.length) (Just (Miso.String.drop 6 (snd (Miso.String.breakOn "#room=" link))))
+      room = Room{link, copied = False, mine = Log (Start 0 (FromFile "") 0 0 mempty) mempty, others = Map.empty} <$ secret
+      devices = Devices{input, audio, sent, moved}
       page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
   startAppWithContext
     (Map.insert "input" BUBBLE defaultEvents)
     World{now = start, told = start, scene = Nothing}
-    page{Miso.subs = [browserSub devices, loadMaps linked]}
+    page{Miso.subs = [browserSub devices, loadMaps linked] <> [\sink _ -> Net.join sent (sink . Heard) s | Just s <- [secret]]}
 
 -- | Sends the maps as they load. The menu is there before them, so that the page loads fast.
 loadMaps :: Maybe MisoString -> Sub a Msg

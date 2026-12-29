@@ -25,6 +25,10 @@ pick up a refresh orb. Most sections allow one GA. The last checkpoint stops the
 starts free mode: the ground is safe everywhere, every crystal can be used and GA is
 unlimited, until you restart the run.
 
+**Playing with friends.** The Multiplayer page makes a room. Send its link to your friends, and you see each
+other as ghosts on the same map, procedural map or infinite course. Join takes you to a friend's course. The browsers
+connect directly, so everyone in a room can find out the others' IP addresses.
+
 **The fastest way.** `T` shows how to get to the next checkpoint: a line along the predicted flight, and
 a list of the tech combinations that work with the time each takes. `Y` switches to another one.
 Sections of a procedural map are made around a way, so there it shows that one.
@@ -55,12 +59,14 @@ your colorschemes.
 | `src/Mparkour/Clearance.hs` | Its collision maths: whether a whole flight misses a block. |
 | `web/maps/` | The courses, as TrenchBroom maps, which the map selection shows. The tests play `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
+| `src/Mparkour/Ghosts.hs` | A run as the inputs to send to others, and their ghosts, played in the sim from theirs. |
 | `src/Mparkour/Bindings.hs` | Which keys do what: any number of bindings per action, each one or more keys held together. |
 | `src/Mparkour/Scheme.hs` | The colorschemes, and what each of their colours is for. |
 | `src/Mparkour/Math.hs` | The pure maths: 3D vectors, and quaternions for the camera and for the wand and beam that turn toward a crystal. |
 | `app/Main.hs` | The miso app: the frame loop, and every effect of a change to the model (sound, storage, bindings). |
 | `app/Model.hs` | The game around the sim as pure functions: the run clock, the menu's page, the options, loading a course. |
 | `app/View.hs` | The HUD, the menu and the touch buttons. |
+| `app/Net.hs` | Rooms: what the players send each other. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Sound effects with WebAudio, from samples and oscillators. |
 | `app/Storage.hs` | The options, completed runs and colorschemes in the browser's storage. |
@@ -194,7 +200,7 @@ derivation behind `nix build`).
   site with caching turned off. Everything in the Nix store is dated 1970, so a browser
   that caches the files never notices a new build.
 - Every external piece is a flake input: nixpkgs (and with it the Haskell
-  dependencies), ghc-wasm-meta, miso, three.js and browser_wasi_shim
+  dependencies), ghc-wasm-meta, miso, three.js, trystero and browser_wasi_shim
   (which gives the wasm module stdout/stderr in the console). `nix flake update`
   updates them; miso and the JS libraries are tarballs pinned by version in
   `flake.nix`.

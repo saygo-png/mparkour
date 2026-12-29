@@ -31,6 +31,7 @@ import Miso.Svg.Property (d_, points_, strokeWidth_, stroke_, viewBox_)
 import Model
 import Mparkour.Bindings
 import Mparkour.Config (gaCooldown)
+import Mparkour.Ghosts (Ghost (..), Log (..), Origin (..), Start (..))
 import Mparkour.Level
 import Mparkour.Math
 import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, marginsOf, techName)
@@ -68,6 +69,11 @@ data Msg
   | -- | Starts or resumes playing, after a change.
     Play (Model -> Model)
   | Change (Model -> Model)
+  | -- | News from the room.
+    Heard (Model -> Model)
+  | -- | A new room, or none.
+    EnterRoom Bool
+  | CopyLink MisoString
   | -- | A change at a time, after the input until then.
     Changed Double [Raw] (Model -> Model)
 
@@ -85,7 +91,7 @@ resetControls m = m{page = Controls, options = m.options{sensitivity = d.sensiti
 
 -- | Everything on the settings page back to its default, but for the player's own schemes.
 resetSettings :: Model -> Model
-resetSettings m = m{page = Settings, options = (defaultOptions m.phone){recipe = o.recipe, ownSchemes = o.ownSchemes, sensitivity = o.sensitivity, toggleGa = o.toggleGa, bindings = o.bindings}}
+resetSettings m = m{page = Settings, options = (defaultOptions m.phone){playerName = o.playerName, recipe = o.recipe, ownSchemes = o.ownSchemes, sensitivity = o.sensitivity, toggleGa = o.toggleGa, bindings = o.bindings}}
   where
     o = m.options
 
@@ -102,6 +108,7 @@ shownPage m =
     Rebinding _ -> Just Controls
     ConfirmReset page -> Just page
     Procedural -> Just Procedural
+    Multiplayer -> Just Multiplayer
     Settings -> Just Settings
 
 -- | Everything. The menu's pages stay, hidden, so that opening one is fast.
@@ -119,6 +126,7 @@ viewPage put shown =
     pages =
       [ (Maps Nothing, mapSelection put)
       , (Procedural, procedural put)
+      , (Multiplayer, multiplayer put)
       , (Settings, settings put)
       , (Controls, controls put)
       ]
@@ -128,7 +136,7 @@ navigation :: Put c -> Maybe (Page, Bool) -> View c () m Msg
 navigation put shown =
   box "nav" $
     (if any snd shown then [button "" (Play id) "Resume", to (Maps Nothing) "Maps"] else [to (Maps Nothing) "Play"])
-      ++ [to Procedural "Procedural", to Controls "Controls", to Settings "Settings"]
+      ++ [to Procedural "Procedural", to Multiplayer "Multiplayer", to Controls "Controls", to Settings "Settings"]
       ++ [put "problems" problems (div_ [] . map (box "problem" . pure . text))]
   where
     to page = button (if fmap fst shown == Just page then "picked" else "") (open page)
@@ -180,6 +188,8 @@ data Hud = Hud
   -- ^ The ways to the next checkpoint, with the one the player looks at, and more about them.
   , wrong :: Maybe String
   -- ^ What was the most off in the last try at one.
+  , friends :: [MisoString]
+  -- ^ The others in the room, and where they are.
   , timing :: Maybe FrameStats.FrameStats
   , touch :: Bool
   , invited :: Bool
@@ -214,6 +224,7 @@ hudOf m =
     , hint = (hint, m.options.bindings) <$ guard m.playing
     , ways = waysOf m.options.bindings <$> (guard m.playing >> m.guide)
     , wrong = guard m.playing >> m.wrong
+    , friends = [name <> ": " <> place | (name, place, _) <- friendsOf m]
     , timing = m.frames <$ guard (m.playing && m.options.showFrames)
     , touch = m.playing && m.phone
     , invited = m.page == Invited
@@ -252,6 +263,7 @@ hud h =
     [ box ("crosshair" <> if h.gaReady then " ready" else "") []
     , box "status" $
         [notice above, div_ [id_ "time"] [], line below, div_ [id_ "fps"] []]
+          ++ map line h.friends
           ++ [FrameStats.view f | Just f <- [h.timing]]
     , div_ [id_ "gameter"] [div_ [id_ "gafill"] []]
     ]
@@ -333,6 +345,32 @@ recipeRows r =
       where
         (window, width) = marginsOf r value
     percent name value set = sliderRow name (0, 200) 10 (100 * value) (\x o -> o{recipe = set (x / 100) o.recipe})
+
+-- | The others in the room: their names, where they are, and their course if it is another one.
+friendsOf :: Model -> [(MisoString, MisoString, Maybe Origin)]
+friendsOf m = [(ms g.name, place g, if isHere m g || origin == FromFile "" then Nothing else Just origin) | Just r <- [m.room], g <- Map.elems r.others, let origin = g.heard.start.origin]
+  where
+    place g = case g.heard.start.origin of
+      _ | isHere m g -> "Checkpoint " <> ms (g.now.checkpoint + 1)
+      FromFile "" -> "In the menu"
+      FromFile file -> maybe (ms file) (ms . (.mapLevel.levelName)) (Map.lookup (ms file) m.maps)
+      Endless _ _ -> "Infinite mode"
+      Made _ -> "Procedural map"
+
+-- | The player's name, and the room or a button to make one.
+multiplayer :: Put c -> View c () m Msg
+multiplayer put =
+  div_
+    []
+    [ put "name" (.options.playerName) $ \name ->
+        row "Your name" [input_ [type_ "text", maxlength_ "16", value_ (ms name), onChange (\typed -> setOption (\o -> o{playerName = fromMisoString typed}))]]
+    , put "room" (\m -> (\r -> (r.link, r.copied, friendsOf m)) <$> m.room) $ \case
+        Nothing -> div_ [] [row "Play with friends" [button "" (EnterRoom True) "Make a room"], line "You see each other as ghosts. You connect directly, so everyone in a room can find out the others' IP addresses."]
+        Just (link, copied, friends) ->
+          div_ [] $
+            [row "Room" [button "" (CopyLink link) (if copied then "Copied" else "Copy the link"), button "" (EnterRoom False) "Leave"], line "Send this link to your friends. Nobody can join without it.", line link]
+              ++ [row name (text place : [button "" (Play (goTo origin)) "Join" | Just origin <- [elsewhere]]) | (name, place, elsewhere) <- friends]
+    ]
 
 -- | The maps to choose from, and beside them the details of one. An upright phone has no room
 -- beside them: there the details the player asks for cover the map's picture.

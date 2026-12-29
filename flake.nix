@@ -25,6 +25,11 @@
       url = "https://registry.npmjs.org/@bjorn3/browser_wasi_shim/-/browser_wasi_shim-0.4.2.tgz";
       flake = false;
     };
+    # Connects the players of a room.
+    trystero = {
+      url = "file+https://esm.sh/@trystero-p2p/nostr@0.27.0/es2022/nostr.bundle.mjs";
+      flake = false;
+    };
   };
 
   outputs = {
@@ -83,7 +88,7 @@
     site = pkgs: haskellPackages:
       pkgs.callPackage ./nix/site.nix {
         wasmHaskellPackages = haskellPackages;
-        inherit (inputs) three browser-wasi-shim;
+        inherit (inputs) three browser-wasi-shim trystero;
         icons = icons pkgs;
       };
   in {
@@ -214,6 +219,7 @@
         packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs_latest pkgs.binaryen pkgs.esbuild];
         THREE = inputs.three;
         BROWSER_WASI_SHIM = inputs.browser-wasi-shim;
+        TRYSTERO = inputs.trystero;
         ICONS = icons pkgs;
       };
     });
