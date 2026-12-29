@@ -330,41 +330,47 @@ recipeRows r =
     knob name range value set = sliderRow name range 1 value (\x o -> o{recipe = set x o.recipe})
     percent name value set = sliderRow name (0, 200) 10 (100 * value) (\x o -> o{recipe = set (x / 100) o.recipe})
 
--- | The maps to choose from, and beside them the details of one.
+-- | The maps to choose from, and beside them the details of one. An upright phone has no room
+-- beside them: there the details the player asks for cover the map's picture.
 mapSelection :: Put c -> View c () m Msg
 mapSelection put =
   box
     "selection"
     [ put "details" selectedMap mapDetails
-    , put "maps" (\m -> ((.file) <$> selectedMap m, mapsInOrder (Map.elems m.maps))) (\(selected, maps) -> box "maps" (map (mapTile selected) maps))
+    , put "maps" (\m -> (askedMap m, (.file) <$> selectedMap m, mapsInOrder (Map.elems m.maps))) $ \(asked, selected, maps) ->
+        box "maps" (map (mapTile asked selected) maps)
     ]
 
-mapTile :: Maybe MisoString -> GameMap -> View c () m Msg
-mapTile selected g =
-  box
-    "map"
+mapTile :: Maybe MisoString -> Maybe MisoString -> GameMap -> View c () m Msg
+mapTile asked selected g =
+  box "map" $
     [ button_
         [class_ "start", onClick (Play (playMap g.file))]
         [img_ [src_ g.picture], h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g]
-    , button (if selected == Just g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"
     ]
+      ++ concat [[box "about" (aboutMap g), button "info close" (open (Maps Nothing)) "Close"] | asked == Just g.file]
+      ++ [button (if selected == Just g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"]
+
+-- | The map whose details the player asks for.
+askedMap :: Model -> Maybe MisoString
+askedMap m = listToMaybe [file | Maps (Just file) <- [m.page]]
 
 -- | The map whose details are shown: the one the player asks for, else the one being played,
 -- else the first.
 selectedMap :: Model -> Maybe GameMap
-selectedMap m = listToMaybe (mapMaybe (`Map.lookup` m.maps) (asked ++ [m.mapName]) ++ mapsInOrder (Map.elems m.maps))
-  where
-    asked = [file | Maps (Just file) <- [m.page]]
+selectedMap m = listToMaybe (mapMaybe (`Map.lookup` m.maps) (maybeToList (askedMap m) ++ [m.mapName]) ++ mapsInOrder (Map.elems m.maps))
 
 mapDetails :: Maybe GameMap -> View c () m Msg
 mapDetails selected =
   box "details" $
-    concat
-      [ [h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g, line (ms g.mapLevel.description)]
-          ++ [line ("Best time " <> ms (clock (minimum ((.seconds) <$> runs)))) | Just runs <- [nonEmpty g.runs]]
-          ++ [runsGraph runs | Just runs <- [nonEmpty (reverse (take 30 g.runs))], length runs > 1]
-      | Just g <- [selected]
-      ]
+    concat [[h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g] ++ aboutMap g | Just g <- [selected]]
+
+-- | A map's description and the runs on it.
+aboutMap :: GameMap -> [View c () m Msg]
+aboutMap g =
+  [line (ms g.mapLevel.description)]
+    ++ [line ("Best time " <> ms (clock (minimum ((.seconds) <$> runs)))) | Just runs <- [nonEmpty g.runs]]
+    ++ [runsGraph runs | Just runs <- [nonEmpty (reverse (take 30 g.runs))], length runs > 1]
 
 -- | A line through the times of the latest runs, the best of them in yellow. The run under the
 -- pointer shows its time and date.

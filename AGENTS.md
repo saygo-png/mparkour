@@ -380,7 +380,8 @@ Still open:
 
 ### 11.1 Presentation [USER]
 
-- Menu: clean and minimal, without a title or outlines. Its buttons (play, procedural, controls and settings)
+- Menu: clean and minimal, without a title, or outlines but for the maps' pictures. Its buttons
+  (play, procedural, controls and settings)
   stay in a column beside the page they open, and nothing moves or changes size when a page shows something else.
   Until the player picks a map, only the rain is behind it. [USER]
   It fills every window the same way, in the font that comes with the game. Its text can be selected. [USER]
@@ -394,10 +395,12 @@ Still open:
 - Settings: the FOV (in degrees across a 16:9 window as in Overwatch, 103 by default [USER]), volume, frame timing,
   noise effects (off by default), rain (on by default), showing the fastest way (off by default), the colorscheme and the GA curve.
 - Maps: the menu opens on the map selection [USER], a grid that has room for many maps. Each
-  shows a preview picture that the build draws, its title, difficulty and whether it has been completed. Clicking
+  shows a preview picture that the build draws, with a thin square border in the colour of the grid's
+  stronger lines [USER], its title, difficulty and whether it has been completed. Clicking
   a map plays it. The tutorial is always the first one, then the easiest. [USER] Beside the maps are the
   description, the best time and a small graph of the times of the latest completed runs of one of them, which
   its Details button picks. Hovering over a run in the graph shows its time and date. [USER]
+  An upright phone shows only the maps, and Details puts these in place of the map's picture.
   The difficulties are those of https://mercyparkour.codes/extras.
 - Logo: the favicons are made from `web/logo.svg` when the site is built. A link to the game on social media,
   Discord above all, shows the preview of a map as a large picture. On Discord it also has a Play button, which opens the
