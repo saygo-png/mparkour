@@ -11,6 +11,7 @@ module Mparkour.Procedural (
   Stage (..),
   buildMap,
   portionOf,
+  marginsOf,
   sectionsOf,
 ) where
 
@@ -140,11 +141,11 @@ sectionsOf curve recipe = go (mkStdGen recipe.mapNumber) [] 1
         (kinds, tries) = splitGen now
         gensFrom = unfoldr (Just . splitGen)
         looks = concatMap (replicate (patient `div` tosses) . randomRs (0, 1)) (gensFrom kinds)
-        h = (if climbs recipe then id else min 0.5) . hardnessOf $ lerp recipe.easiest recipe.hardest (fromIntegral (n - 1) / fromIntegral (max 1 (recipe.sections - 1)))
+        h = hardnessIn recipe $ lerp recipe.easiest recipe.hardest (fromIntegral (n - 1) / fromIntegral (max 1 (recipe.sections - 1)))
         -- Some recipes leave an easier way nearly everywhere, so it asks for less in time.
         eased = iterate (* 1.15) 1
         patience = 20 + round (min 1 recipe.obstacles * harder 280 1500 4000 h) :: Int
-        rooms = concat [replicate (patience `div` tosses) (max 1 (round (e * tooEasy h) `div` 2), launchesFor Room{window = round (e * steady h), aim = aimAt h}) | e <- eased]
+        rooms = concat [replicate (patience `div` tosses) (tooFar e h, launchesFor Room{window = round (e * steady h), aim = aimAt h}) | e <- eased]
         -- Sections in a row look different.
         style = snd (properFraction (0.4 * fromIntegral n + 0.17 * fromIntegral recipe.mapNumber :: Double) :: (Int, Double))
         -- Several tries with the same GA, which takes longer than the rest to work out.
@@ -171,6 +172,17 @@ hardnessOf difficulty = if h < 1 then h else 2 * h - 1
   where
     h = (difficulty - 1) / 9
 
+-- | How hard the sections of a recipe are at a difficulty.
+hardnessIn :: Recipe -> Double -> Double
+hardnessIn recipe = (if climbs recipe then id else min 0.5) . hardnessOf
+
+-- | What a difficulty means in a recipe: for about how many milliseconds a launch works, and how many meters
+-- wide the checkpoint is.
+marginsOf :: Recipe -> Double -> (Double, Double)
+marginsOf recipe difficulty = (fromIntegral (2 * tooFar 1 h - 1) * tickMs, 2 * (circle h 0).cpRadius)
+  where
+    h = hardnessIn recipe difficulty
+
 -- | From the first number toward the second, which is at hardness 1, and on to the third.
 harder :: Double -> Double -> Double -> Double -> Double
 harder a b c h = if h < 1 then lerp a b h else lerp c b (0.5 ** (h - 1))
@@ -180,6 +192,10 @@ harder a b c h = if h < 1 then lerp a b h else lerp c b (0.5 ** (h - 1))
 tooEasy, steady :: Double -> Double
 tooEasy h = 2 + 16.8 * 0.41 ** h
 steady h = max 2 (24 * 0.3 ** (h - 1))
+
+-- | By how many ticks a launch must be off to fail, with the time for it eased by a factor.
+tooFar :: Double -> Double -> Int
+tooFar eased h = max 1 (round (eased * tooEasy h) `div` 2)
 
 -- | How far off the player may be with a launch that works, in ticks and in radians.
 slackAt :: Double -> Int

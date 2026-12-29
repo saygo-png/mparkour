@@ -813,9 +813,9 @@ proceduralTests =
   | recipe <- [defaultRecipe, defaultRecipe{mapNumber = 2, easiest = 10, hardest = 25}, defaultRecipe{mapNumber = 3, turns = 2, obstacles = 2}]
   , let whole = last (buildMap defaultGaCurve recipe)
   ]
-    ++ [ testCase "the hardest sections need the exact tick" $
-           forM_ (sectionsAt 25) $
-             \(level, stage) -> assertBool (describe stage.route.way) (length (launches level 0 stage) <= 2)
+    ++ [ testCase "a launch works for no longer than the menu says" $
+           forM_ [(n, section) | n <- [10, 14, 25], section <- sectionsAt n] $ \(n, (level, stage)) ->
+             assertBool (show n <> ": " <> describe stage.route.way) (fromIntegral (length (launches level 0 stage)) * tickMs <= fst (marginsOf defaultRecipe n))
        , testCase "the search misses no superjump of a player who steers at random" $
            [ (describe stage.route.way, tick)
            | (level, stage) <- concatMap sectionsAt [8, 13, 20]
