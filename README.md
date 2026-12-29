@@ -77,7 +77,7 @@ your colorschemes.
 | `app/Net.hs` | Rooms: what the players send each other. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Sound effects with WebAudio, from samples and oscillators. |
-| `app/Storage.hs` | The options, completed runs and colorschemes in the browser's storage. |
+| `app/Storage.hs` | The options in one table: how each is saved, set, reset and shown. What the browser remembers. |
 | `app/FrameStats.hs` | The numbers of the frame timing display. |
 | `app/Render.hs` | The three.js scene, built from the same polygons the physics uses. |
 | `app/Shading.hs` | Changes to three.js's shaders, which light the ground in mixes of the colorscheme's colours. |
