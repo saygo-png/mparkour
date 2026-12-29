@@ -3,16 +3,12 @@ module Mparkour.Scenery (Draw, within, oneOf, splits, Look (..), gate, touches) 
 
 import Control.Monad.State.Strict (StateT, state)
 import Data.Functor ((<&>))
-import Data.List (unfoldr)
-import Data.Maybe (catMaybes)
 import Mparkour.Clearance (Block (..))
-import Mparkour.Config
 import Mparkour.Geometry
-import Mparkour.Infinite (column, cuboid, pick)
-import Mparkour.Math
-import Mparkour.Reach (Obstacle (..), margin)
+import Mparkour.Player
+import Mparkour.Prelude
 import Mparkour.Recipe
-import Mparkour.Sim
+import Mparkour.Track
 import System.Random (StdGen, randomR, splitGen)
 
 -- | Something random that may not work out.

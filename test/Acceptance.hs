@@ -1,34 +1,31 @@
 -- | The acceptance tests of AGENTS.md section 8: tiny scenes, input scripts and an expected outcome.
 module Main (main) where
 
-import Control.Monad (forM_, void)
 import CourseRuns (sectionRuns)
-import Data.List (group, isInfixOf, isSuffixOf)
-import Data.Maybe (catMaybes, fromJust, isJust, isNothing, listToMaybe)
+import Data.List (group, isInfixOf)
+import Data.Maybe (fromJust)
 import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
 import Mparkour.Bindings
-import Mparkour.Config
 import Mparkour.Feedback
-import Mparkour.Geometry
 import Mparkour.Ghosts
-import Mparkour.Infinite
+import Mparkour.Infinite hiding (end)
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
-import Mparkour.Math
-import Mparkour.Procedural hiding (steps)
-import Mparkour.Procedural qualified as Procedural (Making (steps), Stage)
+import Mparkour.Prelude
+import Mparkour.Procedural hiding (Stage (..), steps)
+import Mparkour.Procedural qualified as Procedural
 import Mparkour.Reach hiding (Move (..))
 import Mparkour.Scheme (builtIn, roles)
-import Mparkour.Sim
+import Mparkour.Sim hiding (pulling)
 import Mparkour.Steer
+import Mparkour.Track (Obstacle (..), Track (..), obstacle)
 import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
 import System.Directory (listDirectory)
 import System.Random (mkStdGen, randomRs)
 import Test.Tasty
 import Test.Tasty.HUnit
-import Text.Printf (printf)
 
 -- | Course tests use web/maps/test-course.map, which must not change (its recorded
 -- runs in test/CourseRuns.hs would break). The other maps are only checked to load.
@@ -782,8 +779,8 @@ infiniteCourse seed = mapM_ section [0 .. 24]
       let course = courses !! (n + 4)
           stage = course.latest !! 3
           solids = concatMap (\s -> s.platform <> s.blocks) course.latest
-          start = (placed course.level stage.section.from){checkpoint = n}
-          clears launch = flip any (script solids stage.section launch) $ \events -> any ((> n) . (.checkpoint)) (takeWhile ((== 0) . (.deaths)) (runFrom course.level start events 12))
+          start = (placed course.track.level stage.section.from){checkpoint = n}
+          clears launch = flip any (script solids stage.section launch) $ \events -> any ((> n) . (.checkpoint)) (takeWhile ((== 0) . (.deaths)) (runFrom course.track.level start events 12))
       assertBool ("layer " <> show n <> ": " <> show stage.launch) (all clears (stage.launch : offBy stage.slack stage.launch))
 
 -- | Goes along an infinite course and looks at what gets added to it. The corners of a
@@ -795,11 +792,11 @@ appearsInFog seed = go (0 :: Int) 0 (iterate (keepAhead 0) (inFront (newInfinite
     go n player i
       | norm (goal - player) < 1 = go (n + 1) goal i
       | otherwise = do
-          assertBool ("the next 4 sections are there, at layer " <> show n) (length i.level.checkpoints > n + 5)
+          assertBool ("the next 4 sections are there, at layer " <> show n) (length i.track.level.checkpoints > n + 5)
           assertBool ("nothing appears in sight, at layer " <> show n) (all (> 2.4 * fogFar) distances)
           go n next longer
       where
-        goal = (i.level.checkpoints !! (n + 1)).cpCentre
+        goal = (i.track.level.checkpoints !! (n + 1)).cpCentre
         next = player + normalize (goal - player)
         longer = keepAhead next i
         distances =
@@ -807,7 +804,7 @@ appearsInFog seed = go (0 :: Int) 0 (iterate (keepAhead 0) (inFront (newInfinite
             <> [norm (c.crystalPos - next) | c <- new (.crystals)]
             <> [norm (c.cpCentre - next) - c.cpRadius | c <- new (.checkpoints)]
         new :: (Level -> [a]) -> [a]
-        new things = drop (length (things i.level)) (things longer.level)
+        new things = drop (length (things i.track.level)) (things longer.track.level)
 
 proceduralTests :: [TestTree]
 proceduralTests =

@@ -2,21 +2,18 @@
 -- sim: the way comes first, then the checkpoint where it ends, and then what is in the way of others.
 module Mparkour.Section (Kind (..), kindsAt, Stage (..), Site (..), startOf, Theme, themeOf, Built (..), sectionsAt) where
 
-import Control.Monad (guard, mfilter, replicateM, when)
+import Control.Monad (replicateM)
 import Control.Monad.State.Strict (evalStateT, lift, state)
-import Data.List (find, (!?))
-import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe, mapMaybe, maybeToList)
 import Data.Set qualified as Set
-import Mparkour.Config
 import Mparkour.Geometry
-import Mparkour.Infinite (column, cuboid)
 import Mparkour.Level
-import Mparkour.Math hiding (look)
-import Mparkour.Reach (Obstacle (..), obstacle)
+import Mparkour.Player
+import Mparkour.Prelude hiding (look)
 import Mparkour.Recipe
 import Mparkour.Scenery
 import Mparkour.Sim
 import Mparkour.Steer qualified as Steer
+import Mparkour.Track hiding (begun)
 import Mparkour.Ways
 import System.Random (StdGen, splitGen)
 
@@ -64,7 +61,7 @@ data Site = Site
   }
 
 startOf :: Site -> Checkpoint
-startOf site = maybe (circle (hardnessIn site.recipe site.recipe.easiest) 0) (.to) (listToMaybe site.before)
+startOf site = maybe (circleAt (hardnessIn site.recipe site.recipe.easiest) 0) (.to) (listToMaybe site.before)
 
 -- | The kinds that work there. From high up the player glides too far for some of them, and in the open there
 -- is always an easier way when a section should be hard.
@@ -320,7 +317,7 @@ tower site theme pull = do
   let near = takeWhile ((> high - Steer.lift + 0.05) . (.pos.y)) fall
   late <- floor <$> within 0 (fromIntegral (length near))
   p <- lift (near !? late)
-  let ring = withY high (p.pos + ((circle site.h 0).cpRadius - 0.3) *^ dirOf pull.yaw 0)
+  let ring = withY high (p.pos + ((circleAt site.h 0).cpRadius - 0.3) *^ dirOf pull.yaw 0)
   stand <- standFor site pull 0.2 ring
   pure Plan{way = way{end = length rise + late}, ring, stand, needed = [], paint = [], pulls = pull.states, goOn = id}
   where
@@ -355,9 +352,9 @@ roof site theme pull = do
       goOn w = maybe w fst (lands w{bhop = Nothing, end = maxBound})
   (best, least) <- most site (maybe (-1) (along site pull . snd) . lands) (startsOf site theme pulls pull)
   (way, spot) <- lift (lands best)
-  let r = (circle site.h 0).cpRadius
+  let r = (circleAt site.h 0).cpRadius
       ringAt edge = withY 0 (spot + (edge + r - along site pull spot) *^ dirOf pull.yaw 0)
-      works edge = all (isJust . played (levelWith site pull.target (paintTo edge) (obstacle whole : pull.around) (Just (circle site.h (ringAt edge)))) pulls . goOn) (offsOf site best)
+      works edge = all (isJust . played (levelWith site pull.target (paintTo edge) (obstacle whole : pull.around) (Just (circleAt site.h (ringAt edge)))) pulls . goOn) (offsOf site best)
   edge <- lift (find works (map (least +) [0.4, 0.3 .. -0.4]))
   -- Behind the checkpoint a wall keeps players from flying over the roof.
   let end = edge + 2 * r + 1.5
@@ -391,12 +388,12 @@ behindWall site theme pull onTop = do
   -- Else a player who bumps into the wall gets as high.
   guard (least > low + 0.3)
   let tops = map (least +) [0.4, 0.3 .. -0.3]
-      works red more ring w = all (isJust . played (levelWith site pull.target red (more <> solids) (Just (circle site.h ring))) pulls) (offsOf site w)
+      works red more ring w = all (isJust . played (levelWith site pull.target red (more <> solids) (Just (circleAt site.h ring))) pulls) (offsOf site w)
       plan way ring stand needed paint = Plan{way, ring, stand, needed = hanging : needed, paint, pulls, goOn = id}
   if onTop
     then do
       shape <- state splitGen
-      let ringAt top = withY top (from + (start + (circle site.h 0).cpRadius) *^ dirOf pull.yaw 0)
+      let ringAt top = withY top (from + (start + (circleAt site.h 0).cpRadius) *^ dirOf pull.yaw 0)
           standAt top = fromMaybe [] (evalStateT (standFor site pull 0.2 (ringAt top)) shape)
       top <- lift (find (\y -> works [] (standAt y) (ringAt y) best) tops)
       pure (plan best (ringAt top) (standAt top) [] [])
@@ -436,12 +433,8 @@ floorAt y = if y < 1 then 0 else y
 standFor :: Site -> Pull -> Double -> Vec -> Draw [Obstacle]
 standFor site pull wider ring = do
   corners <- oneOf Nothing [Just 4, Just 6, Just 8]
-  let r = (circle site.h 0).cpRadius + wider
-  pure . map obstacle . catMaybes $
-    if
-      | ring.y <= 0 -> []
-      | Just n <- corners -> [column n pull.yaw r 0 ring ring.y]
-      | otherwise -> [column 8 pull.yaw r 0 ring 0.6, column 6 pull.yaw 0.7 0 (ring - V3 0 0.6 0) (ring.y - 0.6)]
+  let to = circleAt site.h ring
+  pure (map obstacle (catMaybes (standOf corners pull.yaw (to.cpRadius + wider) 0 to)))
 
 -- * The rest of a section
 
@@ -449,7 +442,7 @@ standFor site pull wider ring = do
 finished :: Site -> Kind -> Theme -> Pull -> Plan -> Draw Built
 finished site kind theme pull plan = do
   let Plan{way, ring, stand, needed, paint, pulls, goOn} = plan
-      to = circle site.h ring
+      to = circleAt site.h ring
       offs = map goOn (offsOf site way)
       levelOf blocks = levelWith site pull.target paint (stand <> blocks <> pull.around) (Just to)
       must = map obstacle needed
@@ -463,7 +456,7 @@ finished site kind theme pull plan = do
       -- Where the player is on their way, and not just going up.
       onWay = [p | p <- concat (take 1 flown'), norm (horizontal p.vel) > 3, all (\c -> norm (horizontal (p.pos - c.cpCentre)) > c.cpRadius + 1.5) [from, to]]
       -- They leave room around the checkpoints, and aren't in the way of the GA, the flights or the next crystals.
-      harmless new = not (null new) && all (\o -> all (clearOf o) (to : circles) && not (any (\(eyes, there) -> segmentHitsPoly eyes there o.poly) sights)) new && not (any (touches (roomAt site.h) new) flights)
+      harmless new = not (null new) && all (\o -> all (`clearOf` o) (to : circles) && not (any (\(eyes, there) -> segmentHitsPoly eyes there o.poly) sights)) new && not (any (touches (roomAt site.h) new) flights)
   count <- if kind == Open then (\r -> floor (site.recipe.obstacles * (harder 2 3 4 site.h + r))) <$> within (-0.3) 0.9 else floor . (* site.recipe.obstacles) <$> within 0 3
   gates <- replicateM (4 * count) $ do
     p <- (\r -> drop (floor (r * fromIntegral (length onWay))) onWay) <$> within 0 1
@@ -483,7 +476,6 @@ finished site kind theme pull plan = do
   where
     from = startOf site
     circles = from : map (.from) site.before
-    clearOf o c = distanceTo o.poly c.cpCentre > c.cpRadius + 0.5
     standing = standingAt (levelWith site pull.target [] [] Nothing) 0
     -- From where they look at the crystal, crouched or not, and at where the next ones can be.
     sights = [(eyes, pull.target) | eyes <- [eyePos standing, eyePos standing{height = crouchHeight}]] <> [(eyes, eyes + 12 *^ dirOf (site.recipe.turns * a) b) | let eyes = plan.ring + V3 0 crouchHeight 0, a <- [-1, 0, 1], b <- [0.2, 0.7]]

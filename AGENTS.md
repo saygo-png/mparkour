@@ -405,7 +405,7 @@ Still open:
   any number of bindings, each a key, a mouse button, or several held together. Mouse sensitivity and toggling GA
   are there too. The controls and the settings each have a button that resets that page to its defaults. [USER]
 - Settings: the FOV (in degrees across a 16:9 window as in Overwatch, 103 by default [USER]), volume, frame timing,
-  noise effects (off by default), rain (on by default), showing the fastest way (off by default), the colorscheme and the GA curve.
+  rain (on by default), showing the fastest way (off by default), the colorscheme and the GA curve.
 - Maps: the menu opens on the map selection [USER], a grid that has room for many maps. Each
   shows a preview picture that the build draws, with a thin square border in the colour of the grid's
   stronger lines [USER], its title, difficulty and whether it has been completed. Clicking
@@ -435,19 +435,17 @@ Still open:
   targeted, the crooked wand's tip points straight at it: a ray out of the tip hits the crystal. When a GA
   starts, the wand and the crystal wiggle in sync: the crystal rocks as seen by the player, the same from every
   direction, and spins half a turn. Its centre stays in place, so it always shows where the GA is going.
-- Dissolves: orbs, crystals and checkpoints scatter into flying noise grains when they go and gather from
-  them when they come (0.45 s, crystals 0.35 s, checkpoints 0.3 s). A reached checkpoint sends two waves of
-  noise out over the ground, a green one and a gray one, 0.6 s in all. Its green grains turn gray as the
-  first passes. Only the look takes time: the rules change at once. With the noise effects off, everything
-  fades smoothly.
+- Dissolves: orbs, crystals and checkpoints fade out while they grow when they go, and shrink into place when
+  they come (0.45 s, crystals 0.35 s, checkpoints 0.3 s). A reached checkpoint sends two waves of
+  light out over the ground, a green one and a gray one, 0.6 s in all. Its green turns gray as the
+  first passes. Only the look takes time: the rules change at once.
 - Bhop: a green leaf on the wand shows that a bhop is stored. It grows from root to tip when one is
   stored, leans and swings as the player flies, and falls off when the bhop is used (also by a jump from the
   ground). A landing jump sends a wave of the same green out over the ground from under the player's feet, which
   keeps up with them, and the wand casts it: it strikes down and swings back.
 - Rain: thin streaks fall straight down around the player. Each lands on the highest surface below it with a
   small ripple and a few droplets that jump up, so it is dry under roofs. It swells and
-  calms down slowly by itself. Only a look, and meant to be calming. With the noise effects on, drops and ripples
-  are made of grains too, and the ripples are wide waves that run through the noise of the surface. [USER]
+  calms down slowly by itself. Only a look, and meant to be calming. [USER]
 - Wand sway: the wand is heavy and held in a hand. It lags a little when the player speeds up, stops, lands or
   turns, and settles slowly without swinging.
 - Sounds, a serene soundscape: footsteps while walking on the ground, as gentle as a god walking on clouds

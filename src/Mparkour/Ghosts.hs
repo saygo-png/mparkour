@@ -1,22 +1,12 @@
 -- | The other players of a room, as ghosts. A player sends only their inputs, and everyone else
 -- plays them in their own sim. So a ghost can only do what the rules allow (AGENTS.md section 12).
-module Mparkour.Ghosts (
-  Origin (..),
-  Start (..),
-  Log (..),
-  standing,
-  record,
-  Ghost (..),
-  hear,
-  follow,
-) where
+module Mparkour.Ghosts where
 
 import Data.Foldable (toList)
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
-import Data.Set (Set)
-import Mparkour.Config (tickMs)
 import Mparkour.Level
+import Mparkour.Prelude
 import Mparkour.Procedural (Recipe)
 import Mparkour.Sim
 

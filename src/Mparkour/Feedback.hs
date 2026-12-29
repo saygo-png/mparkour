@@ -1,24 +1,12 @@
 -- | What went wrong when the player tried a way and didn't get there.
-module Mparkour.Feedback (
-  Try,
-  noTry,
-  watch,
-  mistake,
-) where
+module Mparkour.Feedback (Try, noTry, watch, mistake) where
 
-import Control.Monad (guard)
 import Data.Bifunctor (first)
-import Data.Char (toUpper)
-import Data.List (find, sortOn, uncons, (!?))
-import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
-import Data.Ord (Down (..))
 import Data.Set qualified as Set
-import Mparkour.Config
 import Mparkour.Level
-import Mparkour.Math
+import Mparkour.Prelude
 import Mparkour.Sim
 import Mparkour.Ways
-import Text.Printf (printf)
 
 -- | The player's latest GA and what they did after it.
 data Try = Try
@@ -199,9 +187,6 @@ timing name tick at
   where
     from = fromIntegral tick * tickMs
     to = from + tickMs
-
-wrapped :: Double -> Double
-wrapped angle = atan2 (sin angle) (cos angle)
 
 capital :: String -> String
 capital = \case

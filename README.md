@@ -49,10 +49,12 @@ your colorschemes.
 | Path | What it is |
 | --- | --- |
 | `src/Mparkour/Sim.hs` | The movement rules as a pure fixed-tick step: input events in, player state out. |
+| `src/Mparkour/Player.hs` | The input events and the player state, and what can be asked of them. |
 | `src/Mparkour/Config.hs` | Every tunable constant (sim rate, speeds, GA, launches, windows). |
 | `src/Mparkour/Geometry.hs` | Convex polyhedra from level records, exact signed distance, capsule contacts, line of sight. |
 | `src/Mparkour/Level.hs` | Level records: solids, crystals, checkpoints, orbs. |
 | `src/Mparkour/MapFile.hs` | Reads a TrenchBroom `.map` into a level. |
+| `src/Mparkour/Track.hs` | What random courses are built of: ground, platforms, obstacles, checkpoints. |
 | `src/Mparkour/Infinite.hs` | Infinite mode's courses: random sections that get harder, kept only if they can be done. |
 | `src/Mparkour/Procedural.hs` | Procedural maps: deals the kinds of sections, and keeps those that have no easier way. |
 | `src/Mparkour/Recipe.hs` | The player's options for a procedural map, and what its difficulty means. |
@@ -60,13 +62,14 @@ your colorschemes.
 | `src/Mparkour/Scenery.hs` | Random obstacles around the flights through a section. |
 | `src/Mparkour/Reach.hs` | Infinite mode's passability checker: finds a launch that gets through a section. |
 | `src/Mparkour/Ways.hs` | Ways to get from a checkpoint to the next, played in the sim, and the fastest ones it finds. |
-| `src/Mparkour/Steer.hs`, `cbits/steer.c`, `cbits/map.h` | The search for easy ways through a procedural section, for a player who steers. |
+| `src/Mparkour/Steer.hs`, `cbits/steer.c` | The search for easy ways through a procedural section, for a player who steers. |
 | `src/Mparkour/Clearance.hs` | Its collision maths: whether a whole flight misses a block. |
 | `web/maps/` | The courses, as TrenchBroom maps, which the map selection shows. The tests play `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
 | `src/Mparkour/Ghosts.hs` | A run as the inputs to send to others, and their ghosts, played in the sim from theirs. |
 | `src/Mparkour/Bindings.hs` | Which keys do what: any number of bindings per action, each one or more keys held together. |
 | `src/Mparkour/Scheme.hs` | The colorschemes, and what each of their colours is for. |
+| `src/Mparkour/Prelude.hs` | What every module uses: the common part of base, the constants and the maths. |
 | `src/Mparkour/Math.hs` | The pure maths: 3D vectors, and quaternions for the camera and for the wand and beam that turn toward a crystal. |
 | `app/Main.hs` | The miso app: the frame loop, and every effect of a change to the model (sound, storage, bindings). |
 | `app/Model.hs` | The game around the sim as pure functions: the run clock, the menu's page, the options, loading a course. |
@@ -77,7 +80,7 @@ your colorschemes.
 | `app/Storage.hs` | The options, completed runs and colorschemes in the browser's storage. |
 | `app/FrameStats.hs` | The numbers of the frame timing display. |
 | `app/Render.hs` | The three.js scene, built from the same polygons the physics uses. |
-| `app/Grain.hs` | The noise shading: the colorscheme's colours mixed by simplex noise that sticks to the surfaces. |
+| `app/Shading.hs` | Changes to three.js's shaders, which light the ground in mixes of the colorscheme's colours. |
 | `app/Three.hs` | Types for the parts of three.js the game uses. |
 | `app/Web.hs` | Small helpers over miso's JS DSL: objects, method calls, promises, canvas textures. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
@@ -267,9 +270,3 @@ nix develop .#e2e --command node web/previews.mjs publish
 - [144BPM_Frigid_Loops_Blacksmith52_choir](https://freesound.org/people/Blacksmith52/sounds/852135/)
   by Blacksmith52 (CC0), the glide sound: `web/sounds/glide.mp3`. Changed: the end
   blends into the start, so that it loops cleanly, and converted to MP3.
-- [Surface-Stable Fractal Dithering](https://runevision.com/tech/dither3d/) by
-  Rune Skovbo Johansen (runevision), which the game's noise shading
-  (`app/Grain.hs`) is modelled on. Its source:
-  [runevision/Dither3D](https://github.com/runevision/Dither3D). The game uses the
-  idea, not the code: patterns fixed to surfaces that keep their size on the
-  screen, here with simplex noise instead of dots.

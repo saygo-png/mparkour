@@ -1,25 +1,9 @@
 -- | Which keys do what.
-module Mparkour.Bindings (
-  Command (..),
-  Key,
-  Chord,
-  Bindings,
-  defaultBindings,
-  toSave,
-  fromSaved,
-  chordsOf,
-  bind,
-  isShared,
-  heldCommands,
-  chordName,
-  shortNames,
-) where
+module Mparkour.Bindings where
 
-import Data.Containers.ListUtils (nubOrd)
 import Data.Foldable (asum)
-import Data.List (intercalate, stripPrefix)
-import Data.Maybe (fromMaybe)
-import Mparkour.Sim (Action (..))
+import Mparkour.Player (Action (..))
+import Mparkour.Prelude
 
 data Command
   = Act Action
@@ -45,26 +29,28 @@ type Chord = [Key]
 -- | A command can be here any number of times.
 type Bindings = [(Command, Chord)]
 
-defaultBindings :: Bindings
-defaultBindings =
-  [ (Act Forward, ["KeyW"])
-  , (Act StrafeLeft, ["KeyA"])
-  , (Act Back, ["KeyS"])
-  , (Act StrafeRight, ["KeyD"])
-  , (Act Jump, ["Space"])
-  , (TapJump, ["Mouse3"])
-  , (Act Crouch, ["KeyC"])
-  , (Act GA, ["ShiftLeft"])
-  , (Act GA, ["ShiftRight"])
-  , (Act Beam, ["Mouse1"])
-  , (BackToCheckpoint, ["KeyR"])
-  , (RestartRun, ["ShiftLeft", "KeyF", "KeyE"])
-  , (RestartRun, ["ShiftRight", "KeyF", "KeyE"])
-  , (SkipBack, ["KeyC", "KeyF", "Mouse1"])
-  , (SkipForward, ["KeyC", "KeyF", "Mouse3"])
-  , (ShowWays, ["KeyT"])
-  , (NextWay, ["KeyY"])
+-- | What the menu calls each command, in its order, and the keys that it has until the player changes them.
+commands :: [(Command, String, [Chord])]
+commands =
+  [ (Act Forward, "Forward", [["KeyW"]])
+  , (Act StrafeLeft, "Left", [["KeyA"]])
+  , (Act Back, "Back", [["KeyS"]])
+  , (Act StrafeRight, "Right", [["KeyD"]])
+  , (Act GA, "GA", [["ShiftLeft"], ["ShiftRight"]])
+  , (Act Jump, "Jump", [["Space"]])
+  , (TapJump, "Tap jump", [["Mouse3"]])
+  , (Act Crouch, "Crouch", [["KeyC"]])
+  , (Act Beam, "Beam", [["Mouse1"]])
+  , (BackToCheckpoint, "Reset to checkpoint", [["KeyR"]])
+  , (RestartRun, "Restart run", [["ShiftLeft", "KeyF", "KeyE"], ["ShiftRight", "KeyF", "KeyE"]])
+  , (SkipBack, "Previous checkpoint", [["KeyC", "KeyF", "Mouse1"]])
+  , (SkipForward, "Next checkpoint", [["KeyC", "KeyF", "Mouse3"]])
+  , (ShowWays, "Show or hide the fastest way", [["KeyT"]])
+  , (NextWay, "Another way", [["KeyY"]])
   ]
+
+defaultBindings :: Bindings
+defaultBindings = [(command, chord) | (command, _, chords) <- commands, chord <- chords]
 
 -- | A command without a binding is saved with no keys, because one that isn't saved at all is
 -- newer than the save and gets its default.

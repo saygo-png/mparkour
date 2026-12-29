@@ -1,41 +1,10 @@
 -- | Ways to get from a checkpoint to the next with one GA, played in the sim.
-module Mparkour.Ways (
-  ticksIn,
-  Start (..),
-  settled,
-  charged,
-  plain,
-  crouchGa,
-  reverseCrouchGa,
-  Move (..),
-  Way (..),
-  Route (..),
-  standingAt,
-  gaFrom,
-  begins,
-  flown,
-  flownOn,
-  playedKeys,
-  pitchOf,
-  keysOf,
-  yawTo,
-  nearby,
-  arrives,
-  routeOf,
-  describe,
-  techOf,
-  waysThrough,
-) where
+module Mparkour.Ways where
 
-import Data.List (sortOn, (!?))
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, listToMaybe, mapMaybe)
-import Mparkour.Config
-import Mparkour.Geometry
 import Mparkour.Level
-import Mparkour.Math
+import Mparkour.Prelude
 import Mparkour.Sim
-import Text.Printf (printf)
 
 -- | For how many ticks the player eases down into a crouch before GA starts, and then up again.
 -- GA carries that motion along, which bends it.
@@ -110,9 +79,6 @@ gaFrom level p crystal s = takeWhile (isJust . (.ga)) (drop before (runLog level
     before = begins s
     toCrystal = crystal - eyePos p
     keys = [(0, Press Crouch) | s.downFor > 0] ++ [(before, Press GA)] ++ [(if s.upFor == 0 then before + 1 else s.downFor, Release Crouch) | s.downFor > 0]
-
-yawTo :: Vec -> Double
-yawTo v = atan2 (-v.x) (-v.z)
 
 -- | Keys by their ticks. They come in the middle of a tick, so that rounding can't move them to another.
 keysAt :: Double -> Double -> [(Int, EventKind)] -> [Event]
@@ -198,16 +164,16 @@ waysThrough level n = map (sortOn (.seconds) . Map.elems) (scanl (\known -> mayb
       , crystal <- take 1 (activeCrystals level p)
       , start <- [plain, crouchGa, reverseCrouchGa]
       , let pulled = gaFrom around p crystal start
-      , (after, q) <- drop 2 (every (ticksIn 0.08) (zip [1 ..] pulled))
+      , (after, q) <- drop 2 (everyNth (ticksIn 0.08) (zip [1 ..] pulled))
       , (kind, move) <- [(0 :: Int, Sling (k * pi / 18)) | k <- [0 .. 5]] ++ [(1, Superjump (ticksIn 0.5)), (2, Cancel), (3, Sling (-(pi / 4)))]
       , let way = Way{start, after, heading = yawTo (goal.cpCentre - q.pos), move, bhop = Nothing, end = maxBound}
-            ends = if kind == 3 then [1] else take 3 (every (ticksIn 0.05) [t | (t, s) <- zip [1 ..] (flownOn around way q), falls goal s]) ++ [maxBound]
+            ends = if kind == 3 then [1] else take 3 (everyNth (ticksIn 0.05) [t | (t, s) <- zip [1 ..] (flownOn around way q), falls goal s]) ++ [maxBound]
       ]
     -- Whether a fall from there lands in a checkpoint.
     falls goal s = down >= 0 && norm (horizontal (s.pos + time *^ s.vel - goal.cpCentre)) < goal.cpRadius
       where
         down = s.pos.y - goal.cpCentre.y
         time = (s.vel.y + sqrt (s.vel.y * s.vel.y + 2 * gravity * max 0 down)) / gravity
-    every k = \case
-      x : xs -> x : every k (drop (k - 1) xs)
+    everyNth k = \case
+      x : xs -> x : everyNth k (drop (k - 1) xs)
       [] -> []

@@ -1,53 +1,28 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | Browser input as timestamped sim events (AGENTS.md section 11). Times come
 -- from @event.timeStamp@, not from when the game reads them.
-module Input (
-  Input,
-  Raw (..),
-  RawKind (..),
-  install,
-  drain,
-  currentLook,
-  configure,
-  captureKeys,
-  requestLock,
-) where
+module Input (Input, Raw (..), RawKind (..), install, drain, currentLook, configure, captureKeys, requestLock) where
 
-import Control.Concurrent (forkIO, threadDelay)
-import Control.Exception (evaluate)
-import Control.Monad (forM_, unless, void, when)
-import Data.IORef
-import Data.List (delete, isInfixOf, partition, (\\))
+import Data.List (isInfixOf)
 import Data.Map (Map)
 import Data.Map qualified as Map
-import Miso.DSL hiding (call, new, (!!))
+import Miso.DSL (syncCallback1)
 import Miso.FFI (now)
-import Miso.String (MisoString, fromMisoString)
 import Mparkour.Bindings
-import Mparkour.Sim (Action (..), EventKind (..))
-import Text.Read (readMaybe)
+import Mparkour.Sim (Action (..))
 import Web
 
 data RawKind
-  = RawEvent EventKind
-  | -- | Pressed for one tick.
-    Tapped Action
-  | Restarted
-  | WaysToggled
-  | WayPicked
+  = -- | Looked somewhere else.
+    Looked
+  | -- | A command's binding or touch button went down or up.
+    Commanded Command Bool
   | LockChanged Bool
   | -- | The keys pressed after 'captureKeys'; none when cancelled with Escape.
     Captured Chord
   deriving stock (Eq, Show)
 
 -- | An input event: time (ms, the page's clock), what happened, and the look direction.
-data Raw = Raw
-  { rawTime :: Double
-  , rawKind :: RawKind
-  , rawYaw :: Double
-  , rawPitch :: Double
-  }
+data Raw = Raw {rawTime :: Double, rawKind :: RawKind, rawYaw :: Double, rawPitch :: Double}
   deriving stock (Eq, Show)
 
 -- | The browser's listeners put each event in here, with the pure functions below.
@@ -56,7 +31,7 @@ newtype Input = Input (IORef State)
 data State = State
   { queue :: [Raw]
   -- ^ Newest first.
-  , look :: (Double, Double)
+  , looking :: (Double, Double)
   -- ^ Yaw and pitch.
   , sensitivity :: Double
   -- ^ Radians per pixel of mouse movement.
@@ -85,24 +60,16 @@ data Mode
 push :: Double -> RawKind -> State -> State
 push t kind s = s{queue = Raw t kind yaw pitch : s.queue}
   where
-    (yaw, pitch) = s.look
+    (yaw, pitch) = s.looking
 
--- | A command's binding or touch button goes down or up.
+-- | A command's binding or touch button goes down or up. A jump that is held already can't be tapped.
 command :: Double -> Bool -> Command -> State -> State
-command t pressed = \case
-  Act a -> push t (RawEvent ((if pressed then Press else Release) a))
-  TapJump -> \s -> if Act Jump `elem` heldCommands s.bindings s.down then s else once (Tapped Jump) s
-  BackToCheckpoint -> once (RawEvent Respawn)
-  RestartRun -> once Restarted
-  SkipBack -> once (RawEvent (Skip (-1)))
-  SkipForward -> once (RawEvent (Skip 1))
-  ShowWays -> once WaysToggled
-  NextWay -> once WayPicked
-  where
-    once kind = if pressed then push t kind else id
+command t pressed c s
+  | c == TapJump && Act Jump `elem` heldCommands s.bindings s.down = s
+  | otherwise = push t (Commanded c pressed) s
 
-commands :: Double -> Bool -> [Command] -> State -> State
-commands t pressed cs s = foldl' (flip (command t pressed)) s cs
+commandsGo :: Double -> Bool -> [Command] -> State -> State
+commandsGo t pressed cs s = foldl' (flip (command t pressed)) s cs
 
 setPlaying :: Double -> Bool -> State -> State
 setPlaying t on s = push t (LockChanged on) s{mode = if on then Playing else InMenu, down = [], steering = []}
@@ -118,8 +85,8 @@ keyChanged t pressed isRepeat key s = case s.mode of
     | otherwise -> s{down = after}
   Playing
     | isRepeat -> s
-    | pressed -> commands t True (held after \\ held s.down) s{down = after}
-    | otherwise -> commands t False (held s.down \\ held after) s{down = after}
+    | pressed -> commandsGo t True (held after \\ held s.down) s{down = after}
+    | otherwise -> commandsGo t False (held s.down \\ held after) s{down = after}
   where
     after = delete key s.down <> [key | pressed]
     held = heldCommands s.bindings
@@ -132,18 +99,14 @@ claims s key = s.mode == Capturing || s.mode == Playing && any (elem key . snd) 
 
 -- | The mouse or a finger moved by so many pixels.
 turn :: Double -> Double -> Double -> State -> State
-turn t dx dy s = push t (RawEvent Look) s{look = turned, queue = earlier}
+turn t dx dy s = push t Looked s{looking = turned, queue = earlier}
   where
-    (yaw, pitch) = s.look
-    turned = (wrap (yaw - dx * s.sensitivity), max (-limit) (min limit (pitch - dy * s.sensitivity)))
+    (yaw, pitch) = s.looking
+    turned = (wrapped (yaw - dx * s.sensitivity), max (-limit) (min limit (pitch - dy * s.sensitivity)))
     limit = 89 * pi / 180
-    wrap a
-      | a > pi = a - 2 * pi
-      | a < -pi = a + 2 * pi
-      | otherwise = a
     -- Of consecutive look changes only the last one counts.
     earlier = case s.queue of
-      Raw{rawKind = RawEvent Look} : rest -> rest
+      Raw{rawKind = Looked} : rest -> rest
       queue -> queue
 
 -- | A finger moved. A thumb has less room than a mouse.
@@ -154,7 +117,7 @@ drag t finger at@(x, y) s = case Map.lookup finger s.fingers of
 
 -- | The joystick goes in these directions.
 steer :: Double -> [Action] -> State -> State
-steer t going s = commands t True (map Act (going \\ s.steering)) (commands t False (map Act (s.steering \\ going)) s){steering = going}
+steer t going s = commandsGo t True (map Act (going \\ s.steering)) (commandsGo t False (map Act (s.steering \\ going)) s){steering = going}
 
 -- | Playing by touch. A touch sends mouse events too, which don't count then.
 byTouch :: State -> Bool
@@ -164,7 +127,7 @@ byTouch s = s.mode == Playing && s.touch
 
 install :: IO Input
 install = do
-  ref <- newIORef State{queue = [], look = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, down = [], touch = False, fingers = Map.empty, steering = []}
+  ref <- newIORef State{queue = [], looking = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, down = [], touch = False, fingers = Map.empty, steering = []}
   window <- jsg "window"
   document <- jsg "document"
   let
@@ -267,7 +230,7 @@ drain (Input ref) t = atomicModifyIORef' ref $ \s ->
   let (later, ready) = partition ((> t) . (.rawTime)) s.queue in (s{queue = later}, reverse ready)
 
 currentLook :: Input -> IO (Double, Double)
-currentLook (Input ref) = (.look) <$> readIORef ref
+currentLook (Input ref) = (.looking) <$> readIORef ref
 
 -- | Sets the mouse sensitivity (radians per pixel) and the bindings.
 configure :: Input -> Double -> Bindings -> IO ()

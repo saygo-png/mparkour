@@ -5,15 +5,9 @@
 -- Quake and Valve 220 faces both work.
 module Mparkour.MapFile (parseMap) where
 
-import Control.Monad (forM, forM_, guard)
-import Data.Char (isSpace, toLower)
-import Data.Ix (range)
-import Data.List (elemIndex, find, isPrefixOf, isSuffixOf, sortOn)
-import Data.Maybe (fromMaybe, listToMaybe)
-import Mparkour.Geometry
+import Data.List (elemIndex)
 import Mparkour.Level
-import Mparkour.Math
-import Text.Read (readMaybe)
+import Mparkour.Prelude
 
 -- | Reads a map, or says what is wrong and on which line.
 parseMap :: String -> Either String Level
@@ -91,7 +85,7 @@ toLevel es = do
     check e (textOf "classname" e `elem` ["trigger_kill", "checkpoint", "crystal", "orb_refresh", "orb_required"] ++ groups) $
       "unknown entity " <> show (textOf "classname" e) <> " (editor/mparkour/mparkour.fgd lists the ones the game knows)"
 
-  difficulty <- optional world "difficulty" $ \s -> find ((== map toLower s) . map toLower . difficultyName) (range (minBound, maxBound))
+  difficulty <- optional world "difficulty" $ \s -> find ((== map toLower s) . map toLower . difficultyName) every
   solids <- traverse solid (concatMap (.blocks) (named groups))
   killZones <- traverse solid (concatMap (.blocks) (named ["trigger_kill"]))
 
@@ -116,28 +110,18 @@ toLevel es = do
     let required = textOf "classname" e == "orb_required"
     check e (not required || section + 1 < length checkpoints) "this orb_required is in the last section, so there is no checkpoint for it to open"
     pure (Orb centre radius (if required then RequiredFor (section + 1) else Refresh) section)
-  crystals <- forM (named ["crystal"]) $ \e -> do
+  crystalsBy <- forM (named ["crystal"]) $ \e -> do
     pos <- maybe (Left (at e.line "this crystal needs an origin")) Right =<< optional e "origin" (position . words)
     turn <- Turn <$> sectionOf e <*> (fromMaybe 0 <$> optional e "orbs" readMaybe)
     check e (turn.turnOrbs >= 0) "crystal's orbs can't be negative"
     pure (Crystal pos turn, e)
   -- The crystal can't be in two places at once.
-  distinct [(c.crystalTurn, e) | (c, e) <- crystals] $ \other ->
+  distinct [(c.crystalTurn, e) | (c, e) <- crystalsBy] $ \other ->
     "the crystal on line " <> show other <> " is in the same section with the same orbs, and only one can be active at a time"
 
   check world (not (null checkpoints)) "the map has no checkpoint"
-  Right
-    Level
-      { levelName = fromMaybe "Untitled" (lookup "name" world.keys)
-      , description = textOf "description" world
-      , difficulty
-      , solids
-      , crystals = map fst crystals
-      , checkpoints
-      , orbs
-      , killZones
-      , gaCurve = defaultGaCurve
-      }
+  let crystals = map fst crystalsBy
+  Right emptyLevel{levelName = fromMaybe "Untitled" (lookup "name" world.keys), description = textOf "description" world, difficulty, solids, crystals, checkpoints, orbs, killZones}
   where
     groups = ["worldspawn", "func_group", "func_detail"]
     named names = filter ((`elem` names) . textOf "classname") es

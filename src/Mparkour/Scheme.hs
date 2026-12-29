@@ -1,21 +1,8 @@
 -- | Colorschemes: the colours of everything on the screen.
-module Mparkour.Scheme (
-  Scheme,
-  Role (..),
-  Colour,
-  roles,
-  builtIn,
-  defaultScheme,
-  colourOf,
-  blend,
-  channels,
-  toHex,
-) where
+module Mparkour.Scheme where
 
 import Data.Bits (shiftR, (.&.))
-import Data.Ix (Ix, range)
-import Data.Maybe (fromMaybe)
-import Text.Printf (printf)
+import Mparkour.Prelude
 
 type Scheme = [(Role, Colour)]
 
@@ -30,7 +17,7 @@ data Role = Bg | Bg1 | Bg2 | Bg3 | Gray | Fg4 | Fg | Red | Orange | Yellow | Gre
 roles :: [(Role, String)]
 roles =
   zip
-    (range (minBound, maxBound))
+    every
     ["Background", "Grid, buttons", "Grid, wide", "Borders", "Inactive", "Faint text", "Text, stars", "Kill zones", "GA charge", "Crystal, beam", "Next checkpoint", "Checkpoint after next", "Refresh orb", "Required orb", "Slippery", "Wand"]
 
 -- | The schemes that come with the game, by name.
@@ -42,7 +29,7 @@ builtIn =
   , ("Monokai", scheme [0x272822, 0x383830, 0x49483e, 0x75715e, 0x75715e, 0xa59f85, 0xf8f8f2, 0xf92672, 0xfd971f, 0xe6db74, 0xa6e22e, 0xa1efe4, 0x66d9ef, 0xae81ff, 0x336d78, 0xcc6633])
   ]
   where
-    scheme = zip (range (minBound, maxBound))
+    scheme = zip every
 
 defaultScheme :: String
 defaultScheme = "Everforest"
@@ -52,15 +39,14 @@ colourOf scheme role = fromMaybe 0 (lookup role scheme)
 
 -- | A colour this far (0 to 1) from the first to the second. Below 0, it goes away from the second.
 blend :: Double -> Colour -> Colour -> Colour
-blend t a b = (mix r1 r2 * 256 + mix g1 g2) * 256 + mix b1 b2
+blend t a b = (byte mixed.x * 256 + byte mixed.y) * 256 + byte mixed.z
   where
-    (r1, g1, b1) = channels a
-    (r2, g2, b2) = channels b
-    mix x y = max 0 (min 255 (round ((1 - t) * x + t * y)))
+    mixed = (1 - t) *^ channels a + t *^ channels b
+    byte x = max 0 (min 255 (round x))
 
 -- | Red, green and blue, from 0 to 255.
-channels :: Colour -> (Double, Double, Double)
-channels c = (channel 16, channel 8, channel 0)
+channels :: Colour -> Vec
+channels c = V3 (channel 16) (channel 8) (channel 0)
   where
     channel s = fromIntegral (c `shiftR` s .&. 255)
 

@@ -5,36 +5,31 @@
 module Mparkour.Steer (lift, Room (..), Launches (room), launchesFor, easily, superjumpWorks) where
 
 import Control.Monad ((>=>))
-import Data.Containers.ListUtils (nubOrd)
 import Data.List (transpose)
-import Data.Maybe (maybeToList)
 import Data.Set qualified as Set
-import Foreign
+import Foreign hiding (void)
 import Foreign.C.Types
 import Mparkour.Clearance (Block (..))
-import Mparkour.Config
-import Mparkour.Geometry (Poly (..))
-import Mparkour.Infinite (cuboid)
 import Mparkour.Level
-import Mparkour.Math
-import Mparkour.Reach (Obstacle (..), margin, obstacle)
+import Mparkour.Prelude
 import Mparkour.Sim
+import Mparkour.Track hiding (begun)
 import Mparkour.Ways
 import System.IO.Unsafe (unsafePerformIO)
 
 type Floats = Ptr Float
 
-foreign import ccall unsafe "steer_maps"
-  steerMaps :: Floats -> Floats -> Floats -> Floats -> IO (Ptr Maps)
+foreign import ccall unsafe "steer_map"
+  steerMap :: Floats -> Floats -> Floats -> Floats -> IO (Ptr Map)
 
 foreign import ccall unsafe "&steer_free"
-  steerFree :: FinalizerPtr Maps
+  steerFree :: FinalizerPtr Map
 
 foreign import ccall unsafe "steer_search"
-  steerSearch :: Ptr Maps -> Floats -> Floats -> CInt -> CInt -> CInt -> CInt -> IO CInt
+  steerSearch :: Ptr Map -> Floats -> Floats -> CInt -> CInt -> CInt -> CInt -> IO CInt
 
--- | The bitmaps of a section in cbits/steer.c.
-data Maps
+-- | A section in cbits/steer.c.
+data Map
 
 -- | How much room there is for the player: in how many ticks in a row they can launch, and how far
 -- off the aim can be to each side.
@@ -110,8 +105,8 @@ bendsOf level crystal = map (foldl' max 0) (transpose [zipWith (\p q -> norm (ho
   where
     from vel = gaFrom level (standingAt level 0){vel} crystal (Start 0 0)
 
-mapsOf :: Level -> [Obstacle] -> Vec -> Launches -> ForeignPtr Maps
-mapsOf level solids crystal l = unsafePerformIO $ withForeignPtr tables $ \t -> withForeignPtr (floats world) $ \w -> withForeignPtr (floats blocks) $ \b -> withForeignPtr (floats heights) $ steerMaps t w b >=> newForeignPtr steerFree
+mapOf :: Level -> [Obstacle] -> Vec -> Launches -> ForeignPtr Map
+mapOf level solids crystal l = unsafePerformIO $ withForeignPtr tables $ \t -> withForeignPtr (floats world) $ \w -> withForeignPtr (floats blocks) $ \b -> withForeignPtr (floats heights) $ steerMap t w b >=> newForeignPtr steerFree
   where
     world =
       [gravity, tickDt, jumpVelocity - gravity * tickDt / 2, runSpeed, airAccel, boostTime, playerRadius]
@@ -145,7 +140,7 @@ easily way l level solids crystal =
   ]
   where
     looks = [[(b, after) | after <- reverse (takeWhile (<= b.ticks) [l.room.window, 2 * l.room.window ..])] | s <- starts, let b = begun level crystal bends s]
-    maps = mapsOf level solids crystal l
+    maps = mapOf level solids crystal l
     bends = bendsOf level crystal
     -- Neighbours are much alike, so they aren't looked at in a row.
     apart = max 3 l.room.window
@@ -158,7 +153,7 @@ easily way l level solids crystal =
 
 -- | Whether a player who steers could get through with a superjump after so many ticks of a GA.
 superjumpWorks :: Launches -> Level -> [Obstacle] -> Vec -> Start -> Int -> Bool
-superjumpWorks l level solids crystal s after = unsafePerformIO (searching l (mapsOf level solids crystal l) (begun level crystal (bendsOf level crystal) s) (\m v p n -> steerSearch m v p n 1 (fromIntegral after) 0))
+superjumpWorks l level solids crystal s after = unsafePerformIO (searching l (mapOf level solids crystal l) (begun level crystal (bendsOf level crystal) s) (\m v p n -> steerSearch m v p n 1 (fromIntegral after) 0))
 
-searching :: Launches -> ForeignPtr Maps -> Begun -> (Ptr Maps -> Floats -> Floats -> CInt -> IO CInt) -> IO Bool
+searching :: Launches -> ForeignPtr Map -> Begun -> (Ptr Map -> Floats -> Floats -> CInt -> IO CInt) -> IO Bool
 searching l maps b f = withForeignPtr maps $ \m -> withForeignPtr l.speeds $ \s -> withForeignPtr b.pulls $ \p -> (/= 0) <$> f m s p (fromIntegral b.ticks)

@@ -1,41 +1,16 @@
 -- | Exact geometry of convex polyhedra. The renderer draws the same polygons that collide.
-module Mparkour.Geometry (
-  -- * Polyhedra
-  Poly,
-  polyFaces,
-  polyMin,
-  polyMax,
-  Plane (..),
-  brushPoly,
+module Mparkour.Geometry where
 
-  -- * Queries
-  distanceTo,
-  Capsule (..),
-  capsuleContact,
-  capsuleOverlapsSphere,
-  segmentHitsPoly,
-  topAt,
-) where
-
-import Data.List (nubBy, sortOn, tails)
-import Mparkour.Math
+import Data.List (nubBy)
+import Mparkour.Prelude
 
 -- | A plane bounding a brush: outward unit normal and offset (@n . p <= offset@ inside).
 data Plane = Plane Vec Double
 
 -- | One face: outward unit normal, plane offset, and corners (counter-clockwise from outside).
-data Face = Face
-  { fNormal :: Vec
-  , fOffset :: Double
-  , fVerts :: [Vec]
-  , fEdges :: [(Vec, Vec)]
-  }
+data Face = Face {fNormal :: Vec, fOffset :: Double, fVerts :: [Vec], fEdges :: [(Vec, Vec)]}
 
-data Poly = Poly
-  { pFaces :: [Face]
-  , polyMin :: Vec
-  , polyMax :: Vec
-  }
+data Poly = Poly {pFaces :: [Face], polyMin :: Vec, polyMax :: Vec}
 
 polyFaces :: Poly -> [[Vec]]
 polyFaces = map (.fVerts) . (.pFaces)
@@ -43,13 +18,7 @@ polyFaces = map (.fVerts) . (.pFaces)
 -- | The polyhedron inside the planes, if they close a solid. Redundant planes are dropped.
 brushPoly :: [Plane] -> Maybe Poly
 brushPoly planes
-  | length faces >= 4 =
-      Just
-        Poly
-          { pFaces = faces
-          , polyMin = foldl' vmin infinite corners
-          , polyMax = foldl' vmax (-infinite) corners
-          }
+  | length faces >= 4 = Just Poly{pFaces = faces, polyMin = foldl' vmin infinite corners, polyMax = foldl' vmax (-infinite) corners}
   | otherwise = Nothing
   where
     faces =
@@ -71,20 +40,16 @@ brushPoly planes
         , Just v <- [meet a b c]
         , all (\(Plane n d) -> dot n v - d < eps) planes
         ]
-
--- | The corners of a face in order, counter-clockwise about its normal.
-around :: Vec -> [Vec] -> [Vec]
-around n vs = sortOn (\v -> atan2 (dot (v - middle) (cross n right)) (dot (v - middle) right)) vs
-  where
-    middle = sum vs ^/ fromIntegral (length vs)
-    right = normalize (sum (take 1 vs) - middle)
-
-meet :: Plane -> Plane -> Plane -> Maybe Vec
-meet (Plane n1 d1) (Plane n2 d2) (Plane n3 d3)
-  | abs det < 1e-9 = Nothing
-  | otherwise = Just ((d1 *^ cross n2 n3 + d2 *^ cross n3 n1 + d3 *^ cross n1 n2) ^/ det)
-  where
-    det = dot n1 (cross n2 n3)
+    -- In order, counter-clockwise about a normal.
+    around n vs = sortOn (\v -> atan2 (dot (v - middle) (cross n right)) (dot (v - middle) right)) vs
+      where
+        middle = sum vs ^/ fromIntegral (length vs)
+        right = normalize (sum (take 1 vs) - middle)
+    meet (Plane n1 d1) (Plane n2 d2) (Plane n3 d3)
+      | abs det < 1e-9 = Nothing
+      | otherwise = Just ((d1 *^ cross n2 n3 + d2 *^ cross n3 n1 + d3 *^ cross n1 n2) ^/ det)
+      where
+        det = dot n1 (cross n2 n3)
 
 closestOnSegment :: Vec -> Vec -> Vec -> Vec
 closestOnSegment a b p
@@ -193,16 +158,8 @@ segmentHitsPoly a b poly
 
 -- | How high the polyhedron's top is above this x and z, and the way it faces there.
 topAt :: Double -> Double -> Poly -> Maybe (Double, Vec)
-topAt x z poly
-  | x < poly.polyMin.x || x > poly.polyMax.x || z < poly.polyMin.z || z > poly.polyMax.z = Nothing
-  | otherwise = go (1 / 0) up (-(1 / 0)) poly.pFaces
-  where
-    go top facing bottom [] = if bottom <= top then Just (top, facing) else Nothing
-    go top facing bottom (f : fs)
-      | f.fNormal.y > 1e-6 = if height < top then go height f.fNormal bottom fs else go top facing bottom fs
-      | f.fNormal.y < -1e-6 = go top facing (max bottom height) fs
-      | room < 0 = Nothing
-      | otherwise = go top facing bottom fs
-      where
-        room = f.fOffset - f.fNormal.x * x - f.fNormal.z * z
-        height = room / f.fNormal.y
+topAt x z poly = do
+  guard (x >= poly.polyMin.x && x <= poly.polyMax.x && z >= poly.polyMin.z && z <= poly.polyMax.z)
+  let height f = (f.fOffset - f.fNormal.x * x - f.fNormal.z * z) / f.fNormal.y
+  top <- listToMaybe (sortOn fst [(height f, f.fNormal) | f <- poly.pFaces, f.fNormal.y > 1e-6])
+  top <$ guard (and [height f <= fst top | f <- poly.pFaces, f.fNormal.y < -1e-6])

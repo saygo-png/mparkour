@@ -2,29 +2,14 @@
 --
 -- It answers with formulas for whole flights instead of sim ticks. What it says can be done,
 -- can be done in the sim. It may miss a way that needs steering, a bhop or a wall.
-module Mparkour.Reach (
-  Section (..),
-  Launch (..),
-  Move (..),
-  Slack (..),
-  Obstacle (..),
-  obstacle,
-  margin,
-  solve,
-  forgiving,
-  offBy,
-  script,
-) where
+module Mparkour.Reach (Section (..), Launch (..), Move (..), Slack (..), solve, forgiving, offBy, script) where
 
-import Control.Monad (guard)
-import Data.List (find, mapAccumL)
-import Data.Maybe (isJust)
+import Data.List (mapAccumL)
 import Mparkour.Clearance
-import Mparkour.Config
-import Mparkour.Geometry
 import Mparkour.Level
-import Mparkour.Math
-import Mparkour.Sim (Action (..), Event (..), EventKind (..), arrivalSpeed, chargeOf, dirOf, launchVelocity, stopFrom)
+import Mparkour.Prelude
+import Mparkour.Sim (Action (..), Event (..), EventKind (..), arrivalSpeed, chargeOf, launchVelocity, stopFrom)
+import Mparkour.Track
 
 -- | The way from one checkpoint to the next.
 data Section = Section
@@ -74,9 +59,6 @@ solve solids slack section
       , let launch = Launch{after, yaw = yawTo (section.to.cpCentre - feet), move}
       , forgiving [] slack section launch
       ]
-
-yawTo :: Vec -> Double
-yawTo v = atan2 (-v.x) (-v.z)
 
 -- | Whether a launch works, also when it is off by the slack.
 forgiving :: [Obstacle] -> Slack -> Section -> Launch -> Bool
@@ -247,31 +229,6 @@ fallTime :: Double -> Double
 fallTime high = (acosh (cosh began * exp (gravity * max 0 high / (fallSpeed * fallSpeed))) - began) * fallSpeed / gravity
   where
     began = atanh (glideFallSpeed / fallSpeed)
-
--- | How far the checker keeps the player away from solids and from a checkpoint's edge.
-margin :: Double
-margin = 0.25
-
--- | A solid, and what the checker needs to know about it: its heights, and which way its
--- sides face with how far out they are. It is grown by the player's size, so that they are
--- a point, their feet. Slanted sides count as upright ones, out where they reach furthest.
-data Obstacle = Obstacle {poly :: Poly, block :: Block, faces :: [(Vec, Double)]}
-
-obstacle :: Poly -> Obstacle
-obstacle poly =
-  Obstacle
-    { poly
-    , block = Block{bottom = poly.polyMin.y - standHeight - margin, top = poly.polyMax.y}
-    , faces =
-        [ (out, foldr (max . dot out) (dot out a) corners + playerRadius + margin)
-        | a : b : c : _ <- polyFaces poly
-        , let n = horizontal (cross (b - a) (c - a))
-        , norm n > 1e-6
-        , let out = normalize n
-        ]
-    }
-  where
-    corners = concat (polyFaces poly)
 
 -- | Whether a player whose feet follow a path touches no part of a solid.
 misses :: Path -> Obstacle -> Bool

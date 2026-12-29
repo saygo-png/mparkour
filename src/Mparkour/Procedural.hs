@@ -1,36 +1,23 @@
 -- | Procedural maps: courses of random sections as the player wants them. Each section is of another
 -- kind than the one before ("Mparkour.Section"). One is thrown away when its way allows more than it
 -- should, or when a player who steers has an easier one ("Mparkour.Steer").
-module Mparkour.Procedural (
-  Recipe (..),
-  defaultRecipe,
-  Tech (..),
-  techName,
-  marginsOf,
-  Kind (..),
-  Making (..),
-  Stage (..),
-  buildMap,
-  portionOf,
-  sectionsOf,
-) where
+module Mparkour.Procedural (module Mparkour.Recipe, module Mparkour.Procedural, Kind (..), Stage (..)) where
 
 import Control.Monad.State.Strict (evalStateT)
-import Data.List (scanl', sortOn)
-import Mparkour.Infinite (Infinite (..), newInfinite, pave)
+import Data.List (scanl')
 import Mparkour.Level
-import Mparkour.Math
-import Mparkour.Reach (Obstacle (..))
+import Mparkour.Prelude
 import Mparkour.Recipe
 import Mparkour.Scenery (splits)
 import Mparkour.Section
 import Mparkour.Steer
+import Mparkour.Track
 import Mparkour.Ways
 import System.Random (mkStdGen, randoms, splitGen)
 
 -- | A map in the making.
 data Making = Making
-  { soFar :: Infinite
+  { soFar :: Track
   -- ^ Its level so far, and the ground.
   , made :: [Stage]
   -- ^ Its sections, newest first.
@@ -42,20 +29,8 @@ data Making = Making
 buildMap :: GaCurve -> Recipe -> [Making]
 buildMap curve recipe = scanl' (\m -> maybe m{steps = m.steps + 1} (`add` m)) opening (sectionsOf curve recipe)
   where
-    opening = Making{soFar = blank{level = blank.level{levelName = "Procedural map", checkpoints = [startOf (siteAt curve recipe [] 1)], gaCurve = curve}}, made = [], steps = 0}
-    blank = newInfinite 0 (mkStdGen 0)
-
-add :: Stage -> Making -> Making
-add s m = Making{soFar = pave s.to.cpCentre m.soFar{level = longer}, made = s : m.made, steps = 0}
-  where
-    l = m.soFar.level
-    longer =
-      l
-        { solids = l.solids ++ map (Solid Ground . (.poly)) (s.platform ++ s.blocks)
-        , killZones = l.killZones ++ map (Solid Ground) s.red
-        , crystals = l.crystals ++ [Crystal s.crystal (Turn (length l.checkpoints - 1) 0)]
-        , checkpoints = l.checkpoints ++ [s.to]
-        }
+    opening = Making{soFar = begun (startOf (siteAt curve recipe [] 1)) emptyLevel{levelName = "Procedural map", gaCurve = curve}, made = [], steps = 0}
+    add s m = Making{soFar = extended (s.platform ++ s.blocks) s.red s.crystal s.to m.soFar, made = s : m.made, steps = 0}
 
 -- | How much of a map is there, up to 1. Nobody knows how many tries a section takes, so within
 -- one this only gets closer and closer to all of it. Most take about 200 steps.

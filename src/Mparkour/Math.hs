@@ -1,35 +1,5 @@
 -- | Vectors and unit quaternions (three.js conventions).
-module Mparkour.Math (
-  -- * Scalars
-  lerp,
-  clamp01,
-
-  -- * Vectors
-  Vec (..),
-  up,
-  withY,
-  horizontal,
-  vmin,
-  vmax,
-  dot,
-  cross,
-  norm,
-  normalize,
-  normOr,
-  (*^),
-  (^*),
-  (^/),
-
-  -- * Rotations
-  Quaternion (..),
-  axisAngle,
-  look,
-  rotate,
-  conjugate,
-  fromUnitVectors,
-  aiming,
-  between,
-) where
+module Mparkour.Math where
 
 import GHC.Records (HasField (..))
 
@@ -93,13 +63,10 @@ normOr fallback v
   where
     m = norm v
 
-infixl 7 *^, ^*, ^/
+infixl 7 *^, ^/
 
 (*^) :: Double -> Vec -> Vec
 k *^ V3 x y z = V3 (k * x) (k * y) (k * z)
-
-(^*) :: Vec -> Double -> Vec
-V3 x y z ^* k = V3 (x * k) (y * k) (z * k)
 
 (^/) :: Vec -> Double -> Vec
 V3 x y z ^/ k = V3 (x / k) (y / k) (z / k)
@@ -119,6 +86,14 @@ instance Monoid Quaternion where
 -- | A rotation by an angle (radians) about a unit axis.
 axisAngle :: Vec -> Double -> Quaternion
 axisAngle axis a = Quaternion (cos (a / 2)) (sin (a / 2) *^ axis)
+
+-- | The direction of a yaw and a pitch, in radians.
+dirOf :: Double -> Double -> Vec
+dirOf yaw pitch = V3 (-(sin yaw * cos pitch)) (sin pitch) (-(cos yaw * cos pitch))
+
+-- | The yaw of a direction.
+yawTo :: Vec -> Double
+yawTo v = atan2 (-v.x) (-v.z)
 
 -- | The camera's rotation for a yaw and pitch (three.js order @YXZ@).
 look :: Double -> Double -> Quaternion
@@ -152,15 +127,15 @@ aiming point along from target = fromUnitVectors (rotate from (normOr up hit)) (
 
 -- | A rotation some of the way (0 to 1) from one to another, the short way round.
 between :: Quaternion -> Quaternion -> Double -> Quaternion
-between a@(Quaternion aw av) b t = unit (Quaternion ((1 - t) * aw + bw) ((1 - t) *^ av + bv))
+between (Quaternion aw a) (Quaternion bw b) t = unit (Quaternion ((1 - t) * aw + k * bw) ((1 - t) *^ a + k *^ b))
   where
-    Quaternion bw bv = scale (if qdot a b < 0 then -t else t) b
-
-scale :: Double -> Quaternion -> Quaternion
-scale k (Quaternion w v) = Quaternion (k * w) (k *^ v)
-
-qdot :: Quaternion -> Quaternion -> Double
-qdot (Quaternion aw a) (Quaternion bw b) = aw * bw + dot a b
+    k = if aw * bw + dot a b < 0 then -t else t
 
 unit :: Quaternion -> Quaternion
-unit q = scale (1 / sqrt (qdot q q)) q
+unit (Quaternion w v) = Quaternion (k * w) (k *^ v)
+  where
+    k = 1 / sqrt (w * w + dot v v)
+
+-- | An angle from -pi to pi.
+wrapped :: Double -> Double
+wrapped angle = atan2 (sin angle) (cos angle)

@@ -1,28 +1,10 @@
 -- | What a procedural map should be like, and what its difficulty means.
-module Mparkour.Recipe (
-  Recipe (..),
-  defaultRecipe,
-  Tech (..),
-  techName,
-  climbs,
-  hardnessIn,
-  marginsOf,
-  harder,
-  steady,
-  tooFar,
-  slackAt,
-  aimAt,
-  roomAt,
-  circle,
-) where
+module Mparkour.Recipe where
 
-import Data.Ix (Ix, range)
-import Data.Set (Set)
 import Data.Set qualified as Set
-import Mparkour.Config
 import Mparkour.Level
-import Mparkour.Math
-import Mparkour.Reach (margin)
+import Mparkour.Prelude
+import Mparkour.Track
 import Mparkour.Ways
 
 -- | What a map should be like. The same recipe always gives the same map.
@@ -44,7 +26,7 @@ data Recipe = Recipe
   deriving stock (Show, Read, Eq)
 
 defaultRecipe :: Recipe
-defaultRecipe = Recipe{mapNumber = 1, sections = 8, easiest = 1, hardest = 8, turns = 1, heights = 1, obstacles = 1, allowed = Set.fromList (range (minBound, maxBound))}
+defaultRecipe = Recipe{mapNumber = 1, sections = 8, easiest = 1, hardest = 8, turns = 1, heights = 1, obstacles = 1, allowed = Set.fromList every}
 
 data Tech = Slingshot | SlingDown | SuperJump | CancelGa | CrouchGa | ReverseCrouchGa | BunnyHop
   deriving stock (Show, Read, Eq, Ord, Ix, Bounded)
@@ -76,7 +58,7 @@ hardnessIn recipe = (if climbs recipe then id else min 0.5) . hardnessOf
 -- | What a difficulty means in a recipe: for about how many milliseconds a launch works, and how many meters
 -- wide the checkpoint is.
 marginsOf :: Recipe -> Double -> (Double, Double)
-marginsOf recipe difficulty = (fromIntegral (2 * tooFar 1 h - 1) * tickMs, 2 * (circle h 0).cpRadius)
+marginsOf recipe difficulty = (fromIntegral (2 * tooFar 1 h - 1) * tickMs, 2 * (circleAt h 0).cpRadius)
   where
     h = hardnessIn recipe difficulty
 
@@ -104,6 +86,3 @@ aimAt h = max 1 (3 * 0.6 ** h) * pi / 180
 -- | How far the way through a section stays away from solids.
 roomAt :: Double -> Double
 roomAt = harder margin 0.15 0.05
-
-circle :: Double -> Vec -> Checkpoint
-circle h at = Checkpoint{cpCentre = at, cpRadius = if h < 1 then lerp 3.5 2 h else max 0.9 (2 * 0.8 ** (h - 1)), cpGa = Uses 1, cpHint = ""}

@@ -1,25 +1,18 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | Rooms: sends the run here to the others in the room, and hears of theirs. The connection is made
 -- in web/index.html, with trystero.
 module Net (Sent, notYet, join, tell) where
 
-import Control.Monad (forM_, when, (>=>))
+import Control.Monad ((>=>))
 import Data.Foldable (toList)
-import Data.IORef
-import Data.Ix (range)
-import Data.List (elemIndex, (!?))
+import Data.List (elemIndex)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
 import Data.Sequence qualified as Seq
-import Miso.DSL (asyncCallback, asyncCallback1, asyncCallback2, fromJSValUnchecked, jsg)
+import Miso.DSL (asyncCallback, asyncCallback1, asyncCallback2)
 import Miso.JSON (decode, encode)
-import Miso.String (MisoString, fromMisoString, ms)
 import Model
 import Mparkour.Ghosts
 import Mparkour.Sim (Event (..), EventKind (..))
 import Storage (Options (..))
-import Text.Read (readMaybe)
 import Web
 
 -- | The name and the number of the run that the others know, and how many of its ticks.
@@ -34,7 +27,7 @@ type Message = (String, Maybe String, [[(Int, Double, Double)]])
 
 -- | An input's kind is sent as its place in here.
 kinds :: [EventKind]
-kinds = [Look, Respawn, LetGoGa, Skip (-1), Skip 1] <> ([Press, Release] <*> range (minBound, maxBound))
+kinds = [Look, Respawn, LetGoGa, Skip (-1), Skip 1] <> ([Press, Release] <*> every)
 
 -- | Joins the room of a link's secret.
 join :: Sent -> ((Model -> Model) -> IO ()) -> MisoString -> IO ()

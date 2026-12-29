@@ -1,27 +1,8 @@
 -- | What a level is made of (AGENTS.md section 10).
-module Mparkour.Level (
-  Material (..),
-  Solid (..),
-  Crystal (..),
-  Turn (..),
-  Checkpoint (..),
-  GaLimit (..),
-  addUses,
-  GaCurve (..),
-  defaultGaCurve,
-  emptyLevel,
-  OrbKind (..),
-  Orb (..),
-  Level (..),
-  Difficulty (..),
-  difficultyName,
-) where
+module Mparkour.Level (module Mparkour.Level, module Mparkour.Geometry) where
 
-import Data.Char (isUpper)
-import Data.Ix (Ix)
-import Mparkour.Config
 import Mparkour.Geometry
-import Mparkour.Math
+import Mparkour.Prelude
 
 -- | The two kinds of surface. Only what you stand on matters.
 data Material
@@ -97,18 +78,7 @@ data Level = Level
 
 -- | One with nothing in it.
 emptyLevel :: Level
-emptyLevel =
-  Level
-    { levelName = ""
-    , description = ""
-    , difficulty = Nothing
-    , solids = []
-    , crystals = []
-    , checkpoints = []
-    , orbs = []
-    , killZones = []
-    , gaCurve = defaultGaCurve
-    }
+emptyLevel = Level{levelName = "", description = "", difficulty = Nothing, solids = [], crystals = [], checkpoints = [], orbs = [], killZones = [], gaCurve = defaultGaCurve}
 
 -- | The Mercy parkour community's scale (https://mercyparkour.codes/extras).
 data Difficulty
