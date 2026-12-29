@@ -269,7 +269,7 @@ async function runRemembered(page) {
 }
 
 /* Makes a procedural map, plays it and walks out of the checkpoint; true if the
-clock only runs from then on, the way to the next checkpoint is there at once, and walking out only
+mouse is free until a click starts it, the clock only runs from then on, the way to the next checkpoint is there at once, and walking out only
 resets the player, on the same map. */
 async function proceduralMap(page) {
   await page.click("button:text-is('Procedural')");
@@ -278,6 +278,8 @@ async function proceduralMap(page) {
   for (let i = 0; i < 100 && (await page.locator(".loading").count()) === 0; i++) await page.clock.runFor(20);
   if (!/Making the map: \d \/ 9/.test(await page.locator(".loading").textContent())) return false;
   for (let i = 0; i < 600 && (await page.locator(".loading").count()) > 0; i++) await page.clock.runFor(100);
+  if (await page.evaluate(() => document.pointerLockElement)) return false;
+  await page.click(".invitation");
   await page.clock.runFor(500);
   const status = () => page.locator(".status").textContent();
   if (!/Checkpoint 1 \/ 9.*0:00\..*Deaths 0/.test(await status())) return false;
