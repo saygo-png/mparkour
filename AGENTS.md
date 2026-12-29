@@ -465,6 +465,8 @@ ghosts without collision, with their name, their wand moving as they see it, its
   loads the page again.
 - **No server of our own:** the browsers connect directly (WebRTC, with the library trystero). They find each other
   through public relays, which only see hashes of the secret and what is encrypted with it.
+- **TURN when a direct connection fails:** a free server of Metered then passes on what the players send, encrypted.
+  Players don't have to set anything up for it, and it must never bill us. [USER]
 - **Players send only their inputs**, and everyone else plays those in their own sim, from the start of the run. So
   changed physics only show on the cheater's own screen. [USER] In a room everyone has the default GA curve.
 - **Every course can be shared:** maps, procedural maps and infinite mode. [USER] A run says where its course comes from

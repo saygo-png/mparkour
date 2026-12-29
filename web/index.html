@@ -160,14 +160,23 @@
 
       // For app/Net.hs: connects to everyone else with the secret, through relays that only see hashes
       // of it and what is encrypted with it.
+      globalThis.tellRoom = () => {}; // Until trystero is there. Whoever joins gets everything anyway.
       globalThis.joinRoom = async (secret, onJoin, onHeard, onLeave, onTrouble) => {
         const { joinRoom } = await import("./vendor/trystero.js");
-        const room = joinRoom({ appId: "saygo-png/mparkour", password: secret, identity: "none" }, secret);
+        // Servers for when the players can't connect directly. This key is made to be public.
+        const turnConfig = await fetch("https://mparkour.metered.live/api/v1/turn/credentials?apiKey=32c3fb53376400fd953536a8640537675d25", { signal: AbortSignal.timeout(5000) })
+          .then((answer) => (answer.ok ? answer.json() : []))
+          .catch(() => []);
+        const room = joinRoom({ appId: "saygo-png/mparkour", password: secret, identity: "none", turnConfig }, secret);
         const run = room.makeAction("run");
         run.onMessage((text, { peerId }) => onHeard(peerId, text));
         room.onPeerJoin(onJoin);
         room.onPeerLeave(({ peerId }) => onLeave(peerId));
-        room.onError(() => onTrouble("Can't connect to the other players: a network doesn't allow it, or no relay is there."));
+        const troubles = {
+          "relay-failed": "Can't look for the other players: no relay answers.",
+          "peer-connect-failed": "Found another player, but a browser or a network blocks the direct connection. Another browser, or turning off a VPN, can help.",
+        };
+        room.onError(({ code, message }) => onTrouble(troubles[code] ?? `Trouble with another player: ${message}`));
         // One after another, so that they arrive in order.
         let last = Promise.resolve();
         globalThis.tellRoom = (text) => (last = last.then(() => run.send(text)).catch(console.error));

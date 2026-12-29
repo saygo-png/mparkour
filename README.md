@@ -27,7 +27,9 @@ unlimited, until you restart the run.
 
 **Playing with friends.** The Multiplayer page makes a room. Send its link to your friends, and you see each
 other as ghosts on the same map, procedural map or infinite course. Join takes you to a friend's course. The browsers
-connect directly, so everyone in a room can find out the others' IP addresses.
+connect directly, so everyone in a room can find out the others' IP addresses. Where a network blocks that, a TURN
+server of [Metered](https://www.metered.ca) passes on what they send. The key for it in `web/index.html` is made to be
+public. The free plan has 20 GB a month.
 
 **The fastest way.** `T` shows how to get to the next checkpoint: a line along the predicted flight, and
 a list of the tech combinations that work with the time each takes. `Y` switches to another one.
