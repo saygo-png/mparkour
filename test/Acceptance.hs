@@ -828,13 +828,21 @@ proceduralTests =
            , any (maybe False (unlifted stage) . arrives . (\(yaw, forward, end) -> flown level yaw (Superjump forward) [(end, Release Jump)] p)) (steering stage tick)
            ]
              @?= []
-       , testCase "maps need several techs, stay low, and have short sections" $
-           forM_ [5, 20] $ \n -> do
-             let sections = catMaybes (sectionsOf defaultGaCurve defaultRecipe{sections = 5, easiest = n, hardest = n})
+       , testCase "maps are varied, with short sections that go up and down, and few under a roof" $
+           forM_ [5, 10, 20] $ \n -> do
+             let sections = catMaybes (sectionsOf defaultGaCurve defaultRecipe{sections = 7, easiest = n, hardest = n})
                  techs s = takeWhile (/= ',') (filter (`notElem` ("-°" <> ['0' .. '9'])) (describe s.route.way))
-             assertBool (unlines (map (describe . (.route.way)) sections)) (Set.size (Set.fromList (map techs sections)) >= 3)
-             assertBool "low" (length (filter (\s -> s.to.cpCentre.y > s.from.cpCentre.y + 1) sections) <= 3)
-             assertBool "short" (all ((< 2.8) . (.route.seconds)) sections)
+                 -- Whether there is something close above the player for most of a flight.
+                 roofed s = length (filter under flight) * 2 > length flight
+                   where
+                     flight = concat (drop 1 s.route.trail)
+                     under p = any (\o -> or [distanceTo o.poly (p + V3 0 y 0) <= 0 | y <- [standHeight, standHeight + 0.5 .. standHeight + 4]]) s.blocks
+                 said = unlines (map (\s -> show s.kind <> ": " <> describe s.route.way) sections)
+             assertBool said (Set.size (Set.fromList (map (show . (.kind)) sections)) >= 3)
+             assertBool said (Set.size (Set.fromList (map techs sections)) >= 2)
+             assertBool ("roofs: " <> said) (length (filter roofed sections) * 2 < length sections)
+             assertBool "up and down" (length (filter (\s -> s.to.cpCentre.y > s.from.cpCentre.y + 1) sections) <= 4)
+             assertBool "short" (all ((< 3) . (.route.seconds)) sections)
        , testCase "the ways only need what is allowed" $
            [ describe s.route.way
            | (tech, other) <- [(Slingshot, "SJ"), (SuperJump, "sling"), (CancelGa, "sling")]

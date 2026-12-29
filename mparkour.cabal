@@ -41,7 +41,10 @@ library
     Mparkour.Math
     Mparkour.Procedural
     Mparkour.Reach
+    Mparkour.Recipe
+    Mparkour.Scenery
     Mparkour.Scheme
+    Mparkour.Section
     Mparkour.Sim
     Mparkour.Steer
     Mparkour.Ways
@@ -49,6 +52,7 @@ library
   build-depends:
     base >=4.18 && <5,
     containers >=0.6 && <0.9,
+    mtl,
     random,
 
   -- The generator of procedural maps plays a lot in the sim, so this is fast in every build.
