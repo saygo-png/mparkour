@@ -206,8 +206,8 @@ main :: IO ()
 main = do
   Render.installShaders
   params <- Web.new "URLSearchParams" [jsg "location" ! ("search" :: MisoString)]
-  asked <- fromJSValUnchecked =<< Web.call params "get" ["preview" :: MisoString]
-  maybe play preview asked
+  let param name = fromJSValUnchecked =<< Web.call params "get" [name :: MisoString]
+  maybe (play =<< param "play") preview =<< param "preview"
 
 -- | Only a picture of one of the maps, for the map selection: web/previews.mjs saves it.
 preview :: MisoString -> IO ()
@@ -240,8 +240,9 @@ overview level = (from, look (atan2 (-d.x) (-d.z)) (asin d.y))
     beside side = (start - 14 *^ along + (13 * side) *^ cross along up + 11 *^ up, start + 20 *^ along + 2 *^ up)
     clear (eye, _) = lineOfSight level eye (start + up)
 
-play :: IO ()
-play = do
+-- | The game. It opens on the menu, or on the map that the link names.
+play :: Maybe MisoString -> IO ()
+play linked = do
   input <- Input.install
   audio <- Sound.new
   phone <- flip Web.get "matches" =<< Web.call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
@@ -251,19 +252,21 @@ play = do
   moved <- newEmptyMVar
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
   canSave <- Storage.works
-  let start = (initialModel phone options seed bestScore){canSave}
+  let start = (initialModel phone options seed bestScore){canSave, page = if isJust linked then Starting else Maps Nothing}
       devices = Devices{input, audio, moved}
       page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
   startAppWithContext
     (Map.insert "input" BUBBLE defaultEvents)
     World{now = start, told = start, scene = Nothing}
-    page{Miso.subs = [browserSub devices, loadMaps]}
+    page{Miso.subs = [browserSub devices, loadMaps linked]}
 
 -- | Sends the maps as they load. The menu is there before them, so that the page loads fast.
-loadMaps :: Sub a Msg
-loadMaps sink _ = do
+loadMaps :: Maybe MisoString -> Sub a Msg
+loadMaps linked sink _ = do
   files <- filter (".map" `Miso.String.isSuffixOf`) <$> Web.filesIn "maps"
   when (null files) $ sink (Change (\m -> m{problem = Just "The maps didn't load."}))
+  let ready file = when (linked == Just file) $ sink (Change (invite file))
+  forM_ linked $ \file -> unless (file `elem` files) (ready file)
   forM_ files $ \file -> Web.background $ do
     fetched <- fetchMap file
     -- Fetched, because the single HTML file of the game has its files behind @fetch@.
@@ -280,6 +283,7 @@ loadMaps sink _ = do
       Nothing -> mapProblem file "not found"
       Just (Left err) -> mapProblem file (ms err)
       Just (Right mapLevel) -> addMap g{mapLevel}
+    ready file
     forM_ fetched $ \(source, dev) -> when dev (watchMap g source sink)
 
 -- | A map's text, and whether the server marked it as served for development.

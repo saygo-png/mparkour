@@ -4,14 +4,16 @@
 # (.github/workflows/deploy.yaml). web/previews.mjs then adds the maps' previews.
 #
 # Usage: web/build-site.sh GAME.wasm OUT
-# Needs wasm32-wasi-ghc, wasm-opt and esbuild on PATH, and THREE and
-# BROWSER_WASI_SHIM set to those npm packages (the `wasm` dev shell sets them).
+# Needs wasm32-wasi-ghc, wasm-opt and esbuild on PATH, THREE and
+# BROWSER_WASI_SHIM set to those npm packages, and ICONS to the favicons of
+# nix/icons.nix (the `wasm` dev shell sets them).
 set -euo pipefail
 wasm=$1
 out=$2
 
 mkdir -p "$out/vendor/three/addons/loaders" "$out/vendor/three/addons/utils" "$out/vendor/browser_wasi_shim"
 cp "$(dirname "$0")/index.html" "$out/index.html"
+cp "$ICONS"/* "$out"
 # Sounds and the font (credited in README.md).
 # Writable, also from the read-only Nix store: list.json is added to it.
 cp -r --no-preserve=mode "$(dirname "$0")/sounds" "$out/sounds"

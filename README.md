@@ -14,7 +14,8 @@ nix run .#dev        # in the repository: reloads the map being played when it c
 nix flake check      # the acceptance tests, the end-to-end test, hlint, stan and the proofs
 ```
 
-The menu shows the controls and changes them. Phones get a joystick and
+The menu shows the controls and changes them. A link with `?play=` and a map's file name opens that map
+instead of the menu, like `?play=test-course.map` for the tutorial. Phones get a joystick and
 buttons, and dragging on the right half of the screen looks around.
 
 You play one of the maps, or something random from the Procedural page: the infinite mode, a course that
@@ -71,7 +72,7 @@ your colorschemes.
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
 | `test/proofs/ClearanceProofs.hs` | The Liquid Haskell proof that `Clearance.hs` is right. |
 | `test/e2e/play.mjs` | The end-to-end test: the built site in headless Chromium, from Play through the course runs of `test/CourseRuns.hs`. |
-| `web/previews.mjs` | Has the game draw the picture of each map that the map selection shows, in headless Chromium, when the site is built. |
+| `web/previews.mjs` | Has the game draw the picture of each map that the map selection shows, in headless Chromium, when the site is built. The first one is also the picture that social media show with a link to the game. |
 | `web/index.html` | Loads three.js, the wand and the wasm module, then calls `start` (the game's `main`). |
 | `web/models/` | The wand, a model made in Blender (glTF binary); see its README for how to export one. |
 
@@ -187,6 +188,8 @@ derivation behind `nix build`).
   generates `ghc_wasm_jsffi.js` with GHC's post-linker (the JS half of the
   Haskell↔JS calls) and puts both next to `index.html` and the JS libraries.
   `nix/site.nix` runs it on the Nix-built game, and then `web/previews.mjs`.
+- `nix/icons.nix` makes the favicons from `web/logo.svg`. They are in CI's Nix
+  cache with the wasm toolchain.
 - `nix/package.nix` is what `nix run` starts: `nix/serve.hs`, Warp serving the
   site with caching turned off. Everything in the Nix store is dated 1970, so a browser
   that caches the files never notices a new build.

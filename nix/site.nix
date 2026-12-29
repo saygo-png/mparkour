@@ -11,11 +11,13 @@
   wasmHaskellPackages,
   three,
   browser-wasi-shim,
+  icons,
 }:
 runCommand "mparkour-site" ({
     nativeBuildInputs = [wasmHaskellPackages.ghc nodejs binaryen esbuild];
     THREE = three;
     BROWSER_WASI_SHIM = browser-wasi-shim;
+    ICONS = icons;
   }
   // import ./playwright.nix pkgs) ''
   export HOME=$TMPDIR

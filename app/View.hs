@@ -96,6 +96,7 @@ shownPage m =
   (,picked m) <$> case m.page of
     _ | m.playing -> Nothing
     Starting -> Nothing
+    Invited -> Nothing
     Controls -> Just Controls
     Maps _ -> Just (Maps Nothing)
     Rebinding _ -> Just Controls
@@ -113,6 +114,7 @@ viewPage put shown =
     , -- With a key, so that another scheme gets a new canvas with a new scene.
       put "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [canvas_ [id_ "view", Miso.key_ (ms (show scheme)), Miso.onCreatedWith (NewCanvas scheme)] []])
     , put "hud" hudOf hud
+    , put "invitation" ((== Invited) . (.page)) (\invited -> div_ [] [button "invitation" (Play id) "Click to play" | invited])
     ]
   where
     pages =

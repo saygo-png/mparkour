@@ -10,6 +10,7 @@ module Model (
   initialModel,
   restart,
   playMap,
+  invite,
   startInfinite,
   startProcedural,
   newNumber,
@@ -115,6 +116,8 @@ data Page
     ConfirmReset Page
   | -- | None: playing starts once the browser locks the pointer.
     Starting
+  | -- | None: the map of a link is ready, and a click starts it. Browsers only lock the pointer after one.
+    Invited
   deriving stock (Eq)
 
 -- | The course being played, numbered per load (levels can't be compared).
@@ -218,6 +221,12 @@ startOver m = m{prev = p, cur = p, bhop = Nothing}
 -- | Starts a map, by its file name, from its first checkpoint.
 playMap :: MisoString -> Model -> Model
 playMap file m = maybe m (\g -> restart (setLevel g.mapLevel m{mapName = file, infinite = Nothing, problem = Nothing})) (Map.lookup file m.maps)
+
+-- | Has a map ready to start, or opens the menu if it didn't load.
+invite :: MisoString -> Model -> Model
+invite file m
+  | Map.member file m.maps = (playMap file m){page = Invited}
+  | otherwise = m{page = Maps Nothing}
 
 -- | Starts making a map from the player's options. It is played once all of it is there.
 startProcedural :: Model -> Model
