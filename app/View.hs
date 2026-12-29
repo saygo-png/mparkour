@@ -114,7 +114,6 @@ viewPage put shown =
     , -- With a key, so that another scheme gets a new canvas with a new scene.
       put "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [canvas_ [id_ "view", Miso.key_ (ms (show scheme)), Miso.onCreatedWith (NewCanvas scheme)] []])
     , put "hud" hudOf hud
-    , put "invitation" ((== Invited) . (.page)) (\invited -> div_ [] [button "invitation" (Play id) "Click to play" | invited])
     ]
   where
     pages =
@@ -181,6 +180,8 @@ data Hud = Hud
   -- ^ The ways to the next checkpoint, with the one the player looks at, and more about them.
   , timing :: Maybe FrameStats.FrameStats
   , touch :: Bool
+  , invited :: Bool
+  -- ^ Whether a click anywhere starts the map.
   , loading :: Maybe (Int, Int, Double)
   -- ^ How many checkpoints there are of a map in the making, how many it will have, and how
   -- full the bar is, up to 1.
@@ -212,6 +213,7 @@ hudOf m =
     , ways = waysOf m.options.bindings <$> (guard m.playing >> m.guide)
     , timing = m.frames <$ guard (m.playing && m.options.showFrames)
     , touch = m.playing && m.phone
+    , invited = m.page == Invited
     , loading = (\made -> (length made.made + 1, m.options.recipe.sections + 1, m.loaded)) <$> (listToMaybe =<< m.making)
     }
   where
@@ -256,6 +258,7 @@ hud h =
          | Just (ways, more) <- [h.ways]
          ]
       ++ [touchButtons | h.touch]
+      ++ [button "invitation" (Play id) "Click to play" | h.invited]
       ++ [ box "loading" [div_ [] [text ("Making the map: " <> ms made <> " / " <> ms wanted <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []]]
          | Just (made, wanted, done) <- [h.loading]
          ]
