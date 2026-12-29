@@ -918,6 +918,8 @@ data Wand = Wand
   { held :: Object
   , gray :: Object
   -- ^ In its place while the run stands still.
+  , another :: Bool -> IO (Object, Paint)
+  -- ^ One more, gray or not.
   , tip :: Tip
   }
 
@@ -957,7 +959,9 @@ makeWand colour = do
   modelScale <- model ! "scale"
   call_ modelScale "multiplyScalar" [scale]
 
-  let painted paintColour = do
+  let another isGray = do
+        -- Bluish, or the cream light would turn the gray olive.
+        let paintColour = if isGray then blend 0.7 (colour Gray) 0x7d86a8 else colour Wood
         material <- new "MeshLambertMaterial" =<< object ["color" := paintColour, "flatShading" := True]
         paint <- shaded [] (map (colour . fst) roles) paintColour material
         copy <- call model "clone" ()
@@ -966,11 +970,10 @@ makeWand colour = do
           setField o "material" paint
           setField o "renderOrder" (2 :: Int) -- Over a checkpoint that shows through walls.
         group <- new "Group" ()
-        group <$ call_ group "add" [copy]
-  held <- painted (colour Wood)
-  -- Bluish, or the cream light would turn it olive.
-  gray <- painted (blend 0.7 (colour Gray) 0x7d86a8)
-  pure Wand{held, gray, tip = Tip{point = scale *^ top, along}}
+        (group, paint) <$ call_ group "add" [copy]
+  (held, _) <- another False
+  (gray, _) <- another True
+  pure Wand{held, gray, another, tip = Tip{point = scale *^ top, along}}
 
 -- | Where the vertices of a mesh are in the world. None for other objects.
 vertices :: JSVal -> IO [Vec]
@@ -1003,17 +1006,25 @@ beamFrom start end = still{at = start + 0.5 *^ way, turn = fromUnitVectors up (n
 -- | Another player: where their feet are, and what they see.
 data Ghost = Ghost {name :: MisoString, feet :: Vec, sees :: Frame}
 
--- | All of it is in the figure.
-data GhostView = GhostView {figure :: Object, body :: Object, staff :: Object, ray :: Object, tag :: Object, sprig :: Leaf, moves :: Motion}
+-- | All of it is in the figure. The paints come with their opacity from afar, but for the leaf's.
+data GhostView = GhostView {figure :: Object, body :: Object, staff :: Object, grayStaff :: Object, ray :: Object, tag :: Object, sprig :: Leaf, fading :: [(Paint, Double)], moves :: Motion}
 
 makeGhost :: Scene3D -> Props -> Double -> Ghost -> IO GhostView
 makeGhost s p time g = do
   figure <- new "Group" ()
   capsule <- new "CapsuleGeometry" (playerRadius, standHeight - 2 * playerRadius)
   call_ capsule "translate" (0 :: Double, standHeight / 2, 0 :: Double)
-  body <- newMesh capsule =<< sheer (s.colour Fg) ["opacity" := (0.5 :: Double)]
-  staff <- copyOfObject p.wand.held
+  -- Its inside, which looks the same and still shows when the eye is in it.
+  skin <- sheer (s.colour Fg) ["side" := (1 :: Int)]
+  body <- newMesh capsule skin
+  (staff, wood) <- p.wand.another False
+  (grayStaff, grayWood) <- p.wand.another True
+  forM_ [wood, grayWood] $ \paint -> setField paint "transparent" True
+  -- Before all else that is see-through, since it hides what is behind it.
+  forM_ [staff, grayStaff] $ \wand -> setField wand "renderOrder" (-1 :: Int)
+  light <- sheer (s.colour Yellow) []
   ray <- copyOfObject p.beam
+  setField ray "material" light
   sprig <- makeLeaf (s.colour Green)
   letters <- canvasTexture 512 64 $ do
     Canvas.font "40px 'Google Sans', sans-serif"
@@ -1021,24 +1032,28 @@ makeGhost s p time g = do
     Canvas.fillStyle (Canvas.color white)
     Canvas.fillText (g.name, 256, 46)
   -- Equally large from everywhere, and it shows through walls and fog.
-  tag <- new "Sprite" . (: []) =<< (new "SpriteMaterial" =<< object ["color" := s.colour Fg, "map" := letters, "depthTest" := False, "fog" := False, "sizeAttenuation" := False] :: IO Paint)
-  mapM_ (add figure) [body, staff, ray, sprig.blade, tag]
+  ink <- new "SpriteMaterial" =<< object ["color" := s.colour Fg, "map" := letters, "depthTest" := False, "fog" := False, "sizeAttenuation" := False]
+  tag <- new "Sprite" [ink]
+  mapM_ (add figure) [body, staff, grayStaff, ray, sprig.blade, tag]
   add s.scene figure
   setGrain figure g.sees.noise
-  pure GhostView{figure, body, staff, ray, tag, sprig, moves = motionless time}
+  pure GhostView{figure, body, staff, grayStaff, ray, tag, sprig, fading = [(skin, 0.5), (wood, 1), (grayWood, 1), (light, 0.8), (ink, 1)], moves = motionless time}
 
--- | Not when it is close, so that it never hides where to go. Its wand moves as its player sees it.
+-- | It fades from 2 m to 0.5 m away from the eye, so that it never hides where to go. Its wand moves as its player sees it.
 drawGhost :: Tip -> Double -> Vec -> GhostView -> Ghost -> IO GhostView
 drawGhost tip time eye v g = do
-  place v.figure (still <$ guard (norm (f.eye - eye) > 2))
+  place v.figure (still <$ guard (there > 0))
+  forM_ v.fading $ \(paint, opacity) -> setOpacity paint (there * opacity)
   place v.body (Just still{at = g.feet, size = V3 1 (tall / standHeight) 1})
-  place v.staff (Just still{at = onWand f moves.hand 0, turn = f.view <> moves.hand})
+  forM_ [(v.staff, not f.skipped), (v.grayStaff, f.skipped)] $ \(wand, shows) ->
+    place wand (still{at = onWand f moves.hand 0, turn = f.view <> moves.hand} <$ guard shows)
   place v.ray (beamFrom (onWand f moves.hand tip.point) <$> f.beamed)
   place v.tag (Just still{at = g.feet + (tall + 0.4) *^ up, size = V3 0.4 0.05 1})
-  drawLeaf v.sprig f moves.leafNow
+  drawLeaf there v.sprig f moves.leafNow
   pure v{moves}
   where
     f = g.sees
+    there = max 0 (min 1 ((norm (f.eye - eye) - 0.5) / 1.5))
     moves = advance tip time f v.moves
     tall = (f.eye - g.feet).y + eyeBelowTop
 
@@ -1169,12 +1184,13 @@ moveLeaf dt f eyeWas root was
     -- Mostly carried along with the player, or it would be gone at once.
     falling = was.falling + step *^ (V3 0 (-3) 0 - 0.25 *^ speedOf dt eyeWas f.eye - 2 *^ was.falling)
 
-drawLeaf :: Leaf -> Frame -> LeafState -> IO ()
-drawLeaf leaf f l = do
+-- | With how much of it is there, from 0 to 1.
+drawLeaf :: Double -> Leaf -> Frame -> LeafState -> IO ()
+drawLeaf there leaf f l = do
   place leaf.blade (still{at = f.eye + l.from, turn = leant (rotate hanging (V3 0 (-1) 0)) l.bend <> hanging <> flutter} <$ guard (l.fallen < 1))
   -- 'polygons' has 10 m to a texture unit. The leaf is as long as 0.4 of the texture.
   setCoordinates leaf.growth 0 (-(4 / leafLength)) 0 (0.6 * (1 - l.grown))
-  forM_ leaf.halves (`setOpacity` (1 - l.fallen ^ (2 :: Int)))
+  forM_ leaf.halves (`setOpacity` (there * (1 - l.fallen ^ (2 :: Int))))
   where
     hanging = f.view <> strike f <> axisAngle (V3 0 0 1) (pi + 0.1)
     -- It turns over as it falls.
@@ -1281,7 +1297,7 @@ drawLevel s f time old now = do
   place p.halo (glowAt <$> aimedAt f)
   forM_ [(p.wand.held, not f.skipped), (p.wand.gray, f.skipped)] $ \(wand, shows) ->
     place wand (still{at = wandBase f, turn = motion.hand} <$ guard shows)
-  drawLeaf p.leaf f motion.leafNow
+  drawLeaf 1 p.leaf f motion.leafNow
   place p.beam (beamFrom (onWand f motion.hand p.wand.tip.point) <$> f.beamed)
   wayView <- wayFor s f old.wayView
   known <-

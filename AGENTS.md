@@ -464,7 +464,8 @@ Still open:
 ## 12. Multiplayer
 
 Several players run the same course in parallel without interacting, as in the original game. The others appear as
-ghosts without collision, with their name, their wand moving as they see it, its leaf and beam, and they crouch. [USER]
+ghosts without collision, with their name, their wand moving as they see it, its leaf and beam, and they crouch.
+The wand is gray for the others too after a skip. A ghost fades out from 2 m to 0.5 m away. [USER]
 
 - **Private rooms:** whoever has a room's link can join, and nobody else can, or see the players' IP addresses. [USER]
   The link holds a random secret of 122 bits, which browsers never send to a web server. Making or leaving a room
