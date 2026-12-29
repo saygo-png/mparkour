@@ -1,8 +1,7 @@
--- | What courses of random sections are built of, for infinite mode and for procedural maps.
+-- | What procedural maps are built of.
 module Mparkour.Track where
 
 import Data.Set qualified as Set
-import Mparkour.Clearance (Block (..))
 import Mparkour.Level
 import Mparkour.Prelude
 
@@ -93,6 +92,9 @@ standOf corners yaw wide slant c
 -- | How far flights are kept away from solids and from a checkpoint's edge.
 margin :: Double
 margin = 0.25
+
+-- | A stretch between two heights.
+data Block = Block {bottom :: Double, top :: Double}
 
 -- | A solid, and what checks need to know about it: its heights, and which way its
 -- sides face with how far out they are. It is grown by the player's size, so that they are

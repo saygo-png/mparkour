@@ -13,17 +13,16 @@ import Input (Raw (..), RawKind (..))
 import Mparkour.Bindings
 import Mparkour.Feedback
 import Mparkour.Ghosts
-import Mparkour.Infinite hiding (end)
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Prelude
-import Mparkour.Procedural (Making (..), Recipe (..), Stage (..), buildMap, portionOf)
+import Mparkour.Procedural
 import Mparkour.Sim
 import Mparkour.Track (Track (..))
 import Mparkour.Ways (Route (way), waysThrough)
 import Sound (Sound (..))
 import Storage (Options (..))
-import System.Random (StdGen, mkStdGen, randomR)
+import System.Random (StdGen, randomR)
 import Web (MisoString, fromMisoString, ms)
 
 data Model = Model
@@ -48,18 +47,16 @@ data Model = Model
   , maps :: Map MisoString GameMap
   -- ^ By file name. They load once the menu is there.
   , mapName :: MisoString
-  -- ^ The file being played, or before the infinite mode. Empty before the first and on a
-  --     procedural map.
+  -- ^ The file being played. Empty before the first and on a procedural map.
   , walked :: Double
   -- ^ Since the last footstep, in metres.
   , bhop :: Maybe (Double, Int)
   -- ^ The height of the ground at the last bhop, and its tick.
   , course :: Course
-  , infinite :: Maybe Infinite
   , seed :: StdGen
   -- ^ For the next random course.
-  , making :: Maybe [Making]
-  -- ^ The procedural map that the player waits for: how far it is, and after each step of work.
+  , making :: Maybe Making
+  -- ^ The procedural map that the player waits for.
   , loaded :: Double
   -- ^ How full its loading bar is, up to 1. It follows the work, which goes in leaps.
   , guide :: Maybe Guide
@@ -177,7 +174,6 @@ initialModel phone options seed bestScore =
     , walked = 0
     , bhop = Nothing
     , course = Course 0 emptyLevel [] (FromFile "")
-    , infinite = Nothing
     , seed
     , making = Nothing
     , loaded = 0
@@ -202,8 +198,9 @@ addRun date m = m{maps = Map.adjust (\g -> g{runs = Run{seconds = runSeconds m.c
 addMap :: GameMap -> Model -> Model
 addMap g m = m{maps = Map.insert g.file g m.maps}
 
+-- | Starts a run on the course again. In infinite mode the last one gets its score.
 restart :: Model -> Model
-restart m = if isJust m.infinite then newRun m else startOver m
+restart m = startOver m{lastScore = m.cur.checkpoint <$ guard (isEndless m)}
 
 -- | Back to the start of the course. The clock, the look and what the player holds go on, but
 -- a GA key still held doesn't start one there.
@@ -223,18 +220,23 @@ isHere :: Model -> Ghost -> Bool
 isHere m g = picked m && g.heard.start.origin == m.course.origin
 
 moveGhosts :: Double -> Model -> Model
-moveGhosts elapsed m = inRoom (\r -> r{others = Map.Strict.map (\g -> follow elapsed (if isHere m g then Just (levelOf m) else Nothing) g) r.others}) m
+moveGhosts elapsed m = inRoom (\r -> r{others = Map.Strict.map move r.others}) m
+  where
+    move g
+      | not (isHere m g) = follow elapsed Nothing g
+      -- One that is ahead in infinite mode waits until its part of the course is made.
+      | isEndless m, g.now.checkpoint + 4 >= length m.course.level.checkpoints = g
+      | otherwise = follow elapsed (Just (levelOf m)) g
 
 -- | Starts the course that someone else is on.
 goTo :: Origin -> Model -> Model
 goTo = \case
   FromFile file -> playMap (ms file)
-  Endless yaw number -> startEndless yaw number
-  Made recipe -> \m -> startProcedural m{options = m.options{recipe}}
+  Made recipe -> make recipe
 
 -- | Starts a map, by its file name, from its first checkpoint.
 playMap :: MisoString -> Model -> Model
-playMap file m = maybe m (\g -> restart (setLevel g.mapLevel m{mapName = file, infinite = Nothing, problem = Nothing})) (Map.lookup file m.maps)
+playMap file m = maybe m (\g -> startOver (setLevel g.mapLevel m{mapName = file, problem = Nothing})) (Map.lookup file m.maps)
 
 -- | Has a map ready to start, or opens the menu if it didn't load.
 invite :: MisoString -> Model -> Model
@@ -244,7 +246,20 @@ invite file m
 
 -- | Starts making a map from the player's options. Once all of it is there, a click starts it.
 startProcedural :: Model -> Model
-startProcedural m = m{making = Just (buildMap (curveOf m) m.options.recipe), loaded = 0}
+startProcedural m = make m.options.recipe m
+
+make :: Recipe -> Model -> Model
+make recipe m = m{making = listToMaybe (stepsOf recipe m), loaded = 0}
+
+-- | The work to do in the background: on the map that the player waits for, or else on the endless course.
+work :: Model -> [Making]
+work m = case (m.making, m.course.origin) of
+  (Just now, _) -> stepsOf now.plan m
+  (Nothing, Made recipe) | endless recipe -> stepsOf recipe m
+  _nothing -> []
+
+stepsOf :: Recipe -> Model -> [Making]
+stepsOf recipe m = buildMap (curveFor (Made recipe) m) recipe
 
 -- | Another procedural map with the same options.
 newNumber :: Model -> Model
@@ -252,20 +267,11 @@ newNumber m = m{seed = later, options = m.options{recipe = m.options.recipe{mapN
   where
     (mapNumber, later) = randomR (1, 999999) m.seed
 
--- | Another infinite course, which starts the way the player looks.
+-- | Starts making another course of infinite mode.
 startInfinite :: Model -> Model
-startInfinite m = startEndless m.cur.yaw number m{seed = later}
+startInfinite m = make (endlessRecipe number) m{seed = later}
   where
     (number, later) = randomR (1, 999999999) m.seed
-
--- | After a reset in infinite mode. In a room the course stays, so that the players stay together.
-newRun :: Model -> Model
-newRun m = (if isJust m.room then startOver m else startInfinite m){lastScore = Just m.cur.checkpoint}
-
-startEndless :: Double -> Int -> Model -> Model
-startEndless yaw number m = startOver (setCourse (Endless yaw number) infinite.track.level [] m){infinite = Just infinite, lastScore = Nothing}
-  where
-    infinite = inFront (newInfinite yaw (mkStdGen number))
 
 -- | Whether the player has picked a map or the infinite mode.
 picked :: Model -> Bool
@@ -288,7 +294,7 @@ changeMap :: GameMap -> MisoString -> Model -> Model
 changeMap g src m = case parseMap (fromMisoString src) of
   Left err -> mapProblem g.file (ms err) m
   Right level
-    | isJust m.infinite || g.file /= m.mapName -> loaded
+    | g.file /= m.mapName -> loaded
     | m.cur.checkpoint < length level.checkpoints -> setLevel level loaded
     | otherwise -> restart (setLevel level loaded)
     where
@@ -305,25 +311,40 @@ respond t raws f m0 = m{planned = if null m.planned then [id] else m.planned}
   where
     m = takeInput t raws (f m0)
 
--- | The game at a frame's time, from the input since the last frame and the look now.
-nextFrame :: Double -> [Raw] -> (Double, Double) -> Model -> Model
-nextFrame t raws camera m0 = case m0.planned of
+-- | The game at a frame's time, from the input since the last frame, the look now, and what is made of a map.
+nextFrame :: Double -> [Raw] -> (Double, Double) -> Maybe Making -> Model -> Model
+nextFrame t raws camera made m0 = case m0.planned of
   f : later -> takeInput t raws (f m0{planned = later})
-  [] | isJust m0.making -> takeInput t raws m0
+  [] | isJust m0.making -> maybe id (worked t) made (takeInput t raws m0)
   [] ->
-    seekWays . moveGhosts frameMs . grow . runTicks maxTicksPerFrame $
+    seekWays . moveGhosts frameMs . runTicks maxTicksPerFrame $
       m1{lastFrame = Just t, camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.drawMs m0.frames else noFrames}
   where
     frameMs = maybe 0 (t -) m0.lastFrame
-    m1 = takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
+    m1 = maybe id grown made $ takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
 
--- | After some work on the procedural map. Once all of it is there, a click starts it.
-worked :: [Making] -> Model -> Model
-worked progress m = case progress of
-  _ | isNothing m.making -> m
-  [whole] -> restart (setCourse (Made m.options.recipe) whole.soFar.level (map (.route) (reverse whole.made)) m{making = Nothing, page = Invited, mapName = mempty, infinite = Nothing, problem = Nothing})
-  now : _ -> m{making = Just progress, loaded = lerp m.loaded (portionOf m.options.recipe now) 0.1}
-  [] -> m
+-- | After some work on the procedural map, in the frame of this time. Once all of it is there, a click starts it.
+worked :: Double -> Making -> Model -> Model
+worked t now m
+  | fmap (.plan) m.making /= Just now.plan = m
+  | playable now = startOver (grown now (setCourse (Made now.plan) emptyLevel [] m{making = Nothing, page = Invited, mapName = mempty, problem = Nothing, lastScore = Nothing, lastFrame = Just t}))
+  | otherwise = m{making = Just now, loaded = lerp m.loaded (portionOf now) 0.1}
+
+-- | The course with what is made of it by now, if it is the one that is played.
+grown :: Making -> Model -> Model
+grown now m
+  | m.course.origin == Made now.plan, length now.made >= length m.course.routes = m{course = m.course{level = now.soFar.level, routes = map (.route) (reverse now.made)}}
+  | otherwise = m
+
+-- | How many sections there should be by now, and for how many ms to work on them at a time. An endless course is
+-- made while the players run, some way ahead of the first of them, in a bit less than half of each frame.
+pace :: Model -> (Int, Double)
+pace m
+  | isJust m.making = (maxBound, 20)
+  | isEndless m = (lead + foldl' max m.cur.checkpoint (map (.now.checkpoint) others), max 3 (min 7 (430 / m.fps.average)))
+  | otherwise = (0, 0)
+  where
+    others = [g | Just r <- [m.room], g <- Map.elems r.others, isHere m g]
 
 -- | A frame's work on the ways to the next checkpoint.
 seekWays :: Model -> Model
@@ -374,7 +395,7 @@ takeRaw t m r = case r.rawKind of
     _other -> m{page = Controls}
   where
     pend events = if m.playing then m{pending = m.pending ++ events} else m
-    skip n = if isJust m.infinite then m else pend [now (Skip n)]
+    skip n = if isEndless m then m else pend [now (Skip n)]
     now = later 0
     later delay = Event (runTime + delay) r.rawYaw r.rawPitch
     -- The input's time on the run clock; never in a tick that already ran.
@@ -425,29 +446,26 @@ failed before now m = m.cur.deaths > before.cur.deaths || any ((== Respawn) . (.
 
 -- | In infinite mode a reset ends the run. Takes the game before the tick, the tick's events, and the game after it.
 afterTick :: Model -> [Event] -> Model -> Model
-afterTick before now m = case m.infinite of
-  Just _
-    | failed before now m -> newRun m
-    | otherwise -> m{bestScore = max m.bestScore m.cur.checkpoint}
-  _other -> m
+afterTick before now m
+  | not (isEndless m) = m
+  | failed before now m = restart m
+  | otherwise = m{bestScore = max m.bestScore m.cur.checkpoint}
 
--- | An infinite course grows where nobody on it can see it.
-grow :: Model -> Model
-grow m = case m.infinite of
-  Just i -> m{infinite = Just longer, course = Course m.course.number longer.track.level [] m.course.origin}
-    where
-      longer = foldl' (flip keepAhead) i (m.cur.pos : [g.now.pos | Just r <- [m.room], g <- Map.elems r.others, isHere m g])
-  Nothing -> m
+-- | Whether infinite mode is played.
+isEndless :: Model -> Bool
+isEndless m = case m.course.origin of
+  Made recipe -> endless recipe
+  FromFile _ -> False
 
--- | The level that the sim plays. Infinite courses are made for the default GA curve.
+-- | The level that the sim plays.
 levelOf :: Model -> Level
-levelOf m
-  | isJust m.infinite = m.course.level
-  | otherwise = m.course.level{gaCurve = curveOf m}
+levelOf m = m.course.level{gaCurve = curveFor m.course.origin m}
 
--- | In a room everyone plays by the same rules.
-curveOf :: Model -> GaCurve
-curveOf m = if isJust m.room then defaultGaCurve else m.options.curve
+-- | How GA flies on a course. In a room and in infinite mode everyone plays by the same rules.
+curveFor :: Origin -> Model -> GaCurve
+curveFor origin m = case origin of
+  Made recipe | endless recipe -> defaultGaCurve
+  _other -> if isJust m.room then defaultGaCurve else m.options.curve
 
 soundsOf :: PlayerState -> PlayerState -> [Sound]
 soundsOf before after

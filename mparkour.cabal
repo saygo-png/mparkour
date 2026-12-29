@@ -29,19 +29,16 @@ library
   hs-source-dirs: src
   exposed-modules:
     Mparkour.Bindings
-    Mparkour.Clearance
     Mparkour.Config
     Mparkour.Feedback
     Mparkour.Geometry
     Mparkour.Ghosts
-    Mparkour.Infinite
     Mparkour.Level
     Mparkour.MapFile
     Mparkour.Math
     Mparkour.Player
     Mparkour.Prelude
     Mparkour.Procedural
-    Mparkour.Reach
     Mparkour.Recipe
     Mparkour.Scenery
     Mparkour.Scheme

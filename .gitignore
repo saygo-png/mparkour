@@ -30,6 +30,3 @@ cabal.project.local~
 tags
 /src/tags
 /publish
-
-# Liquid Haskell's notes
-.liquid/
