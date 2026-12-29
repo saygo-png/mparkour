@@ -293,6 +293,14 @@ async function infiniteRun(page) {
   return /You reached 0 checkpoints/.test(await hint.textContent());
 }
 
+/* Opens a link to the tutorial; true if a click starts it, without the menu. */
+async function linkedMap(page, url) {
+  await page.goto(`${url}?play=test-course.map`);
+  await page.locator(".invitation").click({ timeout: 30_000 });
+  await page.waitForFunction(() => document.pointerLockElement && !document.querySelector(".invitation"), null, { timeout: 10_000 });
+  return !(await page.locator(".menu").isVisible()) && /Checkpoint 1 \/ [1-9]/.test(await page.locator(".status").textContent());
+}
+
 async function main() {
   const runs = await courseRuns();
   const server = await serve(site);
@@ -362,6 +370,10 @@ async function main() {
     else fail("a procedural map doesn't start in time, doesn't know its ways, or doesn't survive a reset");
     if (await infiniteRun(page)) console.log("ok: infinite mode starts, and leaving the checkpoint on foot ends the run");
     else fail("infinite mode doesn't start, or doesn't end the run at a reset");
+    const linked = await browser.newPage({ viewport: { width: 480, height: 270 } });
+    linked.on("pageerror", (e) => errors.push(e.message));
+    if (await linkedMap(linked, url)) console.log("ok: a link to a map starts it after a click");
+    else fail("a link to a map doesn't start it");
   } finally {
     await browser.close();
     server.close();

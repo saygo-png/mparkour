@@ -78,11 +78,13 @@
             });
       });
     wasmCabal = pkgs: pkgs.callPackage "${inputs.ghc-wasm-meta}/pkgs/wasm32-wasi-cabal.nix" {flavour = ghcVersion;};
+    icons = pkgs: pkgs.callPackage ./nix/icons.nix {};
     # The site (nix/site.nix) built with a wasm package set.
     site = pkgs: haskellPackages:
       pkgs.callPackage ./nix/site.nix {
         wasmHaskellPackages = haskellPackages;
         inherit (inputs) three browser-wasi-shim;
+        icons = icons pkgs;
       };
   in {
     packages = eachSystem (_system: pkgs: let
@@ -212,6 +214,7 @@
         packages = [(wasmHaskellPackages pkgs).ghc (wasmCabal pkgs) pkgs.nodejs_latest pkgs.binaryen pkgs.esbuild];
         THREE = inputs.three;
         BROWSER_WASI_SHIM = inputs.browser-wasi-shim;
+        ICONS = icons pkgs;
       };
     });
 

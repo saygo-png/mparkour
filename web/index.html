@@ -4,6 +4,38 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>mparkour</title>
+    <!-- Made from logo.svg by nix/icons.nix. -->
+    <link rel="icon" href="favicon.png" type="image/png" sizes="48x48" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <!-- What social media show with a link to the game. They need whole URLs. -->
+    <meta name="description" property="og:description" content="A first-person parkour game in the browser." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="mparkour" />
+    <meta property="og:url" content="https://saygo-png.github.io/mparkour/" />
+    <meta property="og:image" content="https://saygo-png.github.io/mparkour/link-preview.jpg" />
+    <meta property="og:image:width" content="960" />
+    <meta property="og:image:height" content="540" />
+    <meta property="og:image:alt" content="A course, with a crystal to fly to and the next checkpoint" />
+    <!-- Shows the picture large. -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- On Discord, with a button that opens the tutorial (https://docs.discord.com/developers/link-previews/component-embeds). -->
+    <script id="discord:component-embed" type="application/json">
+      {
+        "component": {
+          "type": 17,
+          "accent_color": 14400639,
+          "components": [
+            {
+              "type": 9,
+              "components": [{ "type": 10, "content": "## [mparkour](https://saygo-png.github.io/mparkour/)\nA first-person parkour game in the browser." }],
+              "accessory": { "type": 2, "style": 5, "url": "https://saygo-png.github.io/mparkour/?play=test-course.map", "label": "Play" }
+            },
+            { "type": 12, "items": [{ "media": { "url": "https://saygo-png.github.io/mparkour/link-preview.jpg" }, "description": "A course, with a crystal to fly to and the next checkpoint" }] }
+          ]
+        }
+      }
+    </script>
     <!-- What the menu needs, all at once instead of one after another. -->
     <link rel="preload" href="mparkour.wasm" as="fetch" type="application/wasm" crossorigin />
     <link rel="preload" href="fonts/google-sans.woff2" as="font" type="font/woff2" crossorigin />
@@ -40,6 +72,7 @@
       .hud > .loading { inset: 0; z-index: 1; display: grid; place-content: center; gap: 12px; background: var(--bg); color: var(--fg); font-size: 20px; }
       .loading .bar { height: 8px; background: var(--bg2); }
       .loading .bar div { height: 100%; background: var(--yellow); transform-origin: left; }
+      .invitation { position: fixed; inset: 0; padding-top: 30vh; border: none; font: inherit; font-size: 2.2rem; color: var(--fg); background: color-mix(in srgb, var(--bg) 60%, transparent); cursor: pointer; }
       .problem { color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
       .hud > .problem { top: 64px; left: 50%; transform: translateX(-50%); max-width: 80ch; background: color-mix(in srgb, var(--bg) 91%, transparent); border: 1px solid; padding: 6px 12px; }
       .menu { inset: 0; z-index: 1; --side: max(2.4rem, (100vw - 116rem) / 2); --top: clamp(2.4rem, 14vh, 14rem); display: grid; grid-template: 100% / 15rem 1fr; padding-left: var(--side); background: color-mix(in srgb, var(--bg) 93%, transparent); color: var(--fg4); font-size: 1.5rem; text-shadow: none !important; -webkit-user-select: text; user-select: text; }

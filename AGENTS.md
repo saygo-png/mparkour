@@ -394,6 +394,9 @@ Still open:
   description, the best time and a small graph of the times of the latest completed runs of one of them, which
   its Details button picks. Hovering over a run in the graph shows its time and date. [USER]
   The difficulties are those of https://mercyparkour.codes/extras.
+- Logo: the favicons are made from `web/logo.svg` when the site is built. A link to the game on social media,
+  Discord above all, shows the preview of a map as a large picture. On Discord it also has a Play button, which opens the
+  tutorial instead of the menu. [USER] The first click then starts it, as browsers only lock the pointer after one.
 - Look: a grid on the ground, all in the colours of one colorscheme. Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
