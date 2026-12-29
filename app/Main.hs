@@ -5,11 +5,11 @@
 -- moves the "Model" on to the frame's time and draws it.
 module Main (main) where
 
-import Control.Concurrent (MVar, newEmptyMVar, putMVar, takeMVar, threadDelay)
+import Control.Concurrent (MVar, ThreadId, forkIO, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay, tryTakeMVar)
 import Control.Exception (evaluate)
 import Control.Monad (forM_, mfilter, unless, void, when)
 import Data.Char (toLower)
-import Data.IORef (newIORef)
+import Data.IORef
 import Data.List (find)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, maybeToList)
@@ -29,6 +29,7 @@ import Mparkour.Ghosts qualified as Ghosts (Ghost (..))
 import Mparkour.Level (Checkpoint (..), Level (..), emptyLevel)
 import Mparkour.MapFile (parseMap)
 import Mparkour.Math
+import Mparkour.Procedural (Making)
 import Mparkour.Scheme (colourOf, toHex)
 import Mparkour.Sim
 import Net qualified
@@ -60,6 +61,10 @@ data Devices = Devices
   , sent :: Net.Sent
   , moved :: MVar ()
   -- ^ Full once the game has moved on to the last frame, so that the next one may come.
+  , maker :: MVar ThreadId
+  -- ^ What makes the latest procedural map.
+  , progress :: IORef [Making]
+  -- ^ How far that map is, and after each step of work.
   }
 
 -- | Miso may take several messages at once, all with the context from before them. So the
@@ -77,7 +82,7 @@ update devices name pick = \case
   Draw t -> do
     w <- getContext
     sync $ case w.now.making of
-      Just progress -> Worked <$> workOn progress <* putMVar devices.moved ()
+      Just _ -> Worked <$> readIORef devices.progress <* putMVar devices.moved ()
       Nothing -> do
         putMVar devices.moved ()
         -- Not for a frame that only did what was planned, nor for one that already has a later one.
@@ -100,6 +105,10 @@ update devices name pick = \case
     w <- getContext
     sync_ (Sound.resume devices.audio >> Sound.setVolume devices.audio w.now.options.volume >> Input.requestLock devices.input)
     sync (changed devices (\m -> m{page = Starting, planned = [id, f]}))
+  Make f -> do
+    w <- getContext
+    sync_ (Sound.resume devices.audio >> mapM_ (makeMap devices) (f w.now).making)
+    sync (changed devices f)
   Change f -> sync (changed devices f)
   Heard f -> modifyContext (\w -> w{now = f w.now})
   -- Another address loads the page again.
@@ -147,6 +156,20 @@ browserSub Devices{input, moved} sink _ = do
   mapM_ Web.keepForever [onLock, onFrame]
   void (requestAnimationFrame onFrame)
 
+-- | Makes a map in a thread of its own, because hidden pages have no frames. There, timers are slow too.
+makeMap :: Devices -> [Making] -> IO ()
+makeMap devices steps = stopMaking devices >> writeIORef devices.progress steps >> forkIO (go steps) >>= putMVar devices.maker
+  where
+    go now = do
+      later <- workOn now
+      writeIORef devices.progress later
+      hidden <- Web.get (jsg "document") "hidden"
+      unless hidden $ threadDelay 4000
+      unless (null (drop 1 later)) $ go later
+
+stopMaking :: Devices -> IO ()
+stopMaking devices = mapM_ killThread =<< tryTakeMVar devices.maker
+
 -- | Works on a map for a while, but not for so long that the page stops responding.
 workOn :: [a] -> IO [a]
 workOn steps = do
@@ -154,7 +177,7 @@ workOn steps = do
   let go n = \case
         _ : later@(_ : _) -> do
           t <- Miso.FFI.now
-          if t - start < 45 && n < most then go (n + 1) later else pure later
+          if t - start < 20 && n < most then go (n + 1) later else pure later
         done -> pure done
   go 1 steps
   where
@@ -181,6 +204,7 @@ remember devices before m = do
   unless (m.options `same` before.options) $ applyOptions devices.input m.options >> Sound.setVolume devices.audio m.options.volume >> Storage.saveOptions m.options
   unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.save ("runs." <> g.file) g.runs
   when (m.bestScore /= before.bestScore) $ Storage.save "best.infinite" m.bestScore
+  when (isJust before.making && isNothing m.making) $ stopMaking devices
   when (m.page /= before.page) $ sequence_ [Input.captureKeys devices.input | Rebinding _ <- [m.page]]
 
 applyOptions :: Input -> Options -> IO ()
@@ -284,6 +308,8 @@ play linked = do
   applyOptions input options
   bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"
   moved <- newEmptyMVar
+  maker <- newEmptyMVar
+  progress <- newIORef []
   sent <- newIORef Net.notYet
   link <- Web.get (jsg "location") "href"
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< Web.call (jsg "Date") "now" () :: IO Double)
@@ -292,7 +318,7 @@ play linked = do
       -- 122 random bits. What is shorter could be guessed.
       secret = mfilter ((== 36) . Miso.String.length) (Just (Miso.String.drop 6 (snd (Miso.String.breakOn "#room=" link))))
       room = Room{link, copied = False, mine = Log (Start 0 (FromFile "") 0 0 mempty) mempty, others = Map.empty} <$ secret
-      devices = Devices{input, audio, sent, moved}
+      devices = Devices{input, audio, sent, moved, maker, progress}
       page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
   startAppWithContext
     (Map.insert "input" BUBBLE defaultEvents)

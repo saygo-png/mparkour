@@ -333,8 +333,8 @@ Still open:
   may need (slingshot, slingdown, superjump, cancel, crouch GA, reverse crouch GA, bhop). [USER] The same options and
   seed always make the same map. They are remembered.
 - The map is made once the player clicks Play. Until it is there, a loading screen shows how many of its checkpoints
-  are made, with a bar that moves smoothly. It stays until the map is drawn, and only then the run starts. [USER] Escape
-  goes back to the options.
+  are made, with a bar that moves smoothly. It stays until the map is drawn. The mouse stays free, and the work goes on
+  in the background. A Cancel button goes back to the options, and Escape does nothing. [USER] Then a click starts the run.
 - It plays like any other map: a reset or a restart keeps it. [USER] It is made for the player's own GA curve.
 - Sections are varied and need different techs. A map goes up and down, and not every section has a tight roof. [USER]
   There are several kinds, and sections in a row are of different ones if they can be:

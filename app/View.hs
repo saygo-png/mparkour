@@ -68,6 +68,8 @@ data Msg
   | NewScene Scene3D
   | -- | Starts or resumes playing, after a change.
     Play (Model -> Model)
+  | -- | Starts making a procedural map.
+    Make (Model -> Model)
   | Change (Model -> Model)
   | -- | News from the room.
     Heard (Model -> Model)
@@ -100,7 +102,7 @@ resetSettings m = m{page = Settings, options = (defaultOptions m.phone){playerNa
 shownPage :: Model -> Maybe (Page, Bool)
 shownPage m =
   (,picked m) <$> case m.page of
-    _ | m.playing -> Nothing
+    _ | m.playing || isJust m.making -> Nothing
     Starting -> Nothing
     Invited -> Nothing
     Controls -> Just Controls
@@ -274,7 +276,7 @@ hud h =
          ]
       ++ [touchButtons | h.touch]
       ++ [button "invitation" (Play id) "Click to play" | h.invited]
-      ++ [ box "loading" [div_ [] [text ("Making the map: " <> ms made <> " / " <> ms wanted <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []]]
+      ++ [ box "loading" [div_ [] [text ("Making the map: " <> ms made <> " / " <> ms wanted <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []], button "" (Change (\m -> m{making = Nothing})) "Cancel"]
          | Just (made, wanted, done) <- [h.loading]
          ]
   where
@@ -312,7 +314,7 @@ procedural put =
     [ put "infinite" (.bestScore) $ \best ->
         div_ [] [row "Infinite mode" [button "" (Play startInfinite) "Play", span_ [] [text ("Best " <> ms best)]], line "Random sections that get harder and never end. One reset ends the run."]
     , put "recipe" (.options.recipe) recipeRows
-    , row "" [button "" (Play startProcedural) "Play"]
+    , row "" [button "" (Make startProcedural) "Play"]
     ]
 
 recipeRows :: Recipe -> View c () m Msg
@@ -369,8 +371,13 @@ multiplayer put =
         Just (link, copied, friends) ->
           div_ [] $
             [row "Room" [button "" (CopyLink link) (if copied then "Copied" else "Copy the link"), button "" (EnterRoom False) "Leave"], line "Send this link to your friends. Nobody can join without it.", line link]
-              ++ [row name (text place : [button "" (Play (goTo origin)) "Join" | Just origin <- [elsewhere]]) | (name, place, elsewhere) <- friends]
+              ++ [row name (text place : [button "" (join origin) "Join" | Just origin <- [elsewhere]]) | (name, place, elsewhere) <- friends]
     ]
+  where
+    join origin = case origin of
+      Made _ -> Make (goTo origin)
+      FromFile _ -> Play (goTo origin)
+      Endless _ _ -> Play (goTo origin)
 
 -- | The maps to choose from, and beside them the details of one. An upright phone has no room
 -- beside them: there the details the player asks for cover the map's picture.

@@ -130,7 +130,7 @@ data Page
     ConfirmReset Page
   | -- | None: playing starts once the browser locks the pointer.
     Starting
-  | -- | None: the map of a link is ready, and a click starts it. Browsers only lock the pointer after one.
+  | -- | None: the map of a link or a procedural one is ready, and a click starts it. Browsers only lock the pointer after one.
     Invited
   deriving stock (Eq)
 
@@ -276,7 +276,7 @@ invite file m
   | Map.member file m.maps = (playMap file m){page = Invited}
   | otherwise = m{page = Maps Nothing}
 
--- | Starts making a map from the player's options. It is played once all of it is there.
+-- | Starts making a map from the player's options. Once all of it is there, a click starts it.
 startProcedural :: Model -> Model
 startProcedural m = m{making = Just (buildMap (curveOf m) m.options.recipe), loaded = 0}
 
@@ -359,11 +359,11 @@ nextFrame t raws camera m0 = case m0.planned of
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
 
--- | After some work on the procedural map. Once all of it is there, it starts.
+-- | After some work on the procedural map. Once all of it is there, a click starts it.
 worked :: [Making] -> Model -> Model
 worked progress m = case progress of
   _ | isNothing m.making -> m
-  [whole] -> restart (setCourse (Made m.options.recipe) whole.soFar.level (map (.route) (reverse whole.made)) m{making = Nothing, mapName = mempty, infinite = Nothing, problem = Nothing})
+  [whole] -> restart (setCourse (Made m.options.recipe) whole.soFar.level (map (.route) (reverse whole.made)) m{making = Nothing, page = Invited, mapName = mempty, infinite = Nothing, problem = Nothing})
   now : _ -> m{making = Just progress, loaded = lerp m.loaded (portionOf m.options.recipe now) 0.1}
   [] -> m
 
@@ -396,7 +396,7 @@ takeRaw :: Double -> Model -> Raw -> Model
 takeRaw t m r = case r.rawKind of
   LockChanged True -> m{playing = True, page = Maps Nothing}
   LockChanged False ->
-    pend (map (now . Release) (range (minBound, maxBound))) m{playing = False, making = Nothing, page = if isJust m.making then Procedural else if m.page == Starting then Maps Nothing else m.page}
+    pend (map (now . Release) (range (minBound, maxBound))) m{playing = False, page = if m.page == Starting then Maps Nothing else m.page}
   _ | isJust m.making -> m
   Restarted -> restart m
   WaysToggled -> m{options = m.options{showWays = not m.options.showWays}, wrong = Nothing}
