@@ -225,6 +225,7 @@ frame m =
                   , Render.sinceGa = (.gaTime) <$> g.now.ga
                   , Render.bhop = (\(ground, at) -> (ground, (g.time - fromIntegral at) * tickDt)) <$> g.bhop
                   , Render.bhopStored = g.now.bhopStored
+                  , Render.skipped = isJust g.now.skippedFrom
                   }
         ]
     , way = snd <$> (pickedWay =<< m.guide)
