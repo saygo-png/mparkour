@@ -25,7 +25,7 @@ This project recreates that as a standalone, first-person 3D game with the same 
 - **Low-fidelity graphics.** Flat or simply lit low-poly geometry, few materials, no post-processing, no
   real-time shadows. Crystals, orbs, checkpoints and kill zones must be instantly recognisable.
 - **What you see is what you collide with** (section 4).
-- **Single player now, multiplayer later** (section 12).
+- **Multiplayer by ghosts** (section 12).
 
 Budgets on a mid-range laptop: under 0.1 ms per sim tick, 4 ms and 100 draw calls per frame, and no needless
 allocations in either.
@@ -389,7 +389,7 @@ Still open:
 ### 11.1 Presentation [USER]
 
 - Menu: clean and minimal, without a title, or outlines but for the maps' pictures. Its buttons
-  (play, procedural, controls and settings)
+  (play, procedural, multiplayer, controls and settings)
   stay in a column beside the page they open, and nothing moves or changes size when a page shows something else.
   Until the player picks a map, only the rain is behind it. [USER]
   It fills every window the same way, in the font that comes with the game. Its text can be selected. [USER]
@@ -455,12 +455,22 @@ Still open:
 
 ---
 
-## 12. Multiplayer-ready architecture
+## 12. Multiplayer
 
-Build single player only, but avoid decisions that would make multiplayer a rewrite. In the original game several
-players run the same course in parallel without interacting. The first multiplayer version should do the same:
-each player simulates their own movement, the others appear as ghosts without collision, and runs can be
-validated by replaying inputs.
+Several players run the same course in parallel without interacting, as in the original game. The others appear as
+ghosts without collision, with their name, their wand moving as they see it, its leaf and beam, and they crouch. [USER]
+
+- **Private rooms:** whoever has a room's link can join, and nobody else can, or see the players' IP addresses. [USER]
+  The link holds a random secret of 122 bits, which browsers never send to a web server. Making or leaving a room
+  loads the page again.
+- **No server of our own:** the browsers connect directly (WebRTC, with the library trystero). They find each other
+  through public relays, which only see hashes of the secret and what is encrypted with it.
+- **Players send only their inputs**, and everyone else plays those in their own sim, from the start of the run. So
+  changed physics only show on the cheater's own screen. [USER] In a room everyone has the default GA curve.
+- **Every course can be shared:** maps, procedural maps and infinite mode. [USER] A run says where its course comes from
+  (a file, options or a seed), and Join on the Multiplayer page starts the same. In a room a reset keeps the
+  infinite course.
+- The HUD and the Multiplayer page list the players and where they are. Players pick their names. [USER]
 
 - **Pure sim step** with no reads from the renderer, DOM, wall clock or globals. Camera, effects, audio and UI
   read state but never change it. Randomness comes from a seeded generator in the state.
@@ -472,7 +482,7 @@ validated by replaying inputs.
 - **Time is the sim tick count.**
 - **Determinism where practical:** the same log replays the same run.
 
-Deferred: networking, lobbies, ghost interpolation, server-side replay verification, and using other
+Deferred: server-side replay verification, and using other
 players as GA targets (a gameplay change that needs its own design).
 
 ---

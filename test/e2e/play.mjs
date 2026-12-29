@@ -12,6 +12,7 @@
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 import { extname, join, normalize } from "node:path";
 
 // Through require, so NODE_PATH finds a Playwright installed outside the repo.
@@ -321,6 +322,56 @@ async function linkedMap(browser, url, phone) {
     .then(() => true, () => false);
 }
 
+/* Plays with others in a room, with a relay in here in place of the public ones. Returns what to check. */
+async function rooms(browser, url) {
+  const [asked, seen] = [[], []];
+  const relay = (socket) =>
+    socket.onMessage((message) => {
+      seen.push(message);
+      const [type, first, ...filters] = JSON.parse(message);
+      if (type === "REQ") asked.push({ socket, id: first, topics: filters.flatMap((f) => f["#x"]) });
+      if (type === "EVENT") for (const a of asked) if (first.tags.some((t) => a.topics.includes(t[1]))) a.socket.send(JSON.stringify(["EVENT", a.id, first]));
+    });
+  const visit = async (address, name) => {
+    const context = await browser.newContext({ viewport: { width: 320, height: 180 } });
+    await context.routeWebSocket(/^wss:/, relay);
+    const page = await context.newPage();
+    await page.goto(address);
+    await page.click("button:text-is('Multiplayer')", { timeout: 30_000 });
+    await page.locator("input[type=text]").fill(name);
+    await page.locator("input[type=text]").blur();
+    return page;
+  };
+  const shows = (page, text) => page.waitForFunction((t) => document.querySelector(".status")?.textContent.includes(t), text, { timeout: 20_000 }).then(() => true, () => false);
+
+  const anna = await visit(url, "Anna");
+  await anna.click("button:text-is('Make a room')");
+  await anna.waitForURL(/#room=/);
+  await anna.click("button:text-is('Copy the link')");
+  await anna.locator("button:text-is('Copied')").waitFor();
+  const secret = anna.url().split("#room=")[1];
+  const ben = await visit(anna.url(), "Ben");
+  const stranger = await visit(url, "Mallory");
+  // This one even knows what the room's topic is made of, but not the password.
+  await stranger.evaluate(async (room) => {
+    const { joinRoom } = await import("./vendor/trystero.js");
+    joinRoom({ appId: "saygo-png/mparkour", password: "wrong", identity: "none" }, room).onPeerJoin(() => (window.met = true));
+  }, secret);
+  const joined = (await shows(anna, "Ben: In the menu")) && (await shows(ben, "Anna: In the menu"));
+  await anna.click("button:text-is('Procedural')");
+  await anna.locator(".row", { hasText: "Infinite mode" }).locator("button").click();
+  await shows(ben, "Anna: Infinite mode");
+  await ben.click("button:text-is('Join')");
+  const together = (await shows(anna, "Ben: Checkpoint 1")) && (await shows(ben, "Anna: Checkpoint 1"));
+  await stranger.waitForTimeout(5000);
+  return [
+    [joined, "a friend with the link joins a room"],
+    [together, "joining a friend starts the same infinite course"],
+    [!(await stranger.evaluate(() => window.met)), "nobody joins a room without the link"],
+    [seen.length > 0 && !new RegExp(`${secret}|typ (host|srflx)|a=ice`).test(seen.join()), "the relay sees neither the secret nor addresses"],
+  ];
+}
+
 async function main() {
   const runs = await courseRuns();
   const server = await serve(site);
@@ -397,6 +448,9 @@ async function main() {
       if (await linkedMap(browser, url, phone)) console.log(`ok: a link to a map starts it on a ${device}`);
       else fail(`a link to a map doesn't start it on a ${device}`);
     }
+    // The browsers can't connect to each other in Nix's sandbox.
+    const network = Object.values(networkInterfaces()).some((addresses) => addresses.some((a) => !a.internal));
+    for (const [ok, what] of network ? await rooms(browser, url) : []) ok ? console.log(`ok: ${what}`) : fail(`not so: ${what}`);
   } finally {
     await browser.close();
     server.close();

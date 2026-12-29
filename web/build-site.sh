@@ -4,7 +4,7 @@
 # (.github/workflows/deploy.yaml). web/previews.mjs then adds the maps' previews.
 #
 # Usage: web/build-site.sh GAME.wasm OUT
-# Needs wasm32-wasi-ghc, wasm-opt and esbuild on PATH, THREE and
+# Needs wasm32-wasi-ghc, wasm-opt and esbuild on PATH, THREE, TRYSTERO and
 # BROWSER_WASI_SHIM set to those npm packages, and ICONS to the favicons of
 # nix/icons.nix (the `wasm` dev shell sets them).
 set -euo pipefail
@@ -60,4 +60,5 @@ esbuild --minify --log-level=warning --outdir="$out/vendor/three" "$THREE"/build
 cp "$THREE"/examples/jsm/loaders/GLTFLoader.js "$out/vendor/three/addons/loaders"
 cp "$THREE"/examples/jsm/utils/BufferGeometryUtils.js "$THREE"/examples/jsm/utils/SkeletonUtils.js "$out/vendor/three/addons/utils"
 cp "$BROWSER_WASI_SHIM"/dist/*.js "$out/vendor/browser_wasi_shim"
+cp "$TRYSTERO" "$out/vendor/trystero.js"
 chmod -R u+w "$out"

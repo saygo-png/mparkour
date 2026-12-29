@@ -5,6 +5,7 @@
 module Render (
   Scene3D,
   Frame (..),
+  Ghost (..),
   installShaders,
   setup,
   close,
@@ -22,12 +23,12 @@ import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Grain (extendChunk, glslColour, grained, installGrain, shaded, twinkle)
-import Miso.CSS.Color (rgba)
+import Miso.CSS.Color (rgba, white)
 import Miso.Canvas qualified as Canvas
 import Miso.DSL (FromJSVal (..), JSVal, ToObject, isNull, isUndefined, jsg, setField, (!))
 import Miso.FFI qualified
 import Miso.String (MisoString, fromMisoString)
-import Mparkour.Config (fogFar)
+import Mparkour.Config (eyeBelowTop, fogFar, playerRadius, standHeight)
 import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Math
@@ -72,6 +73,8 @@ data Drawn = Drawn
   , levelView :: Maybe LevelView
   , wayView :: (Maybe Route, Object)
   -- ^ The way that is drawn.
+  , ghosts :: [(MisoString, GhostView)]
+  -- ^ By the players' names.
   , motion :: Motion
   }
 
@@ -98,6 +101,7 @@ data Frame = Frame
   , bhopStored :: Bool
   , skipped :: Bool
   -- ^ The run stands still, after skipping checkpoints.
+  , others :: [Ghost]
   , way :: Maybe Route
   -- ^ To the next checkpoint, for the player to follow.
   , fov :: Double
@@ -140,7 +144,7 @@ setupWith colour canvas ctx = do
   mapM_ (add scene) [camera, rainfall.drops]
   time <- Miso.FFI.now
   noWay <- new "Group" ()
-  drawn <- newIORef Drawn{window = (0, 0), lens = 0, noisy = Nothing, props = Nothing, levelView = Nothing, wayView = (Nothing, noWay), motion = motionless (time / 1000)}
+  drawn <- newIORef Drawn{window = (0, 0), lens = 0, noisy = Nothing, props = Nothing, levelView = Nothing, wayView = (Nothing, noWay), ghosts = [], motion = motionless (time / 1000)}
   pure Scene3D{renderer, scene, camera, colour, rainfall, drawn}
 
 makeProps :: Scene3D -> IO Props
@@ -955,6 +959,56 @@ descendants o = do
 vec3 :: (ToObject o) => o -> IO Vec
 vec3 v = V3 <$> get v "x" <*> get v "y" <*> get v "z"
 
+-- | A beam from the tip of a wand to a crystal.
+beamFrom :: Vec -> Vec -> Pose
+beamFrom start end = still{at = start + 0.5 *^ way, turn = fromUnitVectors up (normalize way), size = V3 0.035 (norm way) 0.035}
+  where
+    way = end - start
+
+-- * Ghosts
+
+-- | Another player: where their feet are, and what they see.
+data Ghost = Ghost {name :: MisoString, feet :: Vec, sees :: Frame}
+
+-- | All of it is in the figure.
+data GhostView = GhostView {figure :: Object, body :: Object, staff :: Object, ray :: Object, tag :: Object, sprig :: Leaf, moves :: Motion}
+
+makeGhost :: Scene3D -> Props -> Double -> Ghost -> IO GhostView
+makeGhost s p time g = do
+  figure <- new "Group" ()
+  capsule <- new "CapsuleGeometry" (playerRadius, standHeight - 2 * playerRadius)
+  call_ capsule "translate" (0 :: Double, standHeight / 2, 0 :: Double)
+  body <- newMesh capsule =<< sheer (s.colour Fg) ["opacity" := (0.5 :: Double)]
+  staff <- copyOfObject p.wand.held
+  ray <- copyOfObject p.beam
+  sprig <- makeLeaf (s.colour Green)
+  letters <- canvasTexture 512 64 $ do
+    Canvas.font "40px 'Google Sans', sans-serif"
+    Canvas.textAlign Canvas.TextAlignCenter
+    Canvas.fillStyle (Canvas.color white)
+    Canvas.fillText (g.name, 256, 46)
+  -- Equally large from everywhere, and it shows through walls and fog.
+  tag <- new "Sprite" . (: []) =<< (new "SpriteMaterial" =<< object ["color" := s.colour Fg, "map" := letters, "depthTest" := False, "fog" := False, "sizeAttenuation" := False] :: IO Paint)
+  mapM_ (add figure) [body, staff, ray, sprig.blade, tag]
+  add s.scene figure
+  setGrain figure g.sees.noise
+  pure GhostView{figure, body, staff, ray, tag, sprig, moves = motionless time}
+
+-- | Not when it is close, so that it never hides where to go. Its wand moves as its player sees it.
+drawGhost :: Tip -> Double -> Vec -> GhostView -> Ghost -> IO GhostView
+drawGhost tip time eye v g = do
+  place v.figure (still <$ guard (norm (f.eye - eye) > 2))
+  place v.body (Just still{at = g.feet, size = V3 1 (tall / standHeight) 1})
+  place v.staff (Just still{at = onWand f moves.hand 0, turn = f.view <> moves.hand})
+  place v.ray (beamFrom (onWand f moves.hand tip.point) <$> f.beamed)
+  place v.tag (Just still{at = g.feet + (tall + 0.4) *^ up, size = V3 0.4 0.05 1})
+  drawLeaf v.sprig f moves.leafNow
+  pure v{moves}
+  where
+    f = g.sees
+    moves = advance tip time f v.moves
+    tall = (f.eye - g.feet).y + eyeBelowTop
+
 -- * How the wand moves
 
 -- | The rotation of the wand and the target crystal's angle when a GA starts: how much is
@@ -1195,13 +1249,16 @@ drawLevel s f time old now = do
   forM_ [(p.wand.held, not f.skipped), (p.wand.gray, f.skipped)] $ \(wand, shows) ->
     place wand (still{at = wandBase f, turn = motion.hand} <$ guard shows)
   drawLeaf p.leaf f motion.leafNow
-  let start = onWand f motion.hand p.wand.tip.point
-      beamTo end = still{at = start + 0.5 *^ way, turn = fromUnitVectors up (normalize way), size = V3 0.035 (norm way) 0.035}
-        where
-          way = end - start
-  place p.beam (beamTo <$> f.beamed)
+  place p.beam (beamFrom (onWand f motion.hand p.wand.tip.point) <$> f.beamed)
   wayView <- wayFor s f old.wayView
-  pure now{props = Just p, levelView = Just lv, wayView, motion}
+  known <-
+    if map fst old.ghosts == map (.name) f.others
+      then pure old.ghosts
+      else do
+        forM_ old.ghosts $ \(_, g) -> call_ s.scene "remove" [g.figure] >> dispose g.figure
+        mapM (\g -> (g.name,) <$> makeGhost s p time g) f.others
+  ghosts <- zipWithM (\(name, g) -> fmap (name,) . drawGhost p.wand.tip time f.eye g) known f.others
+  pure now{props = Just p, levelView = Just lv, wayView, ghosts, motion}
 
 -- | Draws the first frame, without the wand, as the data URL of a WebP image.
 picture :: Scene3D -> Frame -> IO MisoString

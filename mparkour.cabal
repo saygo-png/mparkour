@@ -34,6 +34,7 @@ library
     Mparkour.Config
     Mparkour.Feedback
     Mparkour.Geometry
+    Mparkour.Ghosts
     Mparkour.Infinite
     Mparkour.Level
     Mparkour.MapFile
@@ -71,6 +72,7 @@ executable mparkour
     Grain
     Input
     Model
+    Net
     Render
     Sound
     Storage

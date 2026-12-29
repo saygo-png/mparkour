@@ -83,7 +83,8 @@
         "nixpkgs": "nixpkgs",
         "systems": "systems",
         "three": "three",
-        "treefmt-nix": "treefmt-nix"
+        "treefmt-nix": "treefmt-nix",
+        "trystero": "trystero"
       }
     },
     "systems": {
@@ -127,6 +128,18 @@
         "owner": "numtide",
         "repo": "treefmt-nix",
         "type": "github"
+      }
+    },
+    "trystero": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-BLj7HLlZxSUmjBqe1Ydq8eoaNVJHPhJjx4lBFfRKVdg=",
+        "type": "file",
+        "url": "https://esm.sh/@trystero-p2p/nostr@0.27.0/es2022/nostr.bundle.mjs"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://esm.sh/@trystero-p2p/nostr@0.27.0/es2022/nostr.bundle.mjs"
       }
     }
   },

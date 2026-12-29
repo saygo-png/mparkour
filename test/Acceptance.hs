@@ -5,11 +5,13 @@ import Control.Monad (forM_, void)
 import CourseRuns (sectionRuns)
 import Data.List (group, isInfixOf, isSuffixOf)
 import Data.Maybe (catMaybes, fromJust, isJust, isNothing, listToMaybe)
+import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
 import Mparkour.Bindings
 import Mparkour.Config
 import Mparkour.Feedback
 import Mparkour.Geometry
+import Mparkour.Ghosts
 import Mparkour.Infinite
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
@@ -20,7 +22,7 @@ import Mparkour.Reach hiding (Move (..))
 import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim
 import Mparkour.Steer
-import Mparkour.Ways hiding (plain)
+import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
 import System.Directory (listDirectory)
 import System.Random (mkStdGen, randomRs)
@@ -50,6 +52,7 @@ main = do
       , testGroup "checkpoints and orbs" checkpointTests
       , testGroup "crystals and beams" crystalTests
       , testGroup "course sections clear" [testCase ("layer " <> show i) (sectionClears course i events) | (i, events) <- sectionRuns]
+      , testCase "a ghost does what its player did, also when it comes late" (ghostFollows course)
       , testGroup "infinite mode" infiniteTests
       , testGroup "procedural maps" proceduralTests
       , testGroup "ways" wayTests
@@ -919,3 +922,17 @@ feedbackTests =
         toCrystal = let d = normalize ((head level.crystals).crystalPos - eyePos (standingAt level 0)) in (yawTo d, asin d.y)
         key :: Int -> (Double, Double) -> EventKind -> Event
         key tick (yaw, pitch) = Event ((fromIntegral tick + 0.5) * tickMs) yaw pitch
+
+-- | A run of 300 ticks, heard in parts of so many ticks.
+ghostFollows :: Level -> Assertion
+ghostFollows course = forM_ [6, 300] $ \size -> do
+  let parts = [(if from == 0 then Just start else Nothing, Seq.take size (Seq.drop from whole.inputs)) | from <- [0, size .. 299]]
+      ghost = foldl' (\g (new, inputs) -> play <$> hear "" new inputs g) Nothing parts
+  ((.now) <$> ghost) @?= Just end
+  where
+    start = Start{number = 1, origin = FromFile "", yaw = 0.3, pitch = 0, held = Set.fromList [Forward]}
+    (whole, end) = iterate tick (Log start mempty, standing course start) !! 300
+    tick (l, p) = (record now l, tickPlayer course now p)
+      where
+        now = [e | e <- concatMap snd (take 1 sectionRuns), floor (e.evTime / tickMs) == length l.inputs]
+    play g = until (\g' -> g'.played == length g.heard.inputs) (follow 16 (Just course)) g
