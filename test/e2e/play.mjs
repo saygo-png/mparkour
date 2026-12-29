@@ -268,6 +268,15 @@ async function runRemembered(page) {
   return /date = "\d{4}-\d\d-\d\d \d\d:\d\d"/.test(saved) && /^Tutorial.*✓.*Best time \d+:[\d.]+$/.test(shown);
 }
 
+/* Waits until a map is made, which leaves the mouse free, and starts it with a click. Returns whether that is so. */
+async function startMade(page, wait) {
+  for (let i = 0; i < 600 && (await page.locator(".loading").count()) > 0; i++) await wait(100);
+  if (await page.evaluate(() => document.pointerLockElement)) return false;
+  await page.click(".invitation");
+  await wait(500);
+  return true;
+}
+
 /* Makes a procedural map, plays it and walks out of the checkpoint; true if the
 mouse is free until a click starts it, the clock only runs from then on, the way to the next checkpoint is there at once, and walking out only
 resets the player, on the same map. */
@@ -277,10 +286,7 @@ async function proceduralMap(page) {
   await page.locator("button:text-is('Play'):visible").last().click();
   for (let i = 0; i < 100 && (await page.locator(".loading").count()) === 0; i++) await page.clock.runFor(20);
   if (!/Making the map: \d \/ 9/.test(await page.locator(".loading").textContent())) return false;
-  for (let i = 0; i < 600 && (await page.locator(".loading").count()) > 0; i++) await page.clock.runFor(100);
-  if (await page.evaluate(() => document.pointerLockElement)) return false;
-  await page.click(".invitation");
-  await page.clock.runFor(500);
+  if (!(await startMade(page, (ms) => page.clock.runFor(ms)))) return false;
   const status = () => page.locator(".status").textContent();
   if (!/Checkpoint 1 \/ 9.*0:00\..*Deaths 0/.test(await status())) return false;
   const pressT = () => page.evaluate(() => ["keydown", "keyup"].forEach((e) => window.dispatchEvent(new KeyboardEvent(e, { code: "KeyT" }))));
@@ -298,14 +304,14 @@ async function proceduralMap(page) {
 }
 
 /* Starts infinite mode from the menu and walks out of the checkpoint; true if that
-ends the run and starts another. */
+ends the run and starts another on the same course. */
 async function infiniteRun(page) {
   await page.click("button:text-is('Procedural')");
   await page.clock.runFor(100);
   await page.clock.runFor(100);
   await page.locator(".row", { hasText: "Infinite mode" }).locator("button").click();
-  await menuShown(page, false);
-  await page.clock.runFor(500);
+  for (let i = 0; i < 100 && (await page.locator(".loading").count()) === 0; i++) await page.clock.runFor(20);
+  if (!(await startMade(page, (ms) => page.clock.runFor(ms)))) return false;
   const hint = page.locator(".hint");
   if ((await page.locator(".score").textContent()) !== "0" || /You reached/.test(await hint.textContent())) return false;
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" })));
@@ -362,8 +368,12 @@ async function rooms(browser, url) {
   const joined = (await shows(anna, "Ben: In the menu")) && (await shows(ben, "Anna: In the menu"));
   await anna.click("button:text-is('Procedural')");
   await anna.locator(".row", { hasText: "Infinite mode" }).locator("button").click();
+  await anna.locator(".loading").waitFor();
+  await startMade(anna, (ms) => anna.waitForTimeout(ms));
   await shows(ben, "Anna: Infinite mode");
   await ben.click("button:text-is('Join')");
+  await ben.locator(".loading").waitFor();
+  await startMade(ben, (ms) => ben.waitForTimeout(ms));
   const together = (await shows(anna, "Ben: Checkpoint 1")) && (await shows(ben, "Anna: Checkpoint 1"));
   await stranger.waitForTimeout(5000);
   return [

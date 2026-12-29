@@ -313,18 +313,13 @@ Still open:
 
 - A course of random sections without an end. The score is the number of checkpoints reached; the best one is
   remembered. [USER]
-- Any reset (death or the reset key) ends the run. The next one starts at once, on a new course that begins the
-  way the player looks.
-- Every section is possible: a checker finds a way through it before it becomes part of the course. [USER]
-- The checker is maths, not a simulation [USER]: a GA is a straight line, and a launch rises, falls, glides and
-  falls again. It finds one GA and a slingshot or superjump that lands in the checkpoint without touching
-  anything, also when the player is off by some time and angle. Liquid Haskell proves its collision maths
-  [USER], and the tests play its launches in the sim.
-- Sections get harder: the slack shrinks from 90 ms and 5 degrees to 30 ms and 1.5 degrees, checkpoints get
-  smaller, and gaps, walls, heights and turns larger. Some may have an easier way than the intended one.
-- The geometry is varied: checkpoints are on the ground and on platforms, some higher and some lower than the one
-  before [USER]. Walls, windows, doors, bars, towers and pillars are in the way.
-- The course is built further ahead than the fog lets the player see, so nothing appears in view. [USER]
+- Any reset (death or the reset key) ends the run. The next one starts at once, on the same course. Play in the
+  menu makes a new course.
+- It is a procedural map (10.2) without an end, which the game makes while the player runs. [USER] Its difficulty goes
+  from 1 toward 10, two thirds of the way by the 16th section. It has the usual options and the default GA curve.
+- A loading screen makes the start, as for a procedural map, until the rest is in the fog. From then on the course is
+  made up to 20 sections ahead of the players, so nothing appears in view. [USER] That work fits in between the
+  frames, a few milliseconds at a time.
 
 ### 10.2 Procedural maps
 
@@ -475,8 +470,7 @@ The wand is gray for the others too after a skip. A ghost fades out from 2 m to 
 - **Players send only their inputs**, and everyone else plays those in their own sim, from the start of the run. So
   changed physics only show on the cheater's own screen. [USER] In a room everyone has the default GA curve.
 - **Every course can be shared:** maps, procedural maps and infinite mode. [USER] A run says where its course comes from
-  (a file, options or a seed), and Join on the Multiplayer page starts the same. In a room a reset keeps the
-  infinite course.
+  (a file or a procedural map's options), and Join on the Multiplayer page starts the same.
 - The HUD and the Multiplayer page list the players and where they are. Players pick their names. [USER]
 
 - **Pure sim step** with no reads from the renderer, DOM, wall clock or globals. Camera, effects, audio and UI

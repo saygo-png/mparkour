@@ -51,7 +51,7 @@ jobs:
           .github/find-results.sh site \
             --without '*.md' --without editor \
             --without .hlint.yaml --without .stan.toml \
-            --without test/Acceptance.hs --without test/proofs \
+            --without test/Acceptance.hs \
             --without .github/workflows/test.yaml --without .github/nix-local-builds.sh \
             --caches ${{ steps.keys.outputs.nix }} ${{ steps.keys.outputs.cabal }} ${{ steps.keys.outputs.hackage }}
 

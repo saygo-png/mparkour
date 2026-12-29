@@ -9,7 +9,6 @@ import Data.List (transpose)
 import Data.Set qualified as Set
 import Foreign hiding (void)
 import Foreign.C.Types
-import Mparkour.Clearance (Block (..))
 import Mparkour.Level
 import Mparkour.Prelude
 import Mparkour.Sim

@@ -28,6 +28,13 @@ data Recipe = Recipe
 defaultRecipe :: Recipe
 defaultRecipe = Recipe{mapNumber = 1, sections = 8, easiest = 1, hardest = 8, turns = 1, heights = 1, obstacles = 1, allowed = Set.fromList every}
 
+-- | The course of infinite mode with a number: it never ends, and gets closer and closer to the last difficulty.
+endlessRecipe :: Int -> Recipe
+endlessRecipe mapNumber = defaultRecipe{mapNumber, sections = maxBound, hardest = 10}
+
+endless :: Recipe -> Bool
+endless recipe = recipe.sections == maxBound
+
 data Tech = Slingshot | SlingDown | SuperJump | CancelGa | CrouchGa | ReverseCrouchGa | BunnyHop
   deriving stock (Show, Read, Eq, Ord, Ix, Bounded)
 

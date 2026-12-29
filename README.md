@@ -11,7 +11,7 @@ nix run              # build and serve on http://localhost:8000
 nix run . -- 8080    # another port
 nix run .#optimized  # optimized like the deployed build (slower to build)
 nix run .#dev        # in the repository: reloads the map being played when it changes
-nix flake check      # the acceptance tests, the end-to-end test, hlint, stan and the proofs
+nix flake check      # the acceptance tests, the end-to-end test, hlint and stan
 ```
 
 The menu shows the controls and changes them. A link with `?play=` and a map's file name opens that map
@@ -54,16 +54,13 @@ your colorschemes.
 | `src/Mparkour/Geometry.hs` | Convex polyhedra from level records, exact signed distance, capsule contacts, line of sight. |
 | `src/Mparkour/Level.hs` | Level records: solids, crystals, checkpoints, orbs. |
 | `src/Mparkour/MapFile.hs` | Reads a TrenchBroom `.map` into a level. |
-| `src/Mparkour/Track.hs` | What random courses are built of: ground, platforms, obstacles, checkpoints. |
-| `src/Mparkour/Infinite.hs` | Infinite mode's courses: random sections that get harder, kept only if they can be done. |
+| `src/Mparkour/Track.hs` | What procedural maps are built of: ground, platforms, obstacles, checkpoints. |
 | `src/Mparkour/Procedural.hs` | Procedural maps: deals the kinds of sections, and keeps those that have no easier way. |
 | `src/Mparkour/Recipe.hs` | The player's options for a procedural map, and what its difficulty means. |
 | `src/Mparkour/Section.hs` | The kinds of sections, each built around a random way through it. |
 | `src/Mparkour/Scenery.hs` | Random obstacles around the flights through a section. |
-| `src/Mparkour/Reach.hs` | Infinite mode's passability checker: finds a launch that gets through a section. |
 | `src/Mparkour/Ways.hs` | Ways to get from a checkpoint to the next, played in the sim, and the fastest ones it finds. |
 | `src/Mparkour/Steer.hs`, `cbits/steer.c` | The search for easy ways through a procedural section, for a player who steers. |
-| `src/Mparkour/Clearance.hs` | Its collision maths: whether a whole flight misses a block. |
 | `web/maps/` | The courses, as TrenchBroom maps, which the map selection shows. The tests play `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
 | `src/Mparkour/Ghosts.hs` | A run as the inputs to send to others, and their ghosts, played in the sim from theirs. |
@@ -84,7 +81,6 @@ your colorschemes.
 | `app/Three.hs` | Types for the parts of three.js the game uses. |
 | `app/Web.hs` | Small helpers over miso's JS DSL: objects, method calls, promises, canvas textures. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
-| `test/proofs/ClearanceProofs.hs` | The Liquid Haskell proof that `Clearance.hs` is right. |
 | `test/e2e/play.mjs` | The end-to-end test: the built site in headless Chromium, from Play through the course runs of `test/CourseRuns.hs`. |
 | `web/previews.mjs` | Has the game draw the picture of each map that the map selection shows, in headless Chromium, when the site is built. The first one is also the picture that social media show with a link to the game. |
 | `web/index.html` | Loads three.js, the wand and the wasm module, then calls `start` (the game's `main`). |
@@ -99,16 +95,11 @@ tick follows the tick order of `AGENTS.md` section 5. Techs (slingshot, superjum
 cancel GA slingshot, bunnyhop, propjump, ...) are not coded anywhere; they come
 out of those rules, and the tests check that they do.
 
-**The passability checker** (`Mparkour.Reach`) simulates nothing. It cuts a flight
-into a few legs that only rise or only fall, so a leg misses a solid if it is above
-or below it at both ends of the time that it is within the solid's sides.
-[Liquid Haskell](https://ucsd-progsys.github.io/liquidhaskell/) proves that
-(for real numbers: rounding is not covered). The tests play the launches it finds in
-the sim.
-
 **Procedural maps** (`Mparkour.Procedural`) are made backwards. The generator plays a random way in the sim, puts the next
 checkpoint where that lands, and builds obstacles around the flight. It keeps the section if the way
 works with the margin that the difficulty asks for and not with more, and if no other launch is easier.
+A map is a lazy list of small steps of work, which a thread evaluates between the frames. Infinite mode is a map whose
+list has no end, so it goes on while someone plays.
 
 `easily` (`Mparkour.Steer`) looks for such launches, also for a player who steers in the air. How high a flight is
 doesn't depend on the steering. So `cbits/steer.c` keeps a bitmap of everywhere over the ground that the player can be,

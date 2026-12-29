@@ -14,8 +14,6 @@ import Mparkour.Sim
 data Origin
   = -- | A map, by its file name. It is empty while there is no course.
     FromFile String
-  | -- | An infinite course, by its first yaw and its seed.
-    Endless Double Int
   | Made Recipe
   deriving stock (Eq, Show, Read)
 

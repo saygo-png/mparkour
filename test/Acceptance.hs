@@ -9,17 +9,15 @@ import Data.Set qualified as Set
 import Mparkour.Bindings
 import Mparkour.Feedback
 import Mparkour.Ghosts
-import Mparkour.Infinite hiding (end)
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
 import Mparkour.Prelude
 import Mparkour.Procedural hiding (Stage (..), steps)
 import Mparkour.Procedural qualified as Procedural
-import Mparkour.Reach hiding (Move (..))
 import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim hiding (pulling)
 import Mparkour.Steer
-import Mparkour.Track (Obstacle (..), Track (..), obstacle)
+import Mparkour.Track (Obstacle (..), Track (..), obstacle, outOfSight)
 import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
 import System.Directory (listDirectory)
@@ -50,7 +48,6 @@ main = do
       , testGroup "crystals and beams" crystalTests
       , testGroup "course sections clear" [testCase ("layer " <> show i) (sectionClears course i events) | (i, events) <- sectionRuns]
       , testCase "a ghost does what its player did, also when it comes late" (ghostFollows course)
-      , testGroup "infinite mode" infiniteTests
       , testGroup "procedural maps" proceduralTests
       , testGroup "ways" wayTests
       , testGroup "feedback" feedbackTests
@@ -754,67 +751,20 @@ crystalTests =
       assertEqual "GA to the first" (Just first) ((.gaGoal) <$> final.ga)
   ]
 
-infiniteTests :: [TestTree]
-infiniteTests =
-  [testCase ("the sim can do what the checker says, course " <> show seed) (infiniteCourse seed) | seed <- [1 .. 8]]
-    ++ [testCase ("nothing appears in sight, course " <> show seed) (appearsInFog seed) | seed <- [1 .. 8]]
-    ++ [ testCase "an easy section is possible" $ assertBool "" (possible [] (V3 0 0 (-25)))
-       , testCase "the checkpoint is too far" $ assertBool "" (not (possible [] (V3 0 0 (-200))))
-       , testCase "the wall is too high" $ assertBool "" (not (possible [box (V3 0 20 (-19)) (V3 100 20 1)] (V3 0 0 (-25))))
-       , testCase "the wall hides the crystal" $ assertBool "" (not (possible [box (V3 0 2 (-5)) (V3 10 2 1)] (V3 0 0 (-25))))
-       , testCase "the crystal is out of range" $ assertBool "" (not (solvable [] (V3 0 5 (-40)) (V3 0 0 (-50))))
-       ]
-  where
-    possible solids = solvable solids (V3 0 5 (-14))
-    solvable solids crystal to = isJust (solve (map obstacle solids) (Slack 0 0) Section{from = 0, crystal, to = circle 3 (Uses 1) to})
-
--- | Plays the checker's way through every section of an infinite course, also with the
--- launch off by as much as it says it may be.
-infiniteCourse :: Int -> Assertion
-infiniteCourse seed = mapM_ section [0 .. 24]
-  where
-    courses = iterate extend (newInfinite 0 (mkStdGen seed))
-    section n = do
-      -- With the solids of the three that come after it, too.
-      let course = courses !! (n + 4)
-          stage = course.latest !! 3
-          solids = concatMap (\s -> s.platform <> s.blocks) course.latest
-          start = (placed course.track.level stage.section.from){checkpoint = n}
-          clears launch = flip any (script solids stage.section launch) $ \events -> any ((> n) . (.checkpoint)) (takeWhile ((== 0) . (.deaths)) (runFrom course.track.level start events 12))
-      assertBool ("layer " <> show n <> ": " <> show stage.launch) (all clears (stage.launch : offBy stage.slack stage.launch))
-
--- | Goes along an infinite course and looks at what gets added to it. The corners of a
--- 21:9 screen show 2.4 times as far as the fog reaches.
-appearsInFog :: Int -> Assertion
-appearsInFog seed = go (0 :: Int) 0 (iterate (keepAhead 0) (inFront (newInfinite 0 (mkStdGen seed))) !! 30)
-  where
-    go 30 _ _ = pure ()
-    go n player i
-      | norm (goal - player) < 1 = go (n + 1) goal i
-      | otherwise = do
-          assertBool ("the next 4 sections are there, at layer " <> show n) (length i.track.level.checkpoints > n + 5)
-          assertBool ("nothing appears in sight, at layer " <> show n) (all (> 2.4 * fogFar) distances)
-          go n next longer
-      where
-        goal = (i.track.level.checkpoints !! (n + 1)).cpCentre
-        next = player + normalize (goal - player)
-        longer = keepAhead next i
-        distances =
-          [distanceTo s.poly next | s <- new (.solids)]
-            <> [norm (c.crystalPos - next) | c <- new (.crystals)]
-            <> [norm (c.cpCentre - next) - c.cpRadius | c <- new (.checkpoints)]
-        new :: (Level -> [a]) -> [a]
-        new things = drop (length (things i.track.level)) (things longer.track.level)
-
 proceduralTests :: [TestTree]
 proceduralTests =
   [ testCase ("every section can be passed the way it was made, map " <> show recipe.mapNumber) $
       forM_ (zip [0 ..] (reverse whole.made)) $ \(n, stage) ->
         assertBool (show n <> ": " <> describe stage.route.way) (stage.route.way.after `elem` launches whole.soFar.level n stage)
-  | recipe <- [defaultRecipe, defaultRecipe{mapNumber = 2, easiest = 10, hardest = 25}, defaultRecipe{mapNumber = 3, turns = 2, obstacles = 2}]
-  , let whole = last (buildMap defaultGaCurve recipe)
+  | recipe <- [defaultRecipe, defaultRecipe{mapNumber = 2, easiest = 10, hardest = 25}, defaultRecipe{mapNumber = 3, turns = 2, obstacles = 2}, endlessRecipe 4]
+  , whole <- take 1 (filter playable (buildMap defaultGaCurve recipe))
   ]
-    ++ [ testCase "a launch works for no longer than the menu says" $
+    ++ [ testCase "infinite mode starts out into the fog, and what it adds later is out of sight" $ do
+           let course = [m.soFar.level.checkpoints | m <- buildMap defaultGaCurve (endlessRecipe 1), playable m, m.steps == 0]
+               far a b = norm ((.cpCentre) b - a.cpCentre)
+           assertBool "into the fog" (all (> fogFar) [far a b | first <- take 1 course, a <- take 1 first, b <- take 1 (reverse first)])
+           assertBool "out of sight" (all (> outOfSight) [far a b | longer <- take 1 (filter ((> lead + 3) . length) course), (a, b) <- zip longer (drop lead longer)])
+       , testCase "a launch works for no longer than the menu says" $
            forM_ [(n, section) | n <- [10, 14, 25], section <- sectionsFrom 3 n n] $ \(n, (level, stage)) ->
              assertBool (show n <> ": " <> describe stage.route.way) (fromIntegral (length (launches level 0 stage)) * tickMs <= fst (marginsOf defaultRecipe n))
        , testCase "the search misses no superjump of a player who steers at random" $

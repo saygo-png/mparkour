@@ -3,7 +3,6 @@ module Mparkour.Scenery (Draw, within, oneOf, splits, Look (..), gate, touches) 
 
 import Control.Monad.State.Strict (StateT, state)
 import Data.Functor ((<&>))
-import Mparkour.Clearance (Block (..))
 import Mparkour.Geometry
 import Mparkour.Player
 import Mparkour.Prelude

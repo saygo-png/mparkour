@@ -17,7 +17,8 @@ import System.Random (mkStdGen, randoms, splitGen)
 
 -- | A map in the making.
 data Making = Making
-  { soFar :: Track
+  { plan :: Recipe
+  , soFar :: Track
   -- ^ Its level so far, and the ground.
   , made :: [Stage]
   -- ^ Its sections, newest first.
@@ -29,13 +30,26 @@ data Making = Making
 buildMap :: GaCurve -> Recipe -> [Making]
 buildMap curve recipe = scanl' (\m -> maybe m{steps = m.steps + 1} (`add` m)) opening (sectionsOf curve recipe)
   where
-    opening = Making{soFar = begun (startOf (siteAt curve recipe [] 1)) emptyLevel{levelName = "Procedural map", gaCurve = curve}, made = [], steps = 0}
-    add s m = Making{soFar = extended (s.platform ++ s.blocks) s.red s.crystal s.to m.soFar, made = s : m.made, steps = 0}
+    opening = Making{plan = recipe, soFar = begun (startOf (siteAt curve recipe [] 1)) emptyLevel{levelName = "Procedural map", gaCurve = curve}, made = [], steps = 0}
+    add s m = m{soFar = extended (s.platform ++ s.blocks) s.red s.crystal s.to m.soFar, made = s : m.made, steps = 0}
 
--- | How much of a map is there, up to 1. Nobody knows how many tries a section takes, so within
+-- | An infinite course is made so many sections ahead of the players.
+lead :: Int
+lead = 20
+
+-- | Whether a map can be played: all of it is there, or without an end so much that the rest is in the fog.
+playable :: Making -> Bool
+playable m = partOf m >= 1
+
+partOf :: Making -> Double
+partOf m
+  | endless m.plan = norm (maybe 0 (.to.cpCentre) (listToMaybe m.made)) / (fogFar + 30)
+  | otherwise = fromIntegral (length m.made) / fromIntegral m.plan.sections
+
+-- | How much of a map is there until it is ready, up to 1. Nobody knows how many tries a section takes, so within
 -- one this only gets closer and closer to all of it. Most take about 200 steps.
-portionOf :: Recipe -> Making -> Double
-portionOf recipe m = (fromIntegral (length m.made) + tried / (tried + 200)) / fromIntegral recipe.sections
+portionOf :: Making -> Double
+portionOf m = min 1 (partOf m + tried / (tried + 200) / fromIntegral (if endless m.plan then 7 else m.plan.sections))
   where
     tried = fromIntegral m.steps
 
@@ -43,7 +57,9 @@ portionOf recipe m = (fromIntegral (length m.made) + tried / (tried + 200)) / fr
 siteAt :: GaCurve -> Recipe -> [Stage] -> Int -> Site
 siteAt curve recipe before n = Site{curve, recipe, h = hardnessIn recipe (lerp recipe.easiest recipe.hardest done), beyond = 1, before = take 4 before}
   where
-    done = fromIntegral (n - 1) / fromIntegral (max 1 (recipe.sections - 1))
+    done
+      | endless recipe = 1 - exp (-(fromIntegral (n - 1) / 15))
+      | otherwise = fromIntegral (n - 1) / fromIntegral (max 1 (recipe.sections - 1))
 
 -- | The sections of a map, with a 'Nothing' for each step of work before each.
 sectionsOf :: GaCurve -> Recipe -> [Maybe Stage]

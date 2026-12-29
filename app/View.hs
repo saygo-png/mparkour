@@ -19,7 +19,7 @@ import Model
 import Mparkour.Bindings
 import Mparkour.Ghosts (Ghost (..), Log (..), Origin (..), Start (..))
 import Mparkour.Level
-import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, marginsOf, techName)
+import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, endless, marginsOf, techName)
 import Mparkour.Scheme
 import Mparkour.Sim
 import Mparkour.Ways (Route (..), describe)
@@ -36,14 +36,13 @@ data Msg
     Mounted
   | -- | Shows the game as it is now in a part of the page.
     Refresh
-  | -- | A new frame: its time, the input since the last one, and the look now (yaw and pitch).
-    Frame Double [Raw] (Double, Double)
+  | -- | A new frame: its time, the input since the last one, the look now (yaw and pitch), and what is made of a
+    -- procedural map.
+    Frame Double [Raw] (Double, Double) (Maybe Making)
   | -- | Draws the frame of this time.
     Draw Double
   | -- | That is done, and took so many ms.
     Drawn Double Double
-  | -- | Some work on the procedural map is done: how far it is now, and the work to come.
-    Worked [Making]
   | -- | Brings the page and the browser up to date with the game.
     Tell
   | -- | A new canvas, for this colorscheme.
@@ -163,9 +162,8 @@ data Hud = Hud
   , touch :: Bool
   , invited :: Bool
   -- ^ Whether a click anywhere starts the map.
-  , loading :: Maybe (Int, Int, Double)
-  -- ^ How many checkpoints there are of a map in the making, how many it will have, and how
-  --     full the bar is, up to 1.
+  , loading :: Maybe (MisoString, Double)
+  -- ^ How many checkpoints there are of a map in the making, and how full the bar is, up to 1.
   }
   deriving stock (Eq)
 
@@ -182,12 +180,12 @@ hudOf m =
     , timing = m.frames <$ guard (m.playing && m.options.showFrames)
     , touch = m.playing && m.phone
     , invited = m.page == Invited
-    , loading = (\made -> (length made.made + 1, m.options.recipe.sections + 1, m.loaded)) <$> (listToMaybe =<< m.making)
+    , loading = (\now -> (ms (length now.made + 1) <> (if endless now.plan then "" else " / " <> ms (now.plan.sections + 1)), m.loaded)) <$> m.making
     }
   where
     p = m.cur
     score
-      | isJust m.infinite = (("score", ms p.checkpoint), "Best " <> ms m.bestScore)
+      | isEndless m = (("score", ms p.checkpoint), "Best " <> ms m.bestScore)
       | otherwise = (("", "Checkpoint " <> ms (p.checkpoint + 1) <> skippedFrom <> " / " <> ms (length m.course.level.checkpoints)), "Deaths " <> ms p.deaths)
     skippedFrom = maybe "" (\was -> " (" <> ms (was.checkpoint + 1) <> ")") p.skippedFrom
     notices =
@@ -201,8 +199,8 @@ hudOf m =
       | otherwise = "Finished in " <> ms (clock (runSeconds p)) <> ". "
     freeMode = "Free mode: the ground is safe and GA is unlimited. " <> keysFor RestartRun m.options.bindings <> " to run again"
     hint
-      | isJust m.infinite, p.checkpoint > 0 = ""
-      | isJust m.infinite = maybe "" (\n -> "You reached " <> checkpointCount n <> ". ") m.lastScore <> "How far can you get? One reset ends the run."
+      | isEndless m, p.checkpoint > 0 = ""
+      | isEndless m = maybe "" (\n -> "You reached " <> checkpointCount n <> ". ") m.lastScore <> "How far can you get? One reset ends the run."
       | otherwise = maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint)
 
 waysOf :: Bindings -> Guide -> ([(MisoString, Bool)], [MisoString])
@@ -229,8 +227,8 @@ hud h =
          ]
       ++ [touchButtons | h.touch]
       ++ [button "invitation" (Play id) "Click to play" | h.invited]
-      ++ [ box "loading" [div_ [] [text ("Making the map: " <> ms made <> " / " <> ms wanted <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []], button "" (Change (\m -> m{making = Nothing})) "Cancel"]
-         | Just (made, wanted, done) <- [h.loading]
+      ++ [ box "loading" [div_ [] [text ("Making the map: " <> made <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []], button "" (Make (\m -> m{making = Nothing})) "Cancel"]
+         | Just (made, done) <- [h.loading]
          ]
   where
     notice (class', content) = box class' [text content]
@@ -261,7 +259,7 @@ procedural put =
   div_
     []
     [ put "infinite" (.bestScore) $ \best ->
-        div_ [] [row "Infinite mode" [button "" (Play startInfinite) "Play", span_ [] [text ("Best " <> ms best)]], line "Random sections that get harder and never end. One reset ends the run."]
+        div_ [] [row "Infinite mode" [button "" (Make startInfinite) "Play", span_ [] [text ("Best " <> ms best)]], line "Random sections that get harder and never end. One reset ends the run."]
     , put "recipe" (.options.recipe) recipeRows
     , row "" [button "" (Make startProcedural) "Play"]
     ]
@@ -305,8 +303,7 @@ friendsOf m = [(ms g.name, place g, if isHere m g || origin == FromFile "" then 
       _ | isHere m g -> "Checkpoint " <> ms (g.now.checkpoint + 1)
       FromFile "" -> "In the menu"
       FromFile file -> maybe (ms file) (ms . (.mapLevel.levelName)) (Map.lookup (ms file) m.maps)
-      Endless _ _ -> "Infinite mode"
-      Made _ -> "Procedural map"
+      Made recipe -> if endless recipe then "Infinite mode" else "Procedural map"
 
 -- | The player's name, and the room or a button to make one.
 multiplayer :: Put c -> View c () m Msg
@@ -326,7 +323,6 @@ multiplayer put =
     join origin = case origin of
       Made _ -> Make (goTo origin)
       FromFile _ -> Play (goTo origin)
-      Endless _ _ -> Play (goTo origin)
 
 -- | The maps to choose from, and beside them the details of one. An upright phone has no room
 -- beside them: there the details the player asks for cover the map's picture.

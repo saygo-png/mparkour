@@ -5,6 +5,7 @@
 module Main (main) where
 
 import Control.Concurrent (MVar, ThreadId, killThread, newEmptyMVar, putMVar, takeMVar, tryTakeMVar)
+import Control.Exception (AllocationLimitExceeded (..), finally, handle)
 import Data.Map qualified as Map
 import Input (Input)
 import Input qualified
@@ -14,12 +15,13 @@ import Miso.DSL (asyncCallback1, requestAnimationFrame)
 import Miso.FFI (addEventListener)
 import Miso.FFI qualified
 import Miso.String qualified
-import Model
+import Model hiding (pace)
+import Model qualified
 import Mparkour.Ghosts (Log (..), Origin (..), Start (..))
 import Mparkour.Ghosts qualified as Ghosts (Ghost (..))
 import Mparkour.Level hiding (OrbKind (..))
 import Mparkour.MapFile (parseMap)
-import Mparkour.Procedural (Making)
+import Mparkour.Procedural (Making (..), Recipe (sections))
 import Mparkour.Scheme (colourOf, toHex)
 import Mparkour.Sim
 import Net qualified
@@ -28,6 +30,7 @@ import Sound qualified
 import Storage (Options (..), same, schemeOf)
 import Storage qualified
 import System.IO (fixIO)
+import System.Mem (disableAllocationLimit, enableAllocationLimit, setAllocationCounter)
 import System.Random (mkStdGen)
 import View
 import Web
@@ -53,8 +56,10 @@ data Devices = Devices
   -- ^ Full once the game has moved on to the last frame, so that the next one may come.
   , maker :: MVar ThreadId
   -- ^ What makes the latest procedural map.
-  , progress :: IORef [Making]
-  -- ^ How far that map is, and after each step of work.
+  , made :: IORef (Maybe Making)
+  -- ^ How far that map is.
+  , pace :: IORef (Int, Double)
+  -- ^ How many sections it should have by now, and for how many ms to work on them at a time.
   }
 
 -- | Miso may take several messages at once, all with the context from before them. So the
@@ -66,21 +71,17 @@ update :: Devices -> MisoString -> (Model -> a) -> Msg -> Effect World () a Msg
 update devices name pick = \case
   Mounted -> subscribe (if name `elem` ["page", "hud"] then inGame else inMenu) (\() -> Refresh) (const Refresh)
   Refresh -> getContext >>= put . pick . (.now)
-  Frame t raws camera -> do
-    modifyContext (\w -> w{now = nextFrame t raws camera w.now})
+  Frame t raws camera made -> do
+    modifyContext (\w -> w{now = nextFrame t raws camera made w.now})
     sync (pure (Draw t))
   Draw t -> do
     w <- getContext
-    sync $ case w.now.making of
-      Just _ -> Worked <$> readIORef devices.progress <* putMVar devices.moved ()
-      Nothing -> do
-        putMVar devices.moved ()
-        -- Not for a frame that only did what was planned, nor for one that already has a later one.
-        if w.now.lastFrame == Just t then Drawn t <$> draw devices w else pure Tell
-  Worked progress -> do
-    modifyContext (\w -> w{now = worked progress w.now})
-    -- The loading screen stays until the map is drawn.
-    unless (null (drop 1 progress)) $ sync (pure Tell)
+    sync $ do
+      putMVar devices.moved ()
+      writeIORef devices.pace $! Model.pace w.now
+      -- Not for a frame that only did what was planned, nor for one that already has a later one. The loading
+      -- screen stays until the map is drawn.
+      if w.now.lastFrame == Just t then Drawn t <$> draw devices w else pure Tell
   Drawn t drawMs -> do
     w <- getContext
     modifyContext (\w' -> w'{now = w'.now{drawMs, sounds = []}})
@@ -97,7 +98,7 @@ update devices name pick = \case
     sync (changed devices (\m -> m{page = Starting, planned = [id, f]}))
   Make f -> do
     w <- getContext
-    sync_ (Sound.resume devices.audio >> mapM_ (makeMap devices) (f w.now).making)
+    sync_ (Sound.resume devices.audio >> makeMap devices (work (f w.now)))
     sync (changed devices f)
   Change f -> sync (changed devices f)
   Heard f -> modifyContext (\w -> w{now = f w.now})
@@ -133,13 +134,13 @@ inMenu = topic "menu"
 -- | The browser's frames, and when it locks or frees the pointer. Miso's 'Miso.rAFSub' has a
 -- synchronous callback, which leaves miso's thread asleep unless it is drawing the page.
 browserSub :: Devices -> Sub a Msg
-browserSub Devices{input, moved} sink _ = do
+browserSub Devices{input, moved, made} sink _ = do
   -- After the listener in "Input".
   document <- jsg "document"
   Function onLock <- addEventListener document "pointerlockchange" (\_ -> sink (Change id))
   onFrame <- fixIO $ \onFrame -> asyncCallback1 $ \time -> do
     t <- fromJSValUnchecked time
-    sink =<< Frame t <$> Input.drain input t <*> Input.currentLook input
+    sink =<< Frame t <$> Input.drain input t <*> Input.currentLook input <*> readIORef made
     -- Frames that come faster than the game can keep up with would pile up.
     takeMVar moved
     void (requestAnimationFrame onFrame)
@@ -148,29 +149,39 @@ browserSub Devices{input, moved} sink _ = do
 
 -- | Makes a map in a thread of its own, because hidden pages have no frames. There, timers are slow too.
 makeMap :: Devices -> [Making] -> IO ()
-makeMap devices steps = stopMaking devices >> writeIORef devices.progress steps >> forkIO (go steps) >>= putMVar devices.maker
+makeMap devices steps = do
+  mapM_ killThread =<< tryTakeMVar devices.maker
+  writeIORef devices.made Nothing
+  forkIO (go steps) >>= putMVar devices.maker
   where
-    go now = do
-      later <- workOn now
-      writeIORef devices.progress later
-      hidden <- get (jsg "document") "hidden"
-      unless hidden $ threadDelay 4000
-      unless (null (drop 1 later)) $ go later
+    go rest = forM_ (listToMaybe rest) $ \now -> do
+      writeIORef devices.made (Just now)
+      (needed, time) <- readIORef devices.pace
+      if
+        | length now.made >= now.plan.sections -> pure ()
+        | length now.made >= needed -> threadDelay 100000 >> go rest
+        | otherwise -> do
+            next <- workOn time rest
+            hidden <- get (jsg "document") "hidden"
+            unless hidden $ threadDelay 4000
+            go next
 
-stopMaking :: Devices -> IO ()
-stopMaking devices = mapM_ killThread =<< tryTakeMVar devices.maker
-
--- | Works on a map for a while, but not for so long that the page stops responding.
-workOn :: [a] -> IO [a]
-workOn steps = do
+-- | Works on a list for so many ms, and gives the rest of it, at least the last one. One step can take longer than a frame, so the work also
+-- stops within one: it goes on from there the next time.
+workOn :: Double -> [a] -> IO [a]
+workOn time steps = do
   start <- Miso.FFI.now
-  let go n = \case
-        _ : later@(_ : _) -> do
-          t <- Miso.FFI.now
-          if t - start < 20 && n < most then go (n + 1) later else pure later
-        done -> pure done
+  let go n rest = do
+        t <- Miso.FFI.now
+        if t - start >= time || n > most
+          then pure rest
+          else go (n + 1) =<< handle (\AllocationLimitExceeded -> pure rest) (portion rest `finally` disableAllocationLimit)
   go 1 steps
   where
+    portion rest = do
+      setAllocationCounter 300000
+      enableAllocationLimit
+      evaluate (case drop 1 rest of [] -> rest; later -> later)
     -- For a clock that stands still, as in the browser test.
     most = 200 :: Int
 
@@ -194,7 +205,6 @@ remember devices before m = do
   unless (m.options `same` before.options) $ applyOptions devices.input m.options >> Sound.setVolume devices.audio m.options.volume >> Storage.saveOptions m.options
   unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.save ("runs." <> g.file) g.runs
   when (m.bestScore /= before.bestScore) $ Storage.save "best.infinite" m.bestScore
-  when (isJust before.making && isNothing m.making) $ stopMaking devices
   when (m.page /= before.page) $ sequence_ [Input.captureKeys devices.input | Rebinding _ <- [m.page]]
 
 applyOptions :: Input -> Options -> IO ()
@@ -282,7 +292,8 @@ play linked = do
   bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"
   moved <- newEmptyMVar
   maker <- newEmptyMVar
-  progress <- newIORef []
+  made <- newIORef Nothing
+  pace <- newIORef (0, 0)
   sent <- newIORef Net.notYet
   link <- get (jsg "location") "href"
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< call (jsg "Date") "now" () :: IO Double)
@@ -291,7 +302,7 @@ play linked = do
       -- 122 random bits. What is shorter could be guessed.
       secret = mfilter ((== 36) . Miso.String.length) (Just (Miso.String.drop 6 (snd (Miso.String.breakOn "#room=" link))))
       room = Room{link, copied = False, mine = Log (Start 0 (FromFile "") 0 0 mempty) mempty, others = Map.empty} <$ secret
-      devices = Devices{input, audio, sent, moved, maker, progress}
+      devices = Devices{input, audio, sent, moved, maker, made, pace}
       page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
   startAppWithContext
     (Map.insert "input" BUBBLE defaultEvents)
