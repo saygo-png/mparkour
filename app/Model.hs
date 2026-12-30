@@ -512,7 +512,7 @@ walk walked p
   where
     speed = norm (horizontal p.vel)
     walked' = walked + speed * tickDt
-    (stride, volume) = if p.crouched then (1.5, 0.03) else (2, 0.06)
+    (stride, volume) = if p.crouched then (1.5, 0.015) else (2, 0.03)
 
 gliding :: PlayerState -> Bool
 gliding p = Set.member Jump p.held && not p.grounded && isNothing p.ga && p.vel.y <= 1e-6 - glideFallSpeed

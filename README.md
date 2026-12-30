@@ -255,10 +255,9 @@ nix develop .#e2e --command node web/previews.mjs publish
   `web/sounds/lun.mp3`. Changed: converted to MP3.
 - [Symphonic Choir Arpeggio - I - Variation II](https://freesound.org/people/GregorQuendel/sounds/685055/)
   by GregorQuendel ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/),
-  so not for commercial use), the GA, launch and bhop sounds
-  and the hint of a choir in the footsteps:
-  `web/sounds/ga.wav`, `web/sounds/launch.wav`, `web/sounds/launch_full.wav`,
-  `web/sounds/bhop.wav` and `web/sounds/footsteps.wav`. Changed: the opening is
+  so not for commercial use), the GA, launch and bhop sounds:
+  `web/sounds/ga.wav`, `web/sounds/launch.wav`, `web/sounds/launch_full.wav`
+  and `web/sounds/bhop.wav`. Changed: the opening is
   evened out into a smooth swell, and short pieces are overlapped into chords, some
   of them an octave or two up or down. The bhop sound is a single note.
 - [Wine glass clink deeper.wav](https://freesound.org/people/lmr9/sounds/178178/)
