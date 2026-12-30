@@ -251,6 +251,48 @@ Y = falls out of the rules, L = likely but needs tuning, D = needs a designed ru
 
 Only D and S rows get explicit mechanics, and only deliberately.
 
+### 7.1 All techs and what they are built from [USER]
+
+SJ = superjump, sling = slingshot, bhop = bunnyhop. A tech without anything it is built from is a mechanic of its own.
+
+| Tech | Built from | What it is |
+|---|---|---|
+| GA | | The dash to a target |
+| Glide | | Holding jump in the air falls slowly |
+| Bhop | | A jump on landing |
+| Orbs, Kill Orbs | | Orbs that have to be picked up, and orbs that kill |
+| Refresh Orb | GA | An orb that gives a GA back |
+| Sit Emote | | At its end the character gains height without starting from the ground, for a longer glide and bhop |
+| Flying Sit Emote | | Started on the ground and carried off a ledge: the player floats down and gets the gain in height in the air |
+| Balance | | Standing still for 3 s on a slippery surface with the keys and the geometry, which launches the player up |
+| Stuck | | A spot on a slippery surface where the player can't move, or hardly, which gives the same launch |
+| GA Cancel | GA | A GA that ends without a sling or SJ |
+| End of GA Bend | GA | A short time at the end of GA in which the player can move a bit |
+| Crouch GA | GA | Crouch, then GA fast: the GA goes lower and an SJ higher |
+| Reverse Crouch GA | GA | GA while standing up: the GA goes higher |
+| Crouchless Crouch GA | GA | Jump, and GA just before landing: like a crouch GA without the crouch |
+| Sling | GA | A launch along the look |
+| Crouch GA Sling | Crouch GA, Sling | A sling out of a crouch GA |
+| Backwards Sling | Sling | A sling with the back key while looking forward |
+| Tapered Sling | Sling | GA stays held to keep the speed, and short glides change the path |
+| Cancel Sling | Sling | Cancel GA and sling right after: much slower than a sling with the same charge |
+| Slingdown | Sling | A jump of one tick while looking far down. A longer one doesn't go down as steeply |
+| SJ | GA | A launch upward |
+| Crouch SJ | Crouch GA, SJ | An SJ out of a crouch GA |
+| Cancel SJ | SJ | Like a cancel sling, but hardly lower than an SJ. Late in the dip, where the feet touch the ground, it regains the bhop |
+| Instant SJ | SJ | With a beamed target above, fall along a wall and tap GA: goes far up without charge |
+| High Velocity Bhop | Bhop, GA | A bhop at high speed, often out of a slingdown |
+| Regen Bhop | Bhop, SJ or Sling | Getting the bhop back without dying, with a wheeled sling or a cancel SJ |
+| Wheeled Sling Regen Bhop | Sling, Regen Bhop | A sling with a jump of one tick while the dip at the end of GA touches the ground |
+| Propjump | GA | GA to a beamed target from behind geometry, to get stuck there on purpose and charge in place |
+| Beamless Propjump | GA | The same without a beam, where the player gets stuck anyway, often with a crouch GA or reverse crouch GA |
+| Walking Slant Jump | GA | Walking down a slight slope bumps the player down. GA in that moment goes lower |
+| Reverse Walking Slant Jump | GA | The same, but the GA curves up, more than a reverse crouch GA |
+| Reverse Slant Jump | GA | The same bump from jumping onto some surfaces, to curve GA up |
+| Roll | GA | Bouncing off the geometry at high speed |
+
+The game has no emotes. Crouchless crouch GA and the slant jumps come out of the rules, but much weaker than described.
+
 ---
 
 ## 8. Acceptance tests
