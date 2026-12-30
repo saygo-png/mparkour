@@ -113,11 +113,12 @@ test-suite acceptance
   hs-source-dirs: test
   main-is: Acceptance.hs
   other-modules: CourseRuns
-  -- Tasty runs the tests on every core.
+  -- Tasty runs the tests on every core. They make a lot of garbage: with room for it, the cores stop less often to
+  -- collect it.
   ghc-options:
     -threaded
     -rtsopts
-    -with-rtsopts=-N
+    "-with-rtsopts=-N -A64m"
 
   build-depends:
     base,
