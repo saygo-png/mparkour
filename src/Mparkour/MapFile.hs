@@ -3,7 +3,7 @@
 --
 -- Map units are 32 to a metre, z up; the map's +y is the game's -z.
 -- Quake and Valve 220 faces both work.
-module Mparkour.MapFile (parseMap) where
+module Mparkour.MapFile (parseMap, parseAbout) where
 
 import Data.Char (digitToInt, isDigit)
 import Data.List (elemIndex)
@@ -19,6 +19,10 @@ parseMap src = do
   where
     numbered = filter (not . skipped . snd) (zip [1 ..] (lines src))
     skipped l = all isSpace l || "//" `isPrefixOf` l
+
+-- | Reads only what the start of a map says of it: a level with nothing but its name, description and difficulty.
+parseAbout :: String -> Either String Level
+parseAbout src = about (emptyBlock 0){keys = mapMaybe keyValue (takeWhile (`notElem` ["{", "}"]) (drop 1 (dropWhile (/= "{") (lines src))))}
 
 -- * Blocks
 
@@ -99,7 +103,7 @@ toLevel es = do
     check e (textOf "classname" e `elem` ["trigger_kill", "checkpoint", "crystal", "orb_refresh", "orb_required"] ++ groups) $
       "unknown entity " <> show (textOf "classname" e) <> " (editor/mparkour/mparkour.fgd lists the ones the game knows)"
 
-  difficulty <- optional world "difficulty" $ \s -> find ((== map toLower s) . map toLower . difficultyName) every
+  level <- about world
   solids <- traverse solid (concatMap (.blocks) (named groups))
   killZones <- map (.poly) <$> traverse solid (concatMap (.blocks) (named ["trigger_kill"]))
 
@@ -134,7 +138,7 @@ toLevel es = do
 
   check world (not (null checkpoints)) "the map has no checkpoint"
   let crystals = map fst crystalsBy
-  Right emptyLevel{levelName = fromMaybe "Untitled" (lookup "name" world.keys), description = textOf "description" world, difficulty, solids, crystals, checkpoints, orbs, killZones}
+  Right level{solids, crystals, checkpoints, orbs, killZones}
   where
     groups = ["worldspawn", "func_group", "func_detail"]
     named names = filter ((`elem` names) . textOf "classname") es
@@ -144,6 +148,11 @@ toLevel es = do
     holder kind e = do
       n <- lookup kind e.keys
       find (\g -> textOf "_tb_type" g == kind && textOf "_tb_id" g == n) es
+
+about :: Block -> Either String Level
+about world = do
+  difficulty <- optional world "difficulty" $ \s -> find ((== map toLower s) . map toLower . difficultyName) every
+  Right emptyLevel{levelName = fromMaybe "Untitled" (lookup "name" world.keys), description = textOf "description" world, difficulty}
 
 -- | What there must be, or else an error about a block.
 needed :: Block -> String -> Maybe a -> Either String a

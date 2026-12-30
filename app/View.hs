@@ -225,7 +225,7 @@ hud h =
          ]
       ++ [touchButtons | h.touch]
       ++ [button "invitation" (Play id) "Click to play" | h.invited]
-      ++ [ box "loading" [div_ [] [text ("Making the map: " <> made <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []], button "" (Change (\m -> m{making = Nothing})) "Cancel"]
+      ++ [ box "loading" [spinner, div_ [] [text ("Making the map: " <> made <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []], button "" (Change (\m -> m{making = Nothing})) "Cancel"]
          | Just (made, done) <- [h.loading]
          ]
   where
@@ -300,7 +300,7 @@ friendsOf m = [(ms g.name, place g, if isHere m g || origin == FromFile "" then 
     place g = case g.heard.start.origin of
       _ | isHere m g -> "Checkpoint " <> ms (g.now.checkpoint + 1)
       FromFile "" -> "In the menu"
-      FromFile file -> maybe (ms file) (ms . (.mapLevel.levelName)) (Map.lookup (ms file) m.maps)
+      FromFile file -> maybe (ms file) (ms . (.about.levelName)) (Map.lookup (ms file) m.maps)
       Made recipe -> if endless recipe then "Infinite mode" else "Procedural map"
 
 -- | The player's name, and the room or a button to make one.
@@ -337,13 +337,17 @@ mapSelection put =
 previewId :: MisoString -> MisoString
 previewId = ("preview " <>)
 
+-- | The logo's diamond, for as long as something loads.
+spinner :: View c () m Msg
+spinner = box "spinner" []
+
 mapTile :: Maybe MisoString -> Maybe MisoString -> GameMap -> View c () m Msg
 mapTile asked selected g =
   -- With a key, so that a preview stays with its map.
   div_ [class_ "map", Miso.key_ g.file] $
     [ button_
         [class_ "start", onClick (Play (playMap g.file))]
-        [canvas_ [id_ (previewId g.file), width_ (ms (fst previewSize)), height_ (ms (snd previewSize))] [], h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g]
+        [box "preview" [canvas_ [id_ (previewId g.file), width_ (ms (fst previewSize)), height_ (ms (snd previewSize))] [], spinner], h2_ [] [text (ms g.about.levelName)], difficultyLine g]
     ]
       ++ concat [[box "about" (aboutMap g), button "info close" (open (Maps Nothing)) "Close"] | asked == Just g.file]
       ++ [button (if selected == Just g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"]
@@ -360,12 +364,12 @@ selectedMap m = listToMaybe (mapMaybe (`Map.lookup` m.maps) (maybeToList (askedM
 mapDetails :: Maybe GameMap -> View c () m Msg
 mapDetails selected =
   box "details" $
-    concat [[h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g] ++ aboutMap g | Just g <- [selected]]
+    concat [[h2_ [] [text (ms g.about.levelName)], difficultyLine g] ++ aboutMap g | Just g <- [selected]]
 
 -- | A map's description and the runs on it.
 aboutMap :: GameMap -> [View c () m Msg]
 aboutMap g =
-  [line (ms g.mapLevel.description)]
+  [line (ms g.about.description)]
     ++ [line ("Best time " <> ms (clock (minimum ((.seconds) <$> runs)))) | Just runs <- [nonEmpty g.runs]]
     ++ [runsGraph runs | Just runs <- [nonEmpty (reverse (take 30 g.runs))], length runs > 1]
 
@@ -393,7 +397,7 @@ runsGraph runs =
 difficultyLine :: GameMap -> View c () m Msg
 difficultyLine g = div_ [] (text name : [span_ [class_ "completed"] [text " ✓"] | not (null g.runs)])
   where
-    name = maybe "" (ms . difficultyName) g.mapLevel.difficulty
+    name = maybe "" (ms . difficultyName) g.about.difficulty
 
 settings :: Put c -> View c () m Msg
 settings put =

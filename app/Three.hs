@@ -93,6 +93,6 @@ JS("$1.compileAsync($2, $3, $4).then(async () => { const gl = $1.getContext(), p
 JS("!!$1.ready", isReady, Object -> IO Bool)
 -- | Draws a scene off screen, into a target of this size, and then, once the GPU is done, into the page's canvas of this
 -- id, upside down. Not on the game's canvas, as some browsers show what is drawn there right away.
-JS("const to = document.getElementById($7); if (to && !to.waiting) { to.waiting = true; to.pixels ||= new ImageData($3, $4); $1.setRenderTarget($2); $1.render($5, $6); $1.setRenderTarget(null); $1.readRenderTargetPixelsAsync($2, 0, 0, $3, $4, to.pixels.data).then(() => to.getContext('2d').putImageData(to.pixels, 0, 0)).catch(console.error).finally(() => (to.waiting = false)); }", renderTo, JSVal -> JSVal -> Int -> Int -> Object -> Object -> JSVal -> IO ())
+JS("const to = document.getElementById($7); if (to && !to.waiting) { to.waiting = true; to.pixels ||= new ImageData($3, $4); $1.setRenderTarget($2); $1.render($5, $6); $1.setRenderTarget(null); $1.readRenderTargetPixelsAsync($2, 0, 0, $3, $4, to.pixels.data).then(() => { to.getContext('2d').putImageData(to.pixels, 0, 0); to.className = 'drawn'; }).catch(console.error).finally(() => (to.waiting = false)); }", renderTo, JSVal -> JSVal -> Int -> Int -> Object -> Object -> JSVal -> IO ())
 -- | How often a texture repeats over a unit of its coordinates, and where it starts.
 JS("$1.repeat.set($2, $3); $1.offset.set($4, $5)", setCoordinates, Texture -> Double -> Double -> Double -> Double -> IO ())
