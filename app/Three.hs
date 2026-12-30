@@ -31,6 +31,10 @@ type Texture = Obj Pictured
 new :: (ToArgs args) => MisoString -> args -> IO (Obj kind)
 new name args = toJSVal name >>= \kind -> Obj <$> (jsNew kind =<< toJSVal =<< toArgs args)
 
+-- | One of three.js's own shapes, by its numbers. Three.js takes 1 for true.
+shape :: MisoString -> [Double] -> IO Geometry
+shape = new
+
 -- | A @Float32Array@ of these numbers, made in one call however many there are.
 floats :: [Double] -> IO JSVal
 floats xs = withArrayLen xs (flip jsFloats)
@@ -81,8 +85,14 @@ JS("$1.visible = false", jsHide, Object -> IO ())
 JS("$1.visible = true; $1.position.set($2, $3, $4); $1.quaternion.set($5, $6, $7, $8); $1.scale.set($9, $10, $11)", jsPlace, Object -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> IO ())
 JS("$1.setXYZW($2, $3, $4, $5, $6); $1.addUpdateRange(4 * $2, 4); $1.needsUpdate = true", jsVertex, JSVal -> Int -> Double -> Double -> Double -> Double -> IO ())
 JS("new Float32Array(new Float64Array(__exports.memory.buffer, $1, $2))", jsFloats, Ptr Double -> Int -> IO JSVal)
-JS("$1.opacity = $2", setOpacity, Paint -> Double -> IO ())
-JS("$1.forceSinglePass = !!$2", setSinglePass, Paint -> Bool -> IO ())
+-- | For what is drawn with one paint of its own.
+JS("$1.material.opacity = $2", setOpacity, Object -> Double -> IO ())
+JS("$1.material.color.set($2)", setColour, Object -> Int -> IO ())
+JS("$1.material.forceSinglePass = !!$2", setSinglePass, Object -> Bool -> IO ())
+-- | Paints a group and everything in it with one paint.
+JS("$1.traverse((o) => { o.material = $2; })", paintAll, Object -> Paint -> IO ())
+-- | What has a higher number is drawn later.
+JS("$1.renderOrder = $2", setOrder, Object -> Int -> IO ())
 JS("$1.render($2, $3)", render, JSVal -> Object -> Object -> IO ())
 -- | Compiles what an object needs to be seen by a camera in a scene, without making the page wait for it. Firefox can't
 -- tell when its shaders are done (it has no KHR_parallel_shader_compile), but does its work for WebGL in order, so
@@ -94,5 +104,3 @@ JS("!!$1.ready", isReady, Object -> IO Bool)
 -- | Draws a scene off screen, into a target of this size, and then, once the GPU is done, into the page's canvas of this
 -- id, upside down. Not on the game's canvas, as some browsers show what is drawn there right away.
 JS("const to = document.getElementById($7); if (to && !to.waiting) { to.waiting = true; to.pixels ||= new ImageData($3, $4); $1.setRenderTarget($2); $1.render($5, $6); $1.setRenderTarget(null); $1.readRenderTargetPixelsAsync($2, 0, 0, $3, $4, to.pixels.data).then(() => { to.getContext('2d').putImageData(to.pixels, 0, 0); to.className = 'drawn'; }).catch(console.error).finally(() => (to.waiting = false)); }", renderTo, JSVal -> JSVal -> Int -> Int -> Object -> Object -> JSVal -> IO ())
--- | How often a texture repeats over a unit of its coordinates, and where it starts.
-JS("$1.repeat.set($2, $3); $1.offset.set($4, $5)", setCoordinates, Texture -> Double -> Double -> Double -> Double -> IO ())

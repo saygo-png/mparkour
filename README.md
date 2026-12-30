@@ -127,9 +127,8 @@ does a few of its steps (`workOn`) in place of drawing the game.
 
 **Drawing** (`app/Render.hs`). What moves by itself in every level (the wand's sway,
 the leaf) is one value, `Motion`, which the pure `advance` moves on to the frame's time.
-Crystals, orbs and checkpoints are each a `Dissolve`, which says from a frame whether it
-should be there; the pure `comeAndGo` moves all of them on. `draw` hands the results to
-three.js.
+Crystals, orbs and checkpoints are each made of `Look`s, which say from a frame whether they
+should be there; `comeAndGo` fades them in and out. `draw` hands the results to three.js.
 
 **JS calls** are all Haskell. A three.js object's type says what kind it is (`Object`,
 `Paint`, `Geometry` or `Texture`), and `Three` has a function for each property that
