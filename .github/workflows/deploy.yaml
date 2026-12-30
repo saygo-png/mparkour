@@ -1,8 +1,8 @@
 name: Deploy the game to GitHub Pages
 
 # On a pull request it only builds the site and runs the end-to-end test on it,
-# without deploying or saving caches. A site that a pull request's run built from
-# the same files is used again (.github/find-results.sh).
+# without deploying or saving caches. `main` deploys the site that a pull
+# request's run built from the same files, if there is one (.github/find-results.sh).
 on:
   push:
     branches: ["main"]
@@ -22,8 +22,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  # One job, as each takes about 8 s to start.
+  site:
     runs-on: ubuntu-latest
+    environment:
+      # A pull request has none.
+      name: ${{ github.event_name != 'pull_request' && 'github-pages' || '' }}
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      refresh: ${{ steps.earlier.outputs.run != '' && steps.earlier.outputs.stale == 'true' }}
+      nix: ${{ steps.keys.outputs.nix }}
+      cabal: ${{ steps.keys.outputs.cabal }}
+      hackage: ${{ steps.keys.outputs.hackage }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -84,15 +94,16 @@ jobs:
           echo "### [Play this pull request](${{ steps.single-file.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
           echo "Download the HTML file and open it in a browser." >> "$GITHUB_STEP_SUMMARY"
 
-      # Uploaded last, so an earlier run with a site also has the HTML file.
-      - name: Keep the site for later runs
-        if: github.event_name == 'pull_request' && steps.earlier.outputs.run == ''
-        uses: actions/upload-artifact@v7
+      # Uploaded last, so an earlier run with a site also has the HTML file. For that,
+      # only a pull request's site has a name that later runs find.
+      - name: Upload the site
+        id: upload
+        if: steps.earlier.outputs.run == ''
+        uses: actions/upload-pages-artifact@v5
         with:
-          name: ${{ steps.earlier.outputs.artifact }}
+          name: ${{ github.event_name == 'pull_request' && steps.earlier.outputs.artifact || 'github-pages' }}
           path: publish
           retention-days: 30
-          overwrite: true
 
       - name: Link the earlier run's single-file build
         if: github.event_name == 'pull_request' && steps.earlier.outputs.run != ''
@@ -105,29 +116,25 @@ jobs:
           echo "### [Play this pull request]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts/$id)" >> "$GITHUB_STEP_SUMMARY"
           echo "Download the HTML file and open it in a browser." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Download the earlier run's site
-        if: github.event_name != 'pull_request' && steps.earlier.outputs.run != ''
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ steps.earlier.outputs.artifact }}
-          path: publish
-          run-id: ${{ steps.earlier.outputs.run }}
-          github-token: ${{ github.token }}
-
-      - name: Upload artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: ./publish
-
-  deploy:
-    if: github.event_name != 'pull_request'
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/deploy-pages.sh "${{ steps.earlier.outputs.id || steps.upload.outputs.artifact_id }}"
+
+  # The site came from a pull request, which can't save caches for others.
+  caches:
+    needs: site
+    if: needs.site.outputs.refresh == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Save the caches
+        uses: ./.github/actions/build-dependencies
+        with:
+          nix-key: ${{ needs.site.outputs.nix }}
+          cabal-key: ${{ needs.site.outputs.cabal }}
+          hackage-key: ${{ needs.site.outputs.hackage }}

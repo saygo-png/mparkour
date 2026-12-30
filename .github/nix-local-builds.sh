@@ -2,7 +2,7 @@
 # Keeps what the flake checks need that cache.nixos.org doesn't have (miso,
 # built natively) in DIR, for actions/cache.
 #
-#   nix-local-builds.sh save DIR CHECK...   after building the CHECKs
+#   nix-local-builds.sh save DIR CHECK...   what the CHECKs need, built if it isn't there
 #   nix-local-builds.sh restore DIR         before building them
 #
 # A Nix store cache of the checks' inputs would be 4.6 GB, mostly GHC, which
@@ -18,6 +18,7 @@ case $mode in
 save)
   inputs=()
   for check in "$@"; do
+    nix build --no-link --print-build-logs ".#checks.x86_64-linux.$check.inputDerivation"
     drv=$(nix eval --raw ".#checks.x86_64-linux.$check.drvPath")
     mapfile -t -O "${#inputs[@]}" inputs < <(nix-store --query --references "$drv" | grep '\.drv$' | xargs nix-store --query --outputs)
   done
