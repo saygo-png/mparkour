@@ -31,6 +31,8 @@ connect directly, so everyone in a room can find out the others' IP addresses. W
 server of [Metered](https://www.metered.ca) passes on what they send. The key for it in `web/index.html` is made to be
 public. The free plan has 20 GB a month.
 
+**Your best run.** On a map that you have finished, a ghost of your best run plays along. The settings turn it off.
+
 **The fastest way.** `T` shows how to get to the next checkpoint: a line along the predicted flight, and
 a list of the tech combinations that work with the time each takes. `Y` switches to another one.
 Sections of a procedural map are made around a way, so there it shows that one.
@@ -61,7 +63,7 @@ your colorschemes.
 | `src/Mparkour/Steer.hs`, `cbits/steer.c` | The search for easy ways through a procedural section, for a player who steers. |
 | `web/maps/` | The courses, as TrenchBroom maps, which the map selection shows. The tests play `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
-| `src/Mparkour/Ghosts.hs` | A run as the inputs to send to others, and their ghosts, played in the sim from theirs. |
+| `src/Mparkour/Ghosts.hs` | A run as its inputs, and the ghosts that play one in the sim: the others in a room, and the best run. |
 | `src/Mparkour/Bindings.hs` | Which keys do what: any number of bindings per action, each one or more keys held together. |
 | `src/Mparkour/Scheme.hs` | The colorschemes, and what each of their colours is for. |
 | `src/Mparkour/Prelude.hs` | What every module uses: the common part of base, the constants and the maths. |
@@ -69,7 +71,7 @@ your colorschemes.
 | `app/Main.hs` | The miso app: the frame loop, and every effect of a change to the model (sound, storage, bindings). |
 | `app/Model.hs` | The game around the sim as pure functions: the run clock, the menu's page, the options, loading a course. |
 | `app/View.hs` | The HUD, the menu and the touch buttons. |
-| `app/Net.hs` | Rooms: what the players send each other. |
+| `app/Net.hs` | Rooms: what the players send each other. Also how a run is saved. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Sound effects with WebAudio, from samples and oscillators. |
 | `app/Storage.hs` | The options in one table: how each is saved, set, reset and shown. What the browser remembers. |

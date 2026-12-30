@@ -1,10 +1,10 @@
 -- | Rooms: sends the run here to the others in the room, and hears of theirs. The connection is made
--- in web/index.html, with trystero.
-module Net (Sent, notYet, join, tell) where
+-- in web/index.html, with trystero. Also how a run is saved.
+module Net (Sent, notYet, join, tell, toSave, fromSaved) where
 
 import Control.Monad ((>=>))
 import Data.Foldable (toList)
-import Data.List (elemIndex)
+import Data.List (elemIndex, scanl')
 import Data.Map.Strict qualified as Map
 import Data.Sequence qualified as Seq
 import Miso.DSL (asyncCallback, asyncCallback1, asyncCallback2)
@@ -38,24 +38,40 @@ join sent change secret = do
     from <- fromJSValUnchecked peer
     message <- decode <$> fromJSValUnchecked text
     forM_ (message :: Maybe Message) $ \(name, start, ticks) ->
-      others (Map.alter (hear (take 16 name) (readMaybe =<< start) (Seq.fromList (map (mapMaybe event) ticks))) from)
+      others (Map.alter (hear (take 16 name) (readMaybe =<< start) (Seq.fromList (map inputsOf ticks))) from)
   onLeave <- asyncCallback1 (fromJSValUnchecked >=> others . Map.delete)
   onTrouble <- asyncCallback1 (fromJSValUnchecked >=> \text -> change (\m -> m{problem = Just text}))
   mapM_ keepForever [onJoin, onHeard, onLeave, onTrouble]
   jsg "window" >>= \w -> call_ w "joinRoom" (secret, onJoin, onHeard, onLeave, onTrouble)
   where
     others f = change (inRoom (\r -> r{others = f r.others}))
-    event (kind, evYaw, evPitch) = Event 0 evYaw evPitch <$> kinds !? kind
+
+inputsOf :: [(Int, Double, Double)] -> [Event]
+inputsOf = mapMaybe (\(kind, evYaw, evPitch) -> Event 0 evYaw evPitch <$> kinds !? kind)
+
+short :: [Event] -> [(Int, Double, Double)]
+short inputs = [(kind, e.evYaw, e.evPitch) | e <- inputs, Just kind <- [elemIndex e.evKind kinds]]
+
+-- | A run to save: its start, and a line for each tick. Each step of the work adds a line, and the last one has all.
+toSave :: Log -> [MisoString]
+toSave run = scanl' (\text inputs -> text <> "\n" <> ms (show (short inputs))) (ms (show run.start)) (toList run.inputs)
+
+-- | A saved run. Its ticks are only read when they are played, as all of them take long.
+fromSaved :: MisoString -> Maybe Log
+fromSaved text = do
+  (start, ticks) <- uncons (lines (fromMisoString text))
+  (`Log` Seq.fromList (map (maybe [] inputsOf . readMaybe) ticks)) <$> readMaybe start
 
 -- | Tells the others what is new of the run here, about ten times a second.
 tell :: Sent -> Model -> IO ()
-tell sent m = forM_ m.room $ \Room{mine} -> do
+tell sent m = when (isJust m.room) $ do
   (known, ticks) <- readIORef sent
   let !name = m.options.playerName
+      mine = m.mine
       !number = mine.start.number
       new = known /= Just (name, number)
       part = if new then mine.inputs else Seq.drop ticks mine.inputs
-      message = (name, if new then Just (show mine.start) else Nothing, [[(kind, e.evYaw, e.evPitch) | e <- es, Just kind <- [elemIndex e.evKind kinds]] | es <- toList part]) :: Message
+      message = (name, if new then Just (show mine.start) else Nothing, map short (toList part)) :: Message
   when (new || length part > 5) $ do
     writeIORef sent $! (Just (name, number),) $! length mine.inputs
     jsg "window" >>= \w -> call_ w "tellRoom" [encode message]

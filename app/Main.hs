@@ -18,7 +18,6 @@ import Miso.FFI qualified
 import Miso.String qualified
 import Model hiding (jobs)
 import Model qualified
-import Mparkour.Ghosts (Log (..), Origin (..), Start (..))
 import Mparkour.Ghosts qualified as Ghosts (Ghost (..))
 import Mparkour.Level hiding (OrbKind (..))
 import Mparkour.MapFile (parseMap)
@@ -200,9 +199,18 @@ draw devices w = do
 remember :: Devices -> Model -> Model -> IO ()
 remember devices before m = do
   unless (m.options `same` before.options) $ applyOptions devices.input m.options >> Sound.setVolume devices.audio m.options.volume >> Storage.saveOptions m.options
-  unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> Storage.save ("runs." <> g.file) g.runs
+  unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> do
+    Storage.save ("runs." <> g.file) g.runs
+    unless (any ((`same` g.best) . (.best)) (Map.lookup m.mapName before.maps)) $ mapM_ (background . saveRun g.file . Net.toSave) g.best
   when (m.bestScore /= before.bestScore) $ Storage.save "best.infinite" m.bestScore
   when (m.page /= before.page) $ sequence_ [Input.captureKeys devices.input | Rebinding _ <- [m.page]]
+
+-- | Works on a map's best run in between the frames, as a long one takes a while, and then saves it.
+saveRun :: MisoString -> [MisoString] -> IO ()
+saveRun file steps =
+  workOn 2 steps >>= \case
+    [text] -> Storage.saveText ("best-run." <> file) =<< compressed text
+    rest -> threadDelay 4000 >> saveRun file rest
 
 applyOptions :: Input -> Options -> IO ()
 applyOptions input o = do
@@ -230,15 +238,12 @@ frame m =
     , -- Each of them sees what they would as the player here.
       others =
         [ Render.Ghost{name = ms g.name, feet = partWay g.before.pos g.now.pos (g.time - fromIntegral g.played + 1), sees = frame m{room = Nothing, guide = Nothing, playing = False, prev = g.before, cur = g.now, simClock = (g.time + 1) * tickMs, simTick = g.played, bhop = g.bhop}}
-        | Just r <- [m.room]
-        , g <- Map.elems r.others
-        , isHere m g
+        | g <- [g | Just r <- [m.room], g <- Map.elems r.others, isHere m g] <> [g | m.options.showBest, Just g <- [m.rival]]
         ]
     , way = snd <$> (pickedWay =<< m.guide)
     }
   where
-    -- How far the time is from the last tick to the next one.
-    alpha = m.simClock / tickMs - fromIntegral m.simTick
+    alpha = sinceTick m
     partWay a b t = if norm (b - a) > 3 then b else a + t *^ (b - a)
 
 main :: IO ()
@@ -253,7 +258,7 @@ preview :: MisoString -> IO ()
 preview file = do
   source <- maybe "" fst <$> fetchMap file
   forM_ (parseMap (fromMisoString source)) $ \mapLevel -> do
-    let m = playMap file (addMap GameMap{file, mapLevel, picture = "", runs = []} (initialModel False (Storage.defaultOptions False){fov = 73, rain = False} (mkStdGen 0) 0))
+    let m = playMap file (addMap GameMap{file, mapLevel, picture = "", runs = [], best = Nothing} (initialModel False (Storage.defaultOptions False){fov = 73, rain = False} (mkStdGen 0) 0))
         (eye, view) = overview mapLevel
     canvas <- newCanvas
     made <- Render.setup (colourOf (schemeOf m.options)) canvas
@@ -298,7 +303,7 @@ play linked = do
   let start = (initialModel phone options seed bestScore){canSave, page = if isJust linked then Starting else maybe (Maps Nothing) (const Multiplayer) secret, room}
       -- 122 random bits. What is shorter could be guessed.
       secret = mfilter ((== 36) . Miso.String.length) (Just (Miso.String.drop 6 (snd (Miso.String.breakOn "#room=" link))))
-      room = Room{link, copied = False, mine = Log (Start 0 (FromFile "") 0 0 mempty) mempty, others = Map.empty} <$ secret
+      room = Room{link, copied = False, others = Map.empty} <$ secret
       devices = Devices{input, audio, sent, moved, jobs, made}
       page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
   void (forkIO (makeMaps devices))
@@ -325,7 +330,8 @@ loadMaps linked sink _ = do
     -- Older versions of the game saved only the times, or only the best one.
     times <- Storage.load ("runs." <> file)
     best <- Storage.load ("best." <> file)
-    let g = GameMap{file, mapLevel = emptyLevel, picture, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs}
+    bestRun <- (traverse decompressed =<< Storage.loadText ("best-run." <> file)) `orElse` pure Nothing
+    let g = GameMap{file, mapLevel = emptyLevel, picture, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = Net.fromSaved =<< bestRun}
     sink . Change $ case fmap (parseMap . fromMisoString . fst) fetched of
       Nothing -> mapProblem file "not found"
       Just (Left err) -> mapProblem file (ms err)

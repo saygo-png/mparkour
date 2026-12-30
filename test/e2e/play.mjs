@@ -264,8 +264,8 @@ async function runRemembered(page) {
   await page.locator(".map", { hasText: "Tutorial" }).locator(".info").click();
   await page.clock.runFor(100);
   const shown = await page.locator(".details").textContent();
-  const saved = await page.evaluate(() => localStorage["mparkour.runs.test-course.map"]);
-  return /date = "\d{4}-\d\d-\d\d \d\d:\d\d"/.test(saved) && /^Tutorial.*✓.*Best time \d+:[\d.]+$/.test(shown);
+  const [saved, ghost] = await page.evaluate(() => ["runs", "best-run"].map((k) => localStorage[`mparkour.${k}.test-course.map`]));
+  return ghost && /date = "\d{4}-\d\d-\d\d \d\d:\d\d"/.test(saved) && /^Tutorial.*✓.*Best time \d+:[\d.]+$/.test(shown);
 }
 
 /* Waits until a map is made, which leaves the mouse free, and starts it with a click. Returns whether that is so.

@@ -63,6 +63,10 @@ data Model = Model
   , try :: Try
   , wrong :: Maybe String
   -- ^ What was the most off when the player last failed at a way.
+  , mine :: Log
+  -- ^ The run here.
+  , rival :: Maybe Ghost
+  -- ^ The best run on the map, to race.
   , room :: Maybe Room
   , lastScore :: Maybe Int
   -- ^ The checkpoints reached in the last infinite run, and the most in any.
@@ -123,7 +127,6 @@ data Room = Room
   { link :: MisoString
   -- ^ Whoever has it can join.
   , copied :: Bool
-  , mine :: Log
   , others :: Map MisoString Ghost
   -- ^ By their ids.
   }
@@ -136,6 +139,8 @@ data GameMap = GameMap
   -- ^ Its preview's URL.
   , runs :: [Run]
   -- ^ The completed ones, newest first.
+  , best :: ~(Maybe Log)
+  -- ^ The best of those whose inputs are known. Lazy, as only a map that is played needs it.
   }
 
 -- | A completed run: how long it took, and when it was finished ("" if that wasn't saved).
@@ -179,6 +184,8 @@ initialModel phone options seed bestScore =
       , guide = Nothing
       , try = noTry
       , wrong = Nothing
+      , mine = Log (startOf 0 (FromFile "") p0) mempty
+      , rival = Nothing
       , room = Nothing
       , lastScore = Nothing
       , bestScore
@@ -190,9 +197,12 @@ initialModel phone options seed bestScore =
   where
     p0 = newPlayer emptyLevel
 
--- | The run that was just finished, with the date.
+-- | The run that was just finished, with the date. It is the best to race unless the ghost was as fast. A ghost
+-- that never finishes, as the map or the rules have changed since, loses too.
 addRun :: String -> Model -> Model
-addRun date m = m{maps = Map.adjust (\g -> g{runs = Run{seconds = runSeconds m.cur, date} : g.runs}) m.mapName m.maps}
+addRun date m = m{maps = Map.adjust (\g -> g{runs = Run{seconds = runSeconds m.cur, date} : g.runs, best = if beaten then Just m.mine else g.best}) m.mapName m.maps}
+  where
+    beaten = null [() | Just Ghost{now} <- [m.rival], isJust now.finishedAt, runSeconds now <= runSeconds m.cur]
 
 addMap :: GameMap -> Model -> Model
 addMap g m = m{maps = Map.insert g.file g m.maps}
@@ -207,10 +217,14 @@ restart m
 -- | Back to the start of the course. The clock, the look and what the player holds go on, but
 -- a GA key still held doesn't start one there.
 startOver :: Model -> Model
-startOver m = inRoom (\r -> r{mine = Log (start (r.mine.start.number + 1)) mempty}) m{prev = p, cur = p, bhop = Nothing, try = noTry, wrong = Nothing}
+startOver m = m{prev = p, cur = p, bhop = Nothing, try = noTry, wrong = Nothing, mine, rival = ghostOf "Best run" <$> ((.best) =<< Map.lookup m.mapName m.maps)}
   where
-    p = standing m.course.level (start 0)
-    start number = Start{number, origin = m.course.origin, yaw = m.cur.yaw, pitch = m.cur.pitch, held = Set.delete GA m.cur.held}
+    p = standing m.course.level mine.start
+    mine = newLog m m.cur
+
+-- | A run that starts now, from what the player does.
+newLog :: Model -> PlayerState -> Log
+newLog m p = Log (startOf (m.mine.start.number + 1) m.course.origin p) mempty
 
 -- | Changes the room, if there is one. At once, as it changes in every frame: a change left for later
 -- would keep the frame before it in memory.
@@ -222,8 +236,10 @@ isHere :: Model -> Ghost -> Bool
 isHere m g = picked m && g.heard.start.origin == m.course.origin
 
 moveGhosts :: Double -> Model -> Model
-moveGhosts elapsed m = inRoom (\r -> r{others = Map.Strict.map move r.others}) m
+moveGhosts elapsed m = inRoom (\r -> r{others = Map.Strict.map move r.others}) m{rival = race time m.course.level <$!> m.rival}
   where
+    -- That of the run's timer, between the last two ticks.
+    time = fromIntegral m.cur.ticks - (if m.prev.ticks < m.cur.ticks then 1 - sinceTick m else 0)
     move g
       | not (isHere m g) = follow elapsed Nothing g
       -- One that is ahead in infinite mode waits until its part of the course is made.
@@ -418,6 +434,10 @@ takeRaw t m r = case r.rawKind of
     -- The input's time on the run clock; never in a tick that already ran.
     runTime = min m.simClock (max (fromIntegral m.simTick * tickMs) (m.simClock - (t - r.rawTime)))
 
+-- | How far the time is from the last tick to the next one.
+sinceTick :: Model -> Double
+sinceTick m = m.simClock / tickMs - fromIntegral m.simTick
+
 -- | The ticks up to the clock, but no more than so many.
 runTicks :: Int -> Model -> Model
 runTicks n m
@@ -430,7 +450,7 @@ tickEnd m = fromIntegral (m.simTick + 1) * tickMs
 
 runTick :: Model -> Model
 runTick m =
-  judge m now . afterTick m now . inRoom (\r -> r{mine = record now r.mine}) $
+  judge m now . afterTick m now $
     m
       { prev = m.cur
       , cur = next
@@ -438,6 +458,7 @@ runTick m =
       , -- A toggled GA is let go when it ends, so that the next press starts another.
         pending = [Event (tickEnd m) next.yaw next.pitch LetGoGa | m.options.toggleGa, isJust m.cur.ga, isNothing next.ga] <> later
       , walked
+      , mine
       , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
       , sounds = m.sounds <> soundsOf m.cur next <> steps
       }
@@ -445,6 +466,11 @@ runTick m =
     (now, later) = partition ((< tickEnd m) . (.evTime)) m.pending
     next = tickPlayer m.course.level now m.cur
     (walked, steps) = walk m.walked next
+    -- It starts again when the timer does. A death does that after the tick, a reset before it.
+    mine
+      | m.cur.ticks == 0 || next.ticks /= 1 = record now m.mine
+      | next.deaths > m.cur.deaths = newLog m next
+      | otherwise = record now (newLog m m.cur)
 
 -- | Follows the player's try, and once it fails, says what was the most off about it. Takes the game before
 -- the tick, the tick's events, and the game after it.
