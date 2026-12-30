@@ -59,26 +59,24 @@ data Route = Route
   , trail :: [[Vec]]
   -- ^ Where the feet go: while GA pulls, from the launch on, and after a bhop.
   }
-
-instance Eq Route where
-  a == b = a.way == b.way && a.trail == b.trail
+  deriving stock (Eq)
 
 standingAt :: Level -> Int -> PlayerState
-standingAt level n = (newPlayer level){pos = maybe 0 (.cpCentre) at, gaLeft = maybe (Uses 1) (.cpGa) at, checkpoint = n, grounded = True, bhopStored = True}
-  where
-    at = level.checkpoints !? n
+standingAt level n = (respawn level (newPlayer level){checkpoint = n}){grounded = True, bhopStored = True}
 
 -- | How many ticks before GA the player starts to crouch.
 begins :: Start -> Int
 begins s = max 0 (s.downFor + s.upFor - 1)
 
 -- | The player after each tick of a GA, for as long as they could launch out of it.
-gaFrom :: Level -> PlayerState -> Vec -> Start -> [PlayerState]
-gaFrom level p crystal s = takeWhile (isJust . (.ga)) (drop before (runLog level p (keysAt (yawTo toCrystal) (asin (normalize toCrystal).y) keys) (before + ticksIn 8)))
+gaFrom :: Level -> PlayerState -> Start -> [PlayerState]
+gaFrom level p s = takeWhile (isJust . (.ga)) (drop (begins s) (runLog level p (gaKeys level p s) (begins s + ticksIn 8)))
+
+-- | The keys that start a GA to the crystal.
+gaKeys :: Level -> PlayerState -> Start -> [Event]
+gaKeys level p s = concat [keysAt (yawTo toCrystal) (asin (normalize toCrystal).y) keys | toCrystal <- map (subtract (eyePos p)) (take 1 (activeCrystals level p))]
   where
-    before = begins s
-    toCrystal = crystal - eyePos p
-    keys = [(0, Press Crouch) | s.downFor > 0] ++ [(before, Press GA)] ++ [(if s.upFor == 0 then before + 1 else s.downFor, Release Crouch) | s.downFor > 0]
+    keys = [(0, Press Crouch) | s.downFor > 0] ++ [(begins s, Press GA)] ++ [(if s.upFor == 0 then begins s + 1 else s.downFor, Release Crouch) | s.downFor > 0]
 
 -- | Keys by their ticks. They come in the middle of a tick, so that rounding can't move them to another.
 keysAt :: Double -> Double -> [(Int, EventKind)] -> [Event]
@@ -90,11 +88,7 @@ launchKeys = \case
   Superjump forward -> [(0, Press Crouch), (1, Press Jump), (forward, Press Forward)]
   Cancel -> [(0, Release GA), (1, Press Jump)]
 
--- | The player after each tick from a launch on, until they die.
-flown :: Level -> Double -> Move -> [(Int, EventKind)] -> PlayerState -> [PlayerState]
-flown level yaw move keys = playedKeys level yaw (pitchOf move) (launchKeys move ++ keys)
-
--- | The same from all of the keys.
+-- | The player after each tick from a launch on, by all of the keys, until they die.
 playedKeys :: Level -> Double -> Double -> [(Int, EventKind)] -> PlayerState -> [PlayerState]
 playedKeys level yaw pitch keys p = takeWhile ((== p.deaths) . (.deaths)) (runLog level p (keysAt yaw pitch keys) (ticksIn 16))
 
@@ -145,9 +139,8 @@ techOf w = case w.move of
 -- | A level with only the solids around the way from a checkpoint to the next. The sim checks every
 -- solid in each tick.
 nearby :: Level -> Int -> Level
-nearby level n = level{solids = filter (close . (.poly)) level.solids}
+nearby level n = level{solids = filter (isBeside 12 places . (.poly)) level.solids}
   where
-    close poly = and [any ((> axis poly.polyMin - 12) . axis) places && any ((< axis poly.polyMax + 12) . axis) places | axis <- [(.x), (.z)]]
     places = take 1 (activeCrystals level (standingAt level n)) ++ map (.cpCentre) (take 2 (drop n level.checkpoints))
 
 -- | The ways to the next checkpoint: the fastest of each kind that is known after each step of a search. It
@@ -161,9 +154,8 @@ waysThrough level n = map (sortOn (.seconds) . Map.elems) (scanl (\known -> mayb
     found =
       [ ((start, kind),) <$> listToMaybe (mapMaybe (\end -> let w = way{end} in routeOf w pulled <$> arrives (flownOn around w q)) ends)
       | Just goal <- [level.checkpoints !? (n + 1)]
-      , crystal <- take 1 (activeCrystals level p)
       , start <- [plain, crouchGa, reverseCrouchGa]
-      , let pulled = gaFrom around p crystal start
+      , let pulled = gaFrom around p start
       , (after, q) <- drop 2 (everyNth (ticksIn 0.08) (zip [1 ..] pulled))
       , (kind, move) <- [(0 :: Int, Sling (k * pi / 18)) | k <- [0 .. 5]] ++ [(1, Superjump (ticksIn 0.5)), (2, Cancel), (3, Sling (-(pi / 4)))]
       , let way = Way{start, after, heading = yawTo (goal.cpCentre - q.pos), move, bhop = Nothing, end = maxBound}

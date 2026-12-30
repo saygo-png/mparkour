@@ -92,4 +92,4 @@ aimAt h = max 1 (3 * 0.6 ** h) * pi / 180
 
 -- | How far the way through a section stays away from solids.
 roomAt :: Double -> Double
-roomAt = harder margin 0.15 0.05
+roomAt = harder 0.25 0.15 0.05

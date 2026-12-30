@@ -1,5 +1,5 @@
 -- | The movement rules, as a pure fixed-tick step (AGENTS.md sections 4-6 and 12).
-module Mparkour.Sim (module Mparkour.Player, newPlayer, newGame, step, tickPlayer, runLog, launchVelocity, stopFrom, arrivalSpeed, bhopped) where
+module Mparkour.Sim (module Mparkour.Player, newPlayer, newGame, step, respawn, tickPlayer, runLog, launchVelocity, stopFrom, arrivalSpeed, bhopped) where
 
 import Data.Set qualified as Set
 import Mparkour.Level
@@ -99,11 +99,10 @@ runLog level p0 events n = go 0 p0 events
   where
     go k p evs
       | k >= n = []
-      | otherwise =
-          let end = fromIntegral (k + 1) * tickMs
-              (now, later) = span ((< end) . (.evTime)) evs
-              p' = tickPlayer level now p
-           in p' : go (k + 1) p' later
+      | otherwise = next : go (k + 1) next later
+      where
+        (now, later) = span ((< fromIntegral (k + 1) * tickMs) . (.evTime)) evs
+        next = tickPlayer level now p
 
 -- | The tick order of AGENTS.md section 5.
 tickPlayer :: Level -> [Event] -> PlayerState -> PlayerState
@@ -263,9 +262,6 @@ stopFrom from crystal = crystal + max 0 (gaShort - gaCloser * abs away.y) *^ nor
   where
     away = from - crystal
     side = horizontal away
-
-clampTo :: Double -> Double -> Double
-clampTo m = max (-m) . min m
 
 approach :: Vec -> Vec -> Double -> Vec
 approach v target maxDelta
@@ -431,7 +427,7 @@ slideOff c p =
 triggers :: Level -> Capsule -> Bool -> Bool -> PlayerState -> (PlayerState, Bool)
 triggers level body onGround landing p
   | isJust p.finishedAt = (withOrbs, False)
-  | any (isJust . capsuleContact body . (.poly)) level.killZones = (p, True)
+  | any (isJust . capsuleContact body) level.killZones = (p, True)
   | not onGround = (withOrbs, False)
   | Just cp <- level.checkpoints !? next
   , inCircle p.pos cp =
@@ -466,16 +462,13 @@ reach level cp p =
       { checkpoint = next
       , cooldown = 0
       , gaLeft = if finishing then Unlimited else cp.cpGa
-      , collected = Set.intersection (orbsWhere isForLater level) p.collected
+      , collected = Set.intersection (orbsWhere (> RequiredFor next) level) p.collected
       , finishedAt = if finishing then Just p.ticks else Nothing
       , orbNotice = Nothing
       }
   where
     next = p.checkpoint + 1
     finishing = isLast level next
-    isForLater = \case
-      RequiredFor later -> later > next
-      Refresh -> False
 
 -- | Whether the feet are in a checkpoint's circle, and not on a roof over it or below it.
 inCircle :: Vec -> Checkpoint -> Bool

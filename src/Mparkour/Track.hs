@@ -20,7 +20,7 @@ extended obstacles red crystal to t = pave to.cpCentre t{level = longer}
     longer =
       l
         { solids = l.solids ++ map (Solid Ground . (.poly)) obstacles
-        , killZones = l.killZones ++ map (Solid Ground) red
+        , killZones = l.killZones ++ red
         , crystals = l.crystals ++ [Crystal crystal (Turn (length l.checkpoints - 1) 0)]
         , checkpoints = l.checkpoints ++ [to]
         }
@@ -53,10 +53,6 @@ circleAt h centre = Checkpoint{cpCentre = centre, cpRadius = if h < 1 then lerp 
 clearOf :: Checkpoint -> Obstacle -> Bool
 clearOf c o = distanceTo o.poly c.cpCentre > c.cpRadius + 0.5
 
--- | One of these, by a number from 0 to 1.
-pick :: Double -> a -> [a] -> a
-pick r x xs = fromMaybe x (listToMaybe (drop (floor (r * fromIntegral (length xs + 1))) (x : xs)))
-
 -- * Solids
 
 -- | An upright box, turned by a yaw: its middle, and half its size to the right, up and
@@ -70,42 +66,25 @@ cuboid yaw middle (V3 right high deep) =
 -- | A column with so many sides, turned by a yaw: how far those are from its middle at the
 -- top, how much further out they go with each metre down, the middle of its top, and its
 -- height.
-column :: Int -> Double -> Double -> Double -> Vec -> Double -> Maybe Poly
-column corners yaw wide slant top tall =
+column :: Int -> Double -> Double -> Vec -> Double -> Maybe Poly
+column corners yaw wide top tall =
   brushPoly (Plane up top.y : Plane (negate up) (tall - top.y) : map side [1 .. corners])
   where
     side k = Plane n (dot n (top + wide *^ out))
       where
         out = dirOf (yaw + 2 * pi * fromIntegral k / fromIntegral corners) 0
-        n = normalize (withY slant out)
-
--- | What a checkpoint above the ground stands on: a slab on a pole, or a column with so many sides.
--- Takes its yaw, how far out its sides are, and how much further out with each metre down.
-standOf :: Maybe Int -> Double -> Double -> Double -> Checkpoint -> [Maybe Poly]
-standOf corners yaw wide slant c
-  | tall <= 0 = []
-  | Just n <- corners = [column n yaw wide slant c.cpCentre tall]
-  | otherwise = [column 8 yaw wide 0 c.cpCentre 0.6, column 6 yaw 0.7 0 (c.cpCentre - V3 0 0.6 0) (tall - 0.6)]
-  where
-    tall = c.cpCentre.y
-
--- | How far flights are kept away from solids and from a checkpoint's edge.
-margin :: Double
-margin = 0.25
-
--- | A stretch between two heights.
-data Block = Block {bottom :: Double, top :: Double}
+        n = normalize out
 
 -- | A solid, and what checks need to know about it: its heights, and which way its
 -- sides face with how far out they are. It is grown by the player's size, so that they are
 -- a point, their feet. Slanted sides count as upright ones, out where they reach furthest.
-data Obstacle = Obstacle {poly :: Poly, block :: Block, faces :: [(Vec, Double)]}
+data Obstacle = Obstacle {poly :: Poly, bottom :: Double, top :: Double, faces :: [(Vec, Double)]}
 
 obstacle :: Poly -> Obstacle
-obstacle poly = Obstacle{poly, block = Block{bottom = poly.polyMin.y - standHeight - margin, top = poly.polyMax.y}, faces}
+obstacle poly = Obstacle{poly, bottom = poly.polyMin.y - standHeight, top = poly.polyMax.y, faces}
   where
     faces =
-      [ (out, foldr (max . dot out) (dot out a) (concat (polyFaces poly)) + playerRadius + margin)
+      [ (out, foldr (max . dot out) (dot out a) (concat (polyFaces poly)) + playerRadius)
       | a : b : c : _ <- polyFaces poly
       , let n = horizontal (cross (b - a) (c - a))
       , norm n > 1e-6

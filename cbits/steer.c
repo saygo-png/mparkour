@@ -439,13 +439,11 @@ static int row(const Search *s, int dial) {
   return 0;
 }
 
-// Looks at all launches of a kind at one tick, and at those around it if one works. With a pitch it only
-// looks at that launch.
-int steer_search(Map *m, const float *speeds, const float *pulls, int ticks, int kind, int after, int dial) {
+// Looks at all launches of a kind at one tick, and at those around it if one works.
+int steer_search(Map *m, const float *speeds, const float *pulls, int ticks, int kind, int after) {
   Search s = {m, speeds, pulls, ticks, kind, after};
   memset(m->known, UNKNOWN, sizeof m->known);
-  if (dial >= 0) return works(&s, 0, dial);
-  for (dial = 0; dial < (kind == SLING ? (int)m->w.launches - 1 : 1); dial += 2)
+  for (int dial = 0; dial < (kind == SLING ? (int)m->w.launches - 1 : 1); dial += 2)
     if (row(&s, dial)) return 1;
   return 0;
 }

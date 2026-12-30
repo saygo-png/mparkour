@@ -54,7 +54,7 @@ data OrbKind
     Refresh
   | -- | Must be collected before checkpoint n counts.
     RequiredFor Int
-  deriving stock (Show, Eq)
+  deriving stock (Show, Eq, Ord)
 
 data Orb = Orb
   { orbCentre :: Vec
@@ -72,7 +72,7 @@ data Level = Level
   , crystals :: [Crystal]
   , checkpoints :: [Checkpoint]
   , orbs :: [Orb]
-  , killZones :: [Solid]
+  , killZones :: [Poly]
   , gaCurve :: GaCurve
   }
 
