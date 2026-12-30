@@ -64,6 +64,12 @@ Overwatch itself varies.
 (cd calibration && cabal exec -- runghc Experiments.hs flights > flights.txt && python3 gen.py 6)
 ```
 
+Lists 8 to 12 measure the techs of AGENTS.md section 7.1: cancelled and backwards slingshots, launches out of crouch GAs
+and crouchless crouch GAs (8), getting the bhop back and fast bhops (9), the sit emote, rolls on flat ground and standing
+still in the air (10), a wall (11: bounces, propjumps, instant superjumps, edges, the sit emote off a ledge) and a slope
+(12: the slant jumps). 11 and 12 run on any map, on what the player aims at when they press Interact. They log the shape
+of that place too, and complain if it doesn't fit. `Experiments.hs` can't replay those two.
+
 `sync` starts every step from Overwatch's own state, so a wrong rule shows up only where it acts.
 Paste the compiled script into a custom game on Workshop Expanse, start the match, press Interact
 and don't touch anything. A Workshop log ends at 200 KB, so a list can have about 3600 lines.

@@ -66,7 +66,14 @@ detail t = do
 
 -- | Our player as each tick's sample shows them. A step acts one tick later.
 simulate :: Trial -> [PlayerState]
-simulate t = map fst (synced 0 0 [] t)
+simulate = map fst . synced 0 0 [] . lowJumps
+
+-- | Where a jump waits for the player to come down (JUMP_LOW), the tick at which our player does.
+lowJumps :: Trial -> Trial
+lowJumps t = t{steps = concatMap at t.steps}
+  where
+    at (n, 30, x) = take 1 [(i, 3, 0) | (i, p) <- take 600 (zip [0 ..] (simulate t{steps = [s | s@(_, c, _) <- t.steps, c /= 30]})), i > n, p.vel.y < 0, p.pos.y < x]
+    at s = [s]
 
 -- | Every tick: our player, and where they would be had they gone on from Overwatch's last sample.
 -- The start is off by some way, and GA starts some ticks late.
@@ -112,7 +119,10 @@ synced off late known t = map (\((p, _, _, _, _), q) -> (p, q)) (iterate (\(s, _
           13 -> (p, y, q, (fst r, x), es, w)
           14 -> (p{pos = V3 0 x 0, grounded = False}, y, q, r, es, w)
           15 -> (p{cooldown = 0, boost = 0}, y, q, r, es, w)
-          _ | c `elem` [17 .. 19] -> (p, y, q, r, es, w)
+          20 -> act (p, y, q, r, es, w) (9, 180)
+          21 -> act (p, y, q, r, es, w) (10, 0)
+          -- The sim has no emotes, no changes of gravity, and only the bots that are GA targets.
+          _ | c >= 17 -> (p, y, q, r, es, w)
           _ -> error "step"
           where
             press a = (p, y, q, r, es <> [Event 0 (rad y) (rad (-q)) (Press a)], w)

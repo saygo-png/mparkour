@@ -45,7 +45,8 @@ rule "Set up":
     disableGamemodeCompletion()
     # Each trial: where it starts (left, above, downhill of the spot), then the push (degrees left of
     # downhill, speed) and the last tick, then the keys (walk so many degrees left of downhill,
-    # or -1; press jump and crouch at these ticks, or -1).
+    # or -1; press jump and crouch at these ticks, or -1), then the gravity in percent and how many ticks
+    # are between two logged ones.
     trials = [
 @TRIALS@
     ]
@@ -140,6 +141,7 @@ def fly():
     eventPlayer.teleport(place)
     eventPlayer.startForcingPosition(place, false)
     wait(0.5)
+    eventPlayer.setGravity(trials[trial][3].x)
     eventPlayer.stopForcingPosition()
     if keys.x >= 0:
         eventPlayer.startThrottleInDirection(heading(keys.x), 1, Relativity.TO_WORLD, Throttle.REPLACE_EXISTING, ThrottleReeval.NONE)
@@ -152,7 +154,7 @@ def fly():
             eventPlayer.stopForcingButton(Button.JUMP)
         if tick == keys.z:
             eventPlayer.startForcingButton(Button.CROUCH)
-        if tick % 2 == 0:
+        if tick % trials[trial][3].y == 0:
             positions.append((eventPlayer.getPosition() - spot) * 100)
             velocities.append(eventPlayer.getVelocity() * 100)
             states.append(state(eventPlayer))
@@ -160,9 +162,10 @@ def fly():
     eventPlayer.stopForcingButton(Button.JUMP)
     eventPlayer.stopForcingButton(Button.CROUCH)
     eventPlayer.stopThrottleInDirection()
+    eventPlayer.setGravity(100)
     # Logged afterwards, three lines per tick: more get lost.
     logToInspector("trial {0}{1}{2}".format(trial, push, keys))
     for tick in range(len(positions)):
-        logToInspector("s {0}{1}{2}".format(tick * 1024 + states[tick], positions[tick], velocities[tick]))
+        logToInspector("s {0}{1}{2}".format(tick * trials[trial][3].y / 2 * 1024 + states[tick], positions[tick], velocities[tick]))
         if tick % 3 == 2:
             wait()

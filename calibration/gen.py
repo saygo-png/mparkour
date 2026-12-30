@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""gen.py 1 to 7: writes that list of trials into experiments.in.opy, and into a text file
-for Experiments.hs. A Workshop log ends at 200 KB, about 3600 lines."""
+"""gen.py 1 to 12: writes that list of trials into experiments.in.opy, and into a text file
+for Experiments.hs. Lists 11 and 12 are for a wall and a slope that the player aims at. A Workshop log ends at 200 KB, about 3600 lines."""
 import sys
 T=[]
-def t(name, target, *steps, rec=4, end, every=2): T.append((name, target, (rec, end, every), sorted(steps, key=lambda s: s[0])))
+def t(name, target, *steps, rec=4, end, every=2): T.append((name, (*target, 0)[:3], (rec // every * every, end, every), sorted(steps, key=lambda s: s[0])))
 GA='GA_DOWN';GU='GA_UP';J='JUMP_DOWN';JU='JUMP_UP';C='CROUCH_DOWN';CU='CROUCH_UP';P='PITCH';Y='YAW';W='WALK';S='STAND';AIM='AIM';TURN='TURN';TILT='TILT';UP='LIFT';R='RESET';TAP='TAP'
+SK='S_KEY';EM='EMOTE';G='GRAVITY';PUSH='PUSH';H='HOLD';L='LETGO';F='FIRE';HIDE='HIDE';TOP='ON_TOP';EDGE='EDGE';JL='JUMP_LOW'
 def first():
     # Where GA stops, by the height and distance of the target, then by the height of the player.
     for h,d,end in [(2.5,20,115),(7.5,20,120),(15,18,130),(20,4,125),(0,8,70),(0,28,150),(1,3,50)]: t(f'GA to {h} m up, {d} m away',(h,d),(5,GA,0),end=end)
@@ -145,15 +146,149 @@ def flights(names):
             (h,d,_),(rec,end,_),*steps=zip(n[::3],n[1::3],n[2::3])
             t(name+(', again' if every>2 else ''),(h,d),*[(k,NUM[c-1],x) for k,c,x in steps],rec=every,end=end,every=every)
 
-NUM=['GA_DOWN','GA_UP','JUMP_DOWN','JUMP_UP','CROUCH_DOWN','CROUCH_UP','PITCH','YAW','WALK','STAND','AIM','TURN','TILT','LIFT','RESET','TAP','BOT_LEFT','BOT_UP','BOT_FORWARD']
+def launches():
+    # Slingshots (jump) and superjumps (crouch) after GA is let go: how long after, how fast, by charge and pitch.
+    def cancel(what, charge, gap, pitch=0, target=(10,20), more=(), name='', after=16):
+        go=5+charge; k,ku=(J,JU) if what=='slingshot' else (C,CU)
+        t(f'{what} {abs(gap)} ticks {"before" if gap<0 else "after"} letting go of GA, charge {charge}, {pitch} degrees down{name}',target,(5,GA,0),(max(4,go-10),P,pitch),(go,GU,0),(go+gap,k,0),(go+gap+3,ku,0),*more,rec=(go-2)//2*2,end=go+gap+after)
+    for g in (-2,0,1,2,3,4,5,6,8,11,15,20): cancel('slingshot',40,g)
+    for g in (-2,0,1,2,3,4,6,9,14): cancel('superjump',40,g)
+    for g in (1,2):
+        for c in (12,24,70): cancel('slingshot',c,g)
+        for p in (-60,-30,30,60): cancel('slingshot',40,g,p)
+        for c in (15,70): cancel('superjump',c,g)
+    # Out of the dip at the end of GA.
+    for g in (1,2,4):
+        for what in ('slingshot','superjump'): cancel(what,34,g,target=(0,8),name=', in the dip')
+    for g in (1,2): cancel('slingshot',40,g,more=((40,W,0),),name=', holding W, for longer',after=80)
+    # The back key.
+    def back(name,charge,pitch,*steps,what='slingshot',keys=None):
+        go=5+charge; k,ku=(J,JU) if what=='slingshot' else (C,CU)
+        t(f'{what} with {name}, charge {charge}, {pitch} degrees down',(10,20),(5,GA,0),(max(4,go-10),P,pitch),*(steps or ((max(4,go-10),W,keys),)),(go,k,0),(go+2,ku,0),(go+3,S,0),rec=(go-2)//2*2,end=go+14)
+    for c,p in ((40,0),(70,0),(12,0),(40,-45),(40,30),(40,60),(70,85),(70,30)): back('S',c,p,keys=180)
+    for c,p in ((40,0),(70,45)): back('S held for sure',c,p,(4,SK,0))
+    for a,n in ((135,'S+A'),(90,'A'),(0,'W')): back(n,40,0,keys=a)
+    back('S let go 2 ticks before',40,0,(30,W,180),(43,S,0)); back('S pressed 1 tick before',40,0,(44,W,180)); back('S pressed 1 tick after',40,0,(46,W,180))
+    back('S',40,0,what='superjump',keys=180)
+    cancel('slingshot',40,1,more=((35,W,180),),name=', with S')
+    # Launches out of a crouch GA and its reverse.
+    for c in (15,30,60):
+        t(f'crouch GA, superjump at {c}',(0,20),(5,C,0),(6,GA,0),(12,CU,0),(6+c,C,0),(9+c,CU,0),rec=(4+c)//2*2,end=c+36)
+        t(f'reverse crouch GA, superjump at {c}',(0,20),(5,C,0),(35,CU,0),(36,GA,0),(36+c,C,0),(39+c,CU,0),rec=(34+c)//2*2,end=c+66)
+    for c in (15,30): t(f'crouch GA, slingshot at {c}',(0,20),(5,C,0),(6,GA,0),(12,CU,0),(12,P,0),(6+c,J,0),(7+c,JU,0),rec=(4+c)//2*2,end=c+30)
+    # Crouchless crouch GA: jump, and GA just before or after landing.
+    for g in (40,42,*range(44,54),56): t(f'jump, GA {g-5} ticks later',(0,20),(5,J,0),(8,JU,0),(g,GA,0),rec=g//2*2-6,end=g+44)
+    for h,gs in ((3,(34,36,37,38,39,40,41)),): # falls from 3 m
+        for g in gs: t(f'fall {h} m, GA at {g}',(0,20),(3,UP,h),(g,GA,0),rec=g//2*2-6,end=g+44)
+    for g in (46,48,50): t(f'jump, GA {g-5} ticks later, superjump',(0,20),(5,J,0),(8,JU,0),(g,GA,0),(g+40,C,0),(g+43,CU,0),rec=g+36,end=g+70)
+
+def bhops():
+    # The jump at 5 uses the bhop. Then the player is put up in the air, so that GA comes down and its end touches the
+    # ground early. A launch before and after that, and a landing with jump held: a hop means that the bhop is back.
+    def regen(name,*steps,target=(0,6),up=6,first=((5,J,0),(10,JU,0)),rec,end,every=3): t(name+', land with jump',target,*first,(25,UP,up),(28,AIM,0),(36,GA,0),*steps,rec=rec//2*2,end=end,every=every)
+    for g in (76,78,79,80,81,82,84,87,90): regen(f'use the bhop, GA, slingshot at {g}',(g-12,P,-15),(g,J,0),(g+1,JU,0),(g+2,GU,0),(g+4,JL,1),rec=g-8,end=g+110)
+    for g in (78,80,82,85): regen(f'use the bhop, GA, superjump at {g}',(g,C,0),(g+3,CU,0),(g+4,GU,0),(g+6,JL,1),rec=g-8,end=g+170,every=4)
+    for u in (76,78,79,80,81,82,84,87):
+        for gap in (1,2): regen(f'use the bhop, GA, let go at {u}, superjump {gap} later',(u,GU,0),(u+gap,C,0),(u+gap+3,CU,0),(u+6,JL,1),rec=u-8,end=u+175,every=4)
+    # For comparison: a bhop that was never used, and one that is used up, both without touching the ground.
+    for first,n in (((),'keep'),(((5,J,0),(10,JU,0)),'use')): regen(f'{n} the bhop, GA in the air, slingshot',(60,P,-15),(72,J,0),(73,JU,0),(74,GU,0),(76,JL,1),target=(3,12),first=first,rec=70,end=205)
+    regen('use the bhop, GA into the ground, slingshot while it pulls',(44,P,-15),(56,J,0),(57,JU,0),(58,GU,0),(60,JL,1),target=(-0.8,14),up=1,rec=50,end=165)
+    # Fast bhops out of a slingdown: the speed they keep, and when jump may be pressed.
+    def down(p,h): t(f'slingdown {p} degrees, jump pressed {h} m above the ground',(5,20),(5,GA,0),(63,P,p),(73,J,0),(74,JU,0),(75,GU,0),(77,JL,h),rec=72,end={20:172,30:160,45:144,60:140,80:145}[p]+(20 if h>1 else 0))
+    for p in (20,30,45,60,80): down(p,1)
+    for h in (2,0.6,0.4,0.2,0.1,0.02): down(45,h)
+def emotes():
+    # Rolls: thrown into flat ground.
+    for v,p in ((12,20),(20,10),(20,20),(20,45),(30,20),(20,80)): t(f'thrown into the ground at {v} m/s, {p} degrees down',(10,20),(3,UP,1.5),(10,H,0),(10,P,p),(22,L,0),(23,PUSH,v),rec=20,end=62)
+    # Standing still in the air: does Overwatch push a stuck player up after 3 s? How still is that?
+    def still(v,g=0,end=330): t(f'floating at {v} m/s, {g}% gravity',(10,20),(3,UP,5),(10,H,0),(10,G,g),(10,P,0),(25,L,0),*(((27,PUSH,v),) if v else ()),rec=20,end=end,every=8)
+    for v in (0,0.05,0.2,0.5,1.5): still(v)
+    # The sit emote, which has to be in the top slot.
+    def sit(name,*steps,rec=100,end=240,every=3): t(f'sit, {name}',(0,20),(5,EM,0),*steps,rec=rec,end=end,every=every)
+    sit('nothing',rec=4,end=300,every=6)
+    for k in (130,220): sit(f'tap jump at {k}',(k,J,0),(k+3,JU,0),rec=k-4,end=k+110)
+    sit('hold jump',(130,J,0),rec=126,end=250)
+    sit('tap jump, then hold it',(130,J,0),(133,JU,0),(140,J,0),rec=126,end=290)
+    sit('walk',(130,W,0),rec=126,end=220)
+    sit('walk, then hold jump',(130,W,0),(136,J,0),rec=126,end=250)
+    sit('walk and hold jump at once',(130,W,0),(130,J,0),rec=126,end=250)
+    sit('crouch',(130,C,0),(133,CU,0),rec=126,end=200)
+    for k in (10,30): sit(f'walk at {k}',(k,W,0),rec=4,end=100)
+    for g in (131,136,142): sit(f'walk at 130, GA at {g}',(130,W,0),(130,AIM,0),(g,GA,0),rec=126,end=g+50)
+    sit('GA at 130',(130,GA,0),rec=126,end=190)
+
+def walls():
+    # The player starts so far back from the wall, and the target is so far ahead of it (behind it).
+    # Thrown at the wall without gravity: how it bounces, by speed and angle.
+    def throw(v,yaw=0,pitch=0,up=2,g=0,back=2,name=''): t(f'thrown at the wall at {v} m/s, {yaw} degrees left, {pitch} down{name}',(12,-6,1 if v<6 else back),(3,UP,up),(10,H,0),(10,G,g),(10,Y,yaw),(10,P,pitch),(22,L,0),(23,PUSH,v),rec=20,end=44+(20 if v<6 else 0))
+    for v in (2,4,6,9,13,17,22): throw(v)
+    for y in (30,60,80): throw(17,yaw=y,back=1.2)
+    for p in (-45,45): throw(17,pitch=p)
+    throw(9,yaw=45,pitch=-30,back=1.2)
+    throw(17,g=100,name=', with gravity')
+    # Real slingshots into it.
+    for c in (12,30):
+        for held in (True,False): t(f'slingshot {c} ticks after GA into the wall, GA {"held" if held else "let go"}',(3,-2,12),(5,GA,0),(6,P,0),(5+c,J,0),(6+c,JU,0),*(() if held else ((8+c,GU,0),)),rec=4+c,end=5+c+60)
+    # Propjump: beam the target, move it behind the wall, GA. Then a slingshot away from the wall shows the charge.
+    def prop(h,behind,*steps,beam=True,rec=26,end,every=2,name=''):
+        t(f'propjump to {h} m up, {behind} m behind the wall{"" if beam else ", no beam"}{name}',(h,-2.5 if beam else -1.5,7 if beam else 9),(3,AIM,0),*(((8,F,0),(26,HIDE,behind),(28,Y,0),(28,P,0),(36,GA,0)) if beam else ((12,GA,0),(16,HIDE,behind))),*steps,rec=rec,end=end,every=every)
+    for h in (0.3,4): prop(h,6,end=220,every=4)
+    prop(0.3,4,end=170,every=4)
+    prop(0.3,6,beam=False,end=190,every=4)
+    prop(4,6,beam=False,end=190,every=4)
+    for c in (30,50,70,100): prop(0.3,6,(36+c-12,Y,180),(36+c,J,0),(37+c,JU,0),rec=34+c,end=36+c+16,name=f', slingshot at {c}')
+    for c in (50,70): prop(0.3,6,(36+c,C,0),(39+c,CU,0),rec=34+c,end=36+c+16,name=f', superjump at {c}')
+    # Instant superjump: fall along the wall with a beamed target above, and tap GA.
+    def instant(n,back,sj=None):
+        t(f'fall {"along the wall" if back<1 else "in the open"}, GA for {n} ticks{"" if sj is None else ", superjump %d after it"%sj}',(12,-0.3-back,back),(3,UP,4),(9,H,0),(9,AIM,0),*(((9,W,0),) if back<1 else ()),(14,F,0),(24,L,0),(46,GA,0),(46+n,GU,0),*(() if sj is None else ((46+n+sj,C,0),(49+n+sj,CU,0))),rec=40,end=90)
+    for n in (2,4,8,14): instant(n,0.52)
+    for n in (4,14): instant(n,4)
+    for n,s in ((4,0),(4,1),(8,-1),(8,1)): instant(n,0.52,s)
+    for n,s in ((4,1),(8,-1)): instant(n,4,s)
+    # The rest needs a top on the wall. Thrown at its edge, with the feet so far above it: rolls.
+    for v,h,p in ((14,0.02,0),(14,-0.1,0),(14,-0.25,0),(14,-0.45,0),(14,-0.8,0),(22,-0.25,0),(6,-0.25,0),(14,0.6,30),(22,0.6,30)):
+        t(f'thrown at the edge at {v} m/s, {p} degrees down, feet {h} m over it',(12,-6,1.5),(3,EDGE,h),(10,H,0),(10,G,0),(10,P,p),(22,L,0),(23,PUSH,v),rec=20,end=56)
+    # Off the edge, with the sit emote started so long before walking.
+    def off(name,*steps,end=170): t(f'off the edge, {name}',(12,-6,3),(3,TOP,1.2),(4,Y,180),(4,P,0),*steps,rec=16,end=end,every=3)
+    off('walking',(20,W,0),end=100); off('walking and gliding',(20,W,0),(48,J,0),end=140)
+    for k in (3,8,16,30,70): off(f'{k} ticks after the emote, gliding',(20,EM,0),(20+k,W,0),(50+k,J,0),end=150+k)
+    off('8 ticks after the emote',(20,EM,0),(28,W,0))
+
+def slopes():
+    # Ahead is downhill. First without GA, to see how the slope moves the player.
+    far=lambda a: 16 if a==0 else -16
+    way={0:'down',180:'up'}
+    for a,n in ((0,'down'),(180,'up'),(90,'across')): t(f'walk {n}',(1,16),(3,Y,0),(3,P,0),(10,W,a),rec=8,end=54)
+    for a in (0,180):
+        look=((3,Y,a),(3,P,0))
+        t(f'GA {way[a]} the slope',(1,far(a)),*look,(6,AIM,0),(14,GA,0),rec=12,end=62)
+        t(f'crouch GA {way[a]} the slope',(1,far(a)),*look,(6,AIM,0),(13,C,0),(14,GA,0),(40,CU,0),rec=12,end=62)
+        # GA at different moments of a walk along the look, and of one against it.
+        for g in (12,14,18,22,26,30): t(f'walk {way[a]}, GA the same way at {g}',(1,far(a)),*look,(6,AIM,0),(10,W,0),(g,GA,0),rec=g-2,end=g+46)
+        for g in (14,22): t(f'walk {way[180-a]}, GA {way[a]} at {g}',(1,far(a)),*look,(6,AIM,0),(10,W,180),(g,GA,0),rec=g-2,end=g+46)
+        # Jump on the spot, and GA around the landing.
+        for g in (47,49,50,51,52,53,54,56): t(f'jump, GA {way[a]} at {g}',(1,far(a)),*look,(6,AIM,0),(10,J,0),(13,JU,0),(g,GA,0),rec=g//2*2-4,end=g+42)
+        # Land while moving: thrown along the slope.
+        for v in (9,18): t(f'thrown {way[a]} the slope at {v} m/s',(1,far(a)),(3,UP,1.5),(3,Y,a),(3,P,15),(10,H,0),(22,L,0),(23,PUSH,v),rec=20,end=70)
+    for g in (44,50,56,60): t(f'run and jump down, GA at {g}',(1,16),(3,Y,0),(3,P,0),(6,AIM,0),(8,W,0),(10,J,0),(13,JU,0),(g,GA,0),rec=g-4,end=g+42)
+
+NUM=['GA_DOWN','GA_UP','JUMP_DOWN','JUMP_UP','CROUCH_DOWN','CROUCH_UP','PITCH','YAW','WALK','STAND','AIM','TURN','TILT','LIFT','RESET','TAP','BOT_LEFT','BOT_UP','BOT_FORWARD','S_KEY','KEYS_FREE','EMOTE','GRAVITY','PUSH','HOLD','LETGO','FIRE','FIRE_UP','HIDE','JUMP_LOW','ON_TOP','EDGE']
 
 if __name__=='__main__':
     which=sys.argv[1]
-    {'1':first,'2':second,'3':third,'4':fourth,'5':fifth,'6':lambda: flights('AB'),'7':lambda: flights('BC')}[which]()
+    {'1':first,'2':second,'3':third,'4':fourth,'5':fifth,'6':lambda: flights('AB'),'7':lambda: flights('BC'),'8':launches,'9':bhops,'10':emotes,'11':walls,'12':slopes}[which]()
     vec=lambda v:'vect(%s)'%', '.join(map(str,v))
-    rows='\n'.join('        # %s\n        [%s]'%(n[0].upper()+n[1:]+'.',', '.join(map(vec,[(a[0],a[1],0),h]+s)))+',' for n,a,h,s in T).rstrip(',')
-    src=open('experiments.in.opy').read().replace('@TRIALS@',rows)
-    open(f'experiments-{which}.opy','w').write(src)
+    rows='\n'.join('        # %s\n        [%s]'%(n[0].upper()+n[1:]+'.',', '.join(map(vec,[a,h]+s)))+',' for n,a,h,s in T).rstrip(',')
+    lines=sum((h[1]-h[0])//h[2]+2+len(s) for _,_,h,s in T); minutes=sum(h[1]*.016+1.6+(h[1]-h[0])/h[2]/3*.016 for _,_,h,_ in T)/60
+    place={'11':('spot','wall'),'12':('spot','slope')}.get(which,('expanse',))
+    untouched=f"then don't touch anything for about {minutes+.5:.0f} minutes, even if a flight goes wrong"
+    hint={'10':'Put the sit emote in the TOP slot of the emote wheel. Then press Interact, ','11':'Aim at an upright wall, at least 5 m high and 10 m wide, with 13 m of free flat ground before it. Best is one below 12 m with a flat top to stand on. Press Interact, ','12':'Aim at the middle of a slight slope, press Interact, '}.get(which,'Press Interact, ')+untouched
+    keep=place+(('extra',) if int(which)>7 else ())
+    src='';on=True
+    for l in open('experiments.in.opy'):
+        if l.strip().startswith('#@'): on=l.strip()[2:] in ('end',*keep)
+        elif on: src+=l
+    open(f'experiments-{which}.opy','w').write(src.replace('@TRIALS@',rows).replace('@HINT@',hint))
     with open(f'trials-{which}.txt','w') as f:
-        for n,a,h,s in T: f.write(n+'|'+' '.join('%g %g %g'%v for v in [(a[0],a[1],0),h]+[(k,NUM.index(c)+1,x) for k,c,x in s])+'\n')
-    lines=sum((h[1]-h[0])//h[2]+2+len(s) for _,_,h,s in T); print(len(T),'trials',lines,'lines',sum(h[1]*.016+1.2+(h[1]-h[0])/6*.016 for _,_,h,_ in T)/60,'min')
+        for n,a,h,s in T: f.write(n+'|'+' '.join('%g %g %g'%v for v in [a,h]+[(k,NUM.index(c)+1,x) for k,c,x in s])+'\n')
+    print(len(T),'trials',lines,'lines',round(minutes,1),'min')
