@@ -36,9 +36,11 @@ library
     Mparkour.Level
     Mparkour.MapFile
     Mparkour.Math
+    Mparkour.Plan
     Mparkour.Player
     Mparkour.Prelude
     Mparkour.Procedural
+    Mparkour.Pull
     Mparkour.Recipe
     Mparkour.Scenery
     Mparkour.Scheme
