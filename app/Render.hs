@@ -164,7 +164,8 @@ makePaints colour = do
         _few -> (colour Wall, colour Wall)
   ground <- gridded (blend 0.5 (colour Bg) (colour Bg1)) (colour Bg1, colour Bg2)
   side <- gridded (colour Wall) onWalls
-  slippery <- basic (colour Slick) []
+  slipperyTop <- basic (colour SlickTop) []
+  slipperySide <- basic (colour Slick) []
   killZone <- merging (colour Red) ["opacity" := (0.35 :: Double)]
   crystalShape <- shape "OctahedronGeometry" [1]
   sphere <- shape "SphereGeometry" [1, 32, 20]
@@ -172,9 +173,9 @@ makePaints colour = do
   call_ circle "rotateX" [-(pi / 2) :: Double]
   wall <- shape "CylinderGeometry" [1, 1, 1, 64, 1, 1]
   wallFade <- densityMask (Canvas.createLinearGradient (0, 0, 0, 256)) [(0, 0.1), (1, 1)]
-  mapM_ keep [ground, side, slippery, killZone]
+  mapM_ keep [ground, side, slipperyTop, slipperySide, killZone]
   mapM_ keep [crystalShape, sphere, circle, wall]
-  let surfaces = [(Ground, isFloor, ground), (Ground, not . isFloor, side), (Slippery, const True, slippery)]
+  let surfaces = [(Ground, isFloor, ground), (Ground, not . isFloor, side), (Slippery, isFloor, slipperyTop), (Slippery, not . isFloor, slipperySide)]
   pure Paints{..}
 
 -- | What is drawn of one level.

@@ -472,7 +472,8 @@ Still open:
   Discord above all, shows the preview of a map as a large picture. On Discord it also has a Play button, which opens the
   tutorial instead of the menu. [USER] The first click then starts it, as browsers only lock the pointer after one.
 - Look: a grid on the ground, all in the colours of one colorscheme. There is no lighting: floors, walls, the wand
-  and its leaf each have one flat colour, and walls are darker than floors. [USER] Everforest is the default; gruvbox dark,
+  and its leaf each have one flat colour, and walls are darker than floors. The tops of slippery
+  surfaces are brighter than their sides. [USER] Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
 - HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. It is empty
