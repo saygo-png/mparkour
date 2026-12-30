@@ -175,23 +175,21 @@ async function fpsReadable(page) {
 
 /* True if a ray out of the wand's tip, the way the end of the wand points, hits the
 targeted crystal. three.js calls updateMatrixWorld on what it draws, which gets the
-test the scene and the camera. */
+test the scene. */
 async function tipHitsCrystal(page) {
   await page.evaluate(async () => {
     const { Object3D } = await import("three");
     const original = Object3D.prototype.updateMatrixWorld;
-    window.drawn = {};
     Object3D.prototype.updateMatrixWorld = function (...args) {
-      if (this.isScene) window.drawn.scene = this;
-      if (this.isCamera) window.drawn.camera = this;
+      if (this.isScene) window.drawnScene = this;
       return original.apply(this, args);
     };
   });
   await page.clock.runFor(500);
   return page.evaluate(async () => {
     const { Raycaster, Vector3 } = await import("three");
-    const { scene, camera } = window.drawn;
-    const marker = camera.getObjectByName("Tip");
+    const scene = window.drawnScene;
+    const marker = scene.getObjectByName("Tip");
     const tip = marker.getWorldPosition(new Vector3());
     const reach = tip.distanceTo(marker.parent.getWorldPosition(new Vector3())) / 5;
     const end = [];
