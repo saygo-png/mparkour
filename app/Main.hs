@@ -4,7 +4,7 @@
 -- moves the "Model" on to the frame's time and draws it.
 module Main (main) where
 
-import Control.Concurrent (MVar, ThreadId, killThread, newEmptyMVar, putMVar, takeMVar, tryTakeMVar)
+import Control.Concurrent (MVar, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (AllocationLimitExceeded (..), finally, handle)
 import Data.Map qualified as Map
 import FrameStats (FrameStats (drawMs))
@@ -16,13 +16,13 @@ import Miso.DSL (asyncCallback1, requestAnimationFrame)
 import Miso.FFI (addEventListener)
 import Miso.FFI qualified
 import Miso.String qualified
-import Model hiding (pace)
+import Model hiding (jobs)
 import Model qualified
 import Mparkour.Ghosts (Log (..), Origin (..), Start (..))
 import Mparkour.Ghosts qualified as Ghosts (Ghost (..))
 import Mparkour.Level hiding (OrbKind (..))
 import Mparkour.MapFile (parseMap)
-import Mparkour.Procedural (Making (..), Recipe (sections))
+import Mparkour.Procedural (Making (..), buildMap)
 import Mparkour.Scheme (colourOf, toHex)
 import Mparkour.Sim
 import Net qualified
@@ -56,12 +56,10 @@ data Devices = Devices
   , sent :: Net.Sent
   , moved :: MVar ()
   -- ^ Full once the game has moved on to the last frame, so that the next one may come.
-  , maker :: MVar ThreadId
-  -- ^ What makes the latest procedural map.
-  , made :: IORef (Maybe Making)
-  -- ^ How far that map is.
-  , pace :: IORef (Int, Double)
-  -- ^ How many sections it should have by now, and for how many ms to work on them at a time.
+  , jobs :: IORef (Double, [Job])
+  -- ^ The maps to make now.
+  , made :: IORef [Making]
+  -- ^ How far they are.
   }
 
 -- | Miso may take several messages at once, all with the context from before them. So the
@@ -80,7 +78,7 @@ update devices name pick = \case
     w <- getContext
     sync $ do
       putMVar devices.moved ()
-      writeIORef devices.pace $! Model.pace w.now
+      writeIORef devices.jobs $! Model.jobs w.now
       -- Not for a frame that only did what was planned, nor for one that already has a later one. The loading
       -- screen stays until the map is drawn.
       if w.now.lastFrame == Just t then Drawn t <$> draw devices w else pure Tell
@@ -98,10 +96,6 @@ update devices name pick = \case
     w <- getContext
     sync_ (Sound.resume devices.audio >> Sound.setVolume devices.audio w.now.options.volume >> Input.requestLock devices.input)
     sync (changed devices (\m -> m{page = Starting, planned = [id, f]}))
-  Make f -> do
-    w <- getContext
-    sync_ (Sound.resume devices.audio >> makeMap devices (work (f w.now)))
-    sync (changed devices f)
   Change f -> sync (changed devices f)
   Heard f -> modifyContext (\w -> w{now = f w.now})
   -- Another address loads the page again.
@@ -149,24 +143,25 @@ browserSub Devices{input, moved, made} sink _ = do
   mapM_ keepForever [onLock, onFrame]
   void (requestAnimationFrame onFrame)
 
--- | Makes a map in a thread of its own, because hidden pages have no frames. There, timers are slow too.
-makeMap :: Devices -> [Making] -> IO ()
-makeMap devices steps = do
-  mapM_ killThread =<< tryTakeMVar devices.maker
-  writeIORef devices.made Nothing
-  forkIO (go steps) >>= putMVar devices.maker
+-- | Makes maps, in a thread of its own because hidden pages have no frames. There, timers are slow too.
+makeMaps :: Devices -> IO ()
+makeMaps devices = go []
   where
-    go rest = forM_ (listToMaybe rest) $ \now -> do
-      writeIORef devices.made (Just now)
-      (needed, time) <- readIORef devices.pace
-      if
-        | length now.made >= now.plan.sections -> pure ()
-        | length now.made >= needed -> threadDelay 100000 >> go rest
-        | otherwise -> do
-            next <- workOn time rest
-            hidden <- get (jsg "document") "hidden"
-            unless hidden $ threadDelay 4000
-            go next
+    -- With the steps of work left on the maps that there were jobs for.
+    go before = do
+      (time, wanted) <- readIORef devices.jobs
+      let steps job = fromMaybe (buildMap job.plan) (find (any ((== job.plan) . (.plan)) . take 1) before)
+          maps = map steps wanted
+          made = concatMap (take 1) maps
+      evaluate (foldl' (flip seq) () made)
+      writeIORef devices.made made
+      case break (\(job, now, _) -> not (job.done now)) (zip3 wanted made maps) of
+        (_, []) -> threadDelay 50000 >> go maps
+        (enough, (_, _, rest) : later) -> do
+          next <- workOn time rest
+          hidden <- get (jsg "document") "hidden"
+          unless hidden $ threadDelay 4000
+          go (next : [others | (_, _, others) <- enough <> later])
 
 -- | Works on a list for so many ms, and gives the rest of it, at least the last one. One step can take longer than a frame, so the work also
 -- stops within one: it goes on from there the next time.
@@ -229,8 +224,8 @@ frame m =
     , -- Respawns jump; the rest is interpolated.
       eye = partWay (eyePos m.prev) (eyePos m.cur) alpha
     , view = if m.playing then uncurry look m.camera else look m.cur.yaw m.cur.pitch
-    , crystals = activeCrystals (levelOf m) m.cur
-    , target = maybe (gaTarget (levelOf m) m.cur) (Just . (.gaGoal)) m.cur.ga
+    , crystals = activeCrystals m.course.level m.cur
+    , target = maybe (gaTarget m.course.level m.cur) (Just . (.gaGoal)) m.cur.ga
     , bhop = (\(ground, at) -> (ground, (fromIntegral (m.simTick - at) - 1 + alpha) * tickDt)) <$> m.bhop
     , -- Each of them sees what they would as the player here.
       others =
@@ -294,9 +289,8 @@ play linked = do
   applyOptions input options
   bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"
   moved <- newEmptyMVar
-  maker <- newEmptyMVar
-  made <- newIORef Nothing
-  pace <- newIORef (0, 0)
+  jobs <- newIORef (0, [])
+  made <- newIORef []
   sent <- newIORef Net.notYet
   link <- get (jsg "location") "href"
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< call (jsg "Date") "now" () :: IO Double)
@@ -305,8 +299,9 @@ play linked = do
       -- 122 random bits. What is shorter could be guessed.
       secret = mfilter ((== 36) . Miso.String.length) (Just (Miso.String.drop 6 (snd (Miso.String.breakOn "#room=" link))))
       room = Room{link, copied = False, mine = Log (Start 0 (FromFile "") 0 0 mempty) mempty, others = Map.empty} <$ secret
-      devices = Devices{input, audio, sent, moved, maker, made, pace}
+      devices = Devices{input, audio, sent, moved, jobs, made}
       page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
+  void (forkIO (makeMaps devices))
   startAppWithContext
     (Map.insert "input" BUBBLE defaultEvents)
     World{now = start, told = start, scene = Nothing}

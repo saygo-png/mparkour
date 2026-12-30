@@ -313,13 +313,14 @@ Still open:
 
 - A course of random sections without an end. The score is the number of checkpoints reached; the best one is
   remembered. [USER]
-- Any reset (death or the reset key) ends the run. The next one starts at once, on the same course. Play in the
-  menu makes a new course.
+- Any reset (death or the reset key) ends the run. The next one starts at once, on a new course. [USER] Players
+  who reset faster than the game can make courses start on the same one again.
 - It is a procedural map (10.2) without an end, which the game makes while the player runs. [USER] Its difficulty goes
-  from 1 toward 10, two thirds of the way by the 16th section. It has the usual options and the default GA curve.
-- A loading screen makes the start, as for a procedural map, until the rest is in the fog. From then on the course is
-  made up to 20 sections ahead of the players, so nothing appears in view. [USER] That work fits in between the
-  frames, a few milliseconds at a time.
+  from 1 toward 10, two thirds of the way by the 16th section. It has the usual options.
+- While the player runs, the starts of the next five courses are made ahead, up to where the rest is in the fog. The menu
+  makes nothing ahead, so that it isn't slow. [USER] If Play comes before a start is there, a loading screen shows the work.
+- A course is made up to 20 sections ahead of the players, so nothing appears in view. [USER] All that work fits in
+  between the frames, a few milliseconds at a time.
 
 ### 10.2 Procedural maps
 
@@ -330,7 +331,7 @@ Still open:
 - The map is made once the player clicks Play. Until it is there, a loading screen shows how many of its checkpoints
   are made, with a bar that moves smoothly. It stays until the map is drawn. The mouse stays free, and the work goes on
   in the background. A Cancel button goes back to the options, and Escape does nothing. [USER] Then a click starts the run.
-- It plays like any other map: a reset or a restart keeps it. [USER] It is made for the player's own GA curve.
+- It plays like any other map: a reset or a restart keeps it. [USER]
 - Sections are varied and need different techs. A map goes up and down, and not every section has a tight roof. [USER]
   There are several kinds, and sections in a row are of different ones if they can be:
   - Obstacles around a flight under the open sky that ends on the ground or on a platform. They are walls, towers, V-shaped
@@ -400,7 +401,7 @@ Still open:
   any number of bindings, each a key, a mouse button, or several held together. Mouse sensitivity and toggling GA
   are there too. The controls and the settings each have a button that resets that page to its defaults. [USER]
 - Settings: the FOV (in degrees across a 16:9 window as in Overwatch, 103 by default [USER]), volume, frame timing,
-  rain (on by default), showing the fastest way (off by default), the colorscheme and the GA curve.
+  rain (on by default) and the colorscheme.
 - Maps: the menu opens on the map selection [USER], a grid that has room for many maps. Each
   shows a preview picture that the build draws, with a thin square border in the colour of the grid's
   stronger lines [USER], its title, difficulty and whether it has been completed. Clicking
@@ -468,7 +469,7 @@ The wand is gray for the others too after a skip. A ghost fades out from 2 m to 
 - **TURN when a direct connection fails:** a free server of Metered then passes on what the players send, encrypted.
   Players don't have to set anything up for it, and it must never bill us. [USER]
 - **Players send only their inputs**, and everyone else plays those in their own sim, from the start of the run. So
-  changed physics only show on the cheater's own screen. [USER] In a room everyone has the default GA curve.
+  changed physics only show on the cheater's own screen. [USER]
 - **Every course can be shared:** maps, procedural maps and infinite mode. [USER] A run says where its course comes from
   (a file or a procedural map's options), and Join on the Multiplayer page starts the same.
 - The HUD and the Multiplayer page list the players and where they are. Players pick their names. [USER]

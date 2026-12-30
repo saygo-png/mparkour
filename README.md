@@ -35,10 +35,6 @@ public. The free plan has 20 GB a month.
 a list of the tech combinations that work with the time each takes. `Y` switches to another one.
 Sections of a procedural map are made around a way, so there it shows that one.
 
-**Tuning the GA curve.** Pause (`Esc`) and open the settings: the sliders under "GA curve"
-change the flight live. When it feels right, copy their values into `gaSpeed`, `gaAccel`,
-`gaEase` and `gaRelease` in `src/Mparkour/Config.hs` to make them the default.
-
 **Controls and settings.** Every action takes any number of bindings: `+` adds one, clicking one removes
 it. A binding is a key or a mouse button, or several held together. The colorschemes' `+`
 copies the current one, with a picker for each colour. Each page has its own reset, which keeps
@@ -99,7 +95,7 @@ out of those rules, and the tests check that they do.
 checkpoint where that lands, and builds obstacles around the flight. It keeps the section if the way
 works with the margin that the difficulty asks for and not with more, and if no other launch is easier.
 A map is a lazy list of small steps of work, which a thread evaluates between the frames. Infinite mode is a map whose
-list has no end, so it goes on while someone plays.
+list has no end, so it goes on while someone plays, with the starts of the next courses in between.
 
 `easily` (`Mparkour.Steer`) looks for such launches, also for a player who steers in the air. How high a flight is
 doesn't depend on the steering. So `cbits/steer.c` keeps a bitmap of everywhere over the ground that the player can be,

@@ -54,6 +54,8 @@ data Model = Model
   -- ^ For the next random course.
   , making :: Maybe Making
   -- ^ The procedural map that the player waits for.
+  , next :: [Making]
+  -- ^ The next infinite courses. Their starts are made ahead, so that runs can start on them at once.
   , loaded :: Double
   -- ^ How full its loading bar is, up to 1. It follows the work, which goes in leaps.
   , guide :: Maybe Guide
@@ -108,8 +110,8 @@ instance Eq Course where
 
 -- | The ways through a section.
 data Guide = Guide
-  { place :: (Int, Int, GaCurve)
-  -- ^ The number of the course, that of the checkpoint, and how GA flies.
+  { place :: (Int, Int)
+  -- ^ The number of the course and that of the checkpoint.
   , ways :: [[Route]]
   -- ^ What is known now, and after each step of work.
   , choice :: Int
@@ -150,39 +152,41 @@ mapsInOrder = sortOn (\g -> (g.mapLevel.levelName /= "Tutorial", g.mapLevel.diff
 
 initialModel :: Bool -> Options -> StdGen -> Int -> Model
 initialModel phone options seed bestScore =
-  Model
-    { playing = False
-    , prev = p0
-    , cur = p0
-    , simTick = 0
-    , simClock = 0
-    , pending = []
-    , lastFrame = Nothing
-    , camera = (0, 0)
-    , fps = noFps
-    , frames = noFrames
-    , options
-    , phone
-    , page = Maps Nothing
-    , maps = Map.empty
-    , mapName = mempty
-    , walked = 0
-    , bhop = Nothing
-    , course = Course 0 emptyLevel [] (FromFile "")
-    , seed
-    , making = Nothing
-    , loaded = 0
-    , guide = Nothing
-    , try = noTry
-    , wrong = Nothing
-    , room = Nothing
-    , lastScore = Nothing
-    , bestScore
-    , problem = Nothing
-    , canSave = True
-    , sounds = []
-    , planned = []
-    }
+  stocked
+    Model
+      { playing = False
+      , prev = p0
+      , cur = p0
+      , simTick = 0
+      , simClock = 0
+      , pending = []
+      , lastFrame = Nothing
+      , camera = (0, 0)
+      , fps = noFps
+      , frames = noFrames
+      , options
+      , phone
+      , page = Maps Nothing
+      , maps = Map.empty
+      , mapName = mempty
+      , walked = 0
+      , bhop = Nothing
+      , course = Course 0 emptyLevel [] (FromFile "")
+      , seed
+      , making = Nothing
+      , next = []
+      , loaded = 0
+      , guide = Nothing
+      , try = noTry
+      , wrong = Nothing
+      , room = Nothing
+      , lastScore = Nothing
+      , bestScore
+      , problem = Nothing
+      , canSave = True
+      , sounds = []
+      , planned = []
+      }
   where
     p0 = newPlayer emptyLevel
 
@@ -193,9 +197,12 @@ addRun date m = m{maps = Map.adjust (\g -> g{runs = Run{seconds = runSeconds m.c
 addMap :: GameMap -> Model -> Model
 addMap g m = m{maps = Map.insert g.file g m.maps}
 
--- | Starts a run on the course again. In infinite mode the last one gets its score.
+-- | Starts another run. In infinite mode the last one gets its score, and the new one is on a new course. Players
+-- who are faster than the game can make that start on the same one again.
 restart :: Model -> Model
-restart m = startOver m{lastScore = m.cur.checkpoint <$ guard (isEndless m)}
+restart m
+  | isEndless m = (if startMade m then startInfinite else startOver) m{lastScore = Just m.cur.checkpoint}
+  | otherwise = startOver m
 
 -- | Back to the start of the course. The clock, the look and what the player holds go on, but
 -- a GA key still held doesn't start one there.
@@ -221,7 +228,7 @@ moveGhosts elapsed m = inRoom (\r -> r{others = Map.Strict.map move r.others}) m
       | not (isHere m g) = follow elapsed Nothing g
       -- One that is ahead in infinite mode waits until its part of the course is made.
       | isEndless m, g.now.checkpoint + 4 >= length m.course.level.checkpoints = g
-      | otherwise = follow elapsed (Just (levelOf m)) g
+      | otherwise = follow elapsed (Just m.course.level) g
 
 -- | Starts the course that someone else is on.
 goTo :: Origin -> Model -> Model
@@ -244,17 +251,11 @@ startProcedural :: Model -> Model
 startProcedural m = make m.options.recipe m
 
 make :: Recipe -> Model -> Model
-make recipe m = m{making = listToMaybe (stepsOf recipe m), loaded = 0}
+make recipe m = m{making = listToMaybe (buildMap recipe), loaded = 0}
 
--- | The work to do in the background: on the map that the player waits for, or else on the endless course.
-work :: Model -> [Making]
-work m = case (m.making, m.course.origin) of
-  (Just now, _) -> stepsOf now.plan m
-  (Nothing, Made recipe) | endless recipe -> stepsOf recipe m
-  _nothing -> []
-
-stepsOf :: Recipe -> Model -> [Making]
-stepsOf recipe m = buildMap (curveFor (Made recipe) m) recipe
+-- | Starts on what is made of a procedural map.
+begin :: Making -> Model -> Model
+begin now m = startOver (grown now (setCourse (Made now.plan) emptyLevel [] m{making = Nothing, mapName = mempty, problem = Nothing}))
 
 -- | Another procedural map with the same options.
 newNumber :: Model -> Model
@@ -262,9 +263,21 @@ newNumber m = m{seed = later, options = m.options{recipe = m.options.recipe{mapN
   where
     (mapNumber, later) = randomR (1, 999999) m.seed
 
--- | Starts making another course of infinite mode.
+-- | Starts the next course of infinite mode, or waits until enough of it is there.
 startInfinite :: Model -> Model
-startInfinite m = make (endlessRecipe number) m{seed = later}
+startInfinite m = case m.next of
+  now : later -> (if playable now then begin now else \m' -> m'{making = Just now, loaded = 0}) (stocked m{next = later})
+  [] -> m
+
+-- | Whether the next course of infinite mode can start.
+startMade :: Model -> Bool
+startMade m = any playable (take 1 m.next)
+
+-- | With enough next courses of infinite mode for a few quick resets in a row.
+stocked :: Model -> Model
+stocked m
+  | length m.next >= 5 = m
+  | otherwise = stocked m{next = m.next <> take 1 (buildMap (endlessRecipe number)), seed = later}
   where
     (number, later) = randomR (1, 999999999) m.seed
 
@@ -306,40 +319,49 @@ respond t raws f m0 = m{planned = if null m.planned then [id] else m.planned}
   where
     m = takeInput t raws (f m0)
 
--- | The game at a frame's time, from the input since the last frame, the look now, and what is made of a map.
-nextFrame :: Double -> [Raw] -> (Double, Double) -> Maybe Making -> Model -> Model
+-- | The game at a frame's time, from the input since the last frame, the look now, and what is made of the maps.
+nextFrame :: Double -> [Raw] -> (Double, Double) -> [Making] -> Model -> Model
 nextFrame t raws camera made m0 = case m0.planned of
   f : later -> takeInput t raws (f m0{planned = later})
-  [] | isJust m0.making -> maybe id (worked t) made (takeInput t raws m0)
+  [] | isJust m0.making -> worked t (withMade (takeInput t raws m0))
   [] ->
     seekWays . moveGhosts frameMs . runTicks maxTicksPerFrame $
       m1{lastFrame = Just t, camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
   where
+    withMade m = foldl' (flip grown) m made
     frameMs = maybe 0 (t -) m0.lastFrame
-    m1 = maybe id grown made $ takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
+    m1 = withMade $ takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
 
--- | After some work on the procedural map, in the frame of this time. Once all of it is there, a click starts it.
-worked :: Double -> Making -> Model -> Model
-worked t now m
-  | fmap (.plan) m.making /= Just now.plan = m
-  | playable now = startOver (grown now (setCourse (Made now.plan) emptyLevel [] m{making = Nothing, page = Invited, mapName = mempty, problem = Nothing, lastScore = Nothing, lastFrame = Just t}))
-  | otherwise = m{making = Just now, loaded = lerp m.loaded (portionOf now) 0.1}
+-- | In the frame of this time, while the player waits for a procedural map. Once it can be played, a click starts it.
+worked :: Double -> Model -> Model
+worked t m = case m.making of
+  Just now | playable now -> (begin now m){page = Invited, lastScore = Nothing, lastFrame = Just t}
+  _more -> m{loaded = lerp m.loaded (maybe 0 portionOf m.making) 0.1}
 
--- | The course with what is made of it by now, if it is the one that is played.
+-- | The game with what is made of a map by now, wherever it uses that map.
 grown :: Making -> Model -> Model
-grown now m
-  | m.course.origin == Made now.plan, length now.made >= length m.course.routes = m{course = m.course{level = now.soFar.level, routes = map (.route) (reverse now.made)}}
-  | otherwise = m
-
--- | How many sections there should be by now, and for how many ms to work on them at a time. An endless course is
--- made while the players run, some way ahead of the first of them, in a bit less than half of each frame.
-pace :: Model -> (Int, Double)
-pace m
-  | isJust m.making = (maxBound, 20)
-  | isEndless m = (lead + foldl' max m.cur.checkpoint (map (.now.checkpoint) others), max 3 (min 7 (430 / m.fps.average)))
-  | otherwise = (0, 0)
+grown now m = m{course, making = newer <$> m.making, next = map newer m.next}
   where
-    others = [g | Just r <- [m.room], g <- Map.elems r.others, isHere m g]
+    newer old = if old.plan == now.plan then now else old
+    course
+      | m.course.origin == Made now.plan, length now.made > length m.course.routes || null m.course.routes = m.course{level = now.soFar.level, routes = map (.route) (reverse now.made)}
+      | otherwise = m.course
+
+-- | The maps to make in the background, the most urgent first, and for how many ms to work on them at a time. While
+-- the player runs, that is a bit less than half of each frame. In the menu, only a map that they wait for is made. The
+-- others stay in the list, as what is made of them is forgotten without a job.
+jobs :: Model -> (Double, [Job])
+jobs m = (if m.playing then max 3 (min 7 (430 / m.fps.average)) else 20, awaited <> if length m.course.routes < furthest + 8 then course <> next else next <> course)
+  where
+    awaited = [Job now.plan playable | Just now <- [m.making]]
+    course = [Job recipe (\now -> resting || length now.made >= furthest + lead) | Made recipe <- [m.course.origin], endless recipe]
+    next = [Job now.plan (\made -> resting || playable made) | now <- m.next]
+    resting = not (m.playing && isEndless m)
+    -- The checkpoint of the player who is the furthest.
+    !furthest = foldl' max m.cur.checkpoint [g.now.checkpoint | Just r <- [m.room], g <- Map.elems r.others, isHere m g]
+
+-- | A map to make, until this holds for what there is of it.
+data Job = Job {plan :: Recipe, done :: Making -> Bool}
 
 -- | A frame's work on the ways to the next checkpoint.
 seekWays :: Model -> Model
@@ -350,8 +372,8 @@ seekWays m
       -- A section of a procedural map is made around a way through it.
       _elsewhere -> m{guide = Just Guide{place, ways = maybe (waysThrough level m.cur.checkpoint) (\r -> [[r]]) (m.course.routes !? m.cur.checkpoint), choice = 0}}
   where
-    level = levelOf m
-    place = (m.course.number, m.cur.checkpoint, level.gaCurve)
+    level = m.course.level
+    place = (m.course.number, m.cur.checkpoint)
     onward n = \case
       _ : later@(_ : _) | n > (0 :: Int) -> onward (n - 1) later
       ways -> ways
@@ -421,7 +443,7 @@ runTick m =
       }
   where
     (now, later) = partition ((< tickEnd m) . (.evTime)) m.pending
-    next = tickPlayer (levelOf m) now m.cur
+    next = tickPlayer m.course.level now m.cur
     (walked, steps) = walk m.walked next
 
 -- | Follows the player's try, and once it fails, says what was the most off about it. Takes the game before
@@ -433,7 +455,7 @@ judge before now m
   | otherwise = m{try}
   where
     try = watch before.simTick now before.cur m.cur before.try
-    told (_, r) = mistake (levelOf before) before.cur.checkpoint r.way before.simTick try
+    told (_, r) = mistake before.course.level before.cur.checkpoint r.way before.simTick try
 
 -- | Whether a tick put the player back at a checkpoint.
 failed :: Model -> [Event] -> Model -> Bool
@@ -451,16 +473,6 @@ isEndless :: Model -> Bool
 isEndless m = case m.course.origin of
   Made recipe -> endless recipe
   FromFile _ -> False
-
--- | The level that the sim plays.
-levelOf :: Model -> Level
-levelOf m = m.course.level{gaCurve = curveFor m.course.origin m}
-
--- | How GA flies on a course. In a room and in infinite mode everyone plays by the same rules.
-curveFor :: Origin -> Model -> GaCurve
-curveFor origin m = case origin of
-  Made recipe | endless recipe -> defaultGaCurve
-  _other -> if isJust m.room then defaultGaCurve else m.options.curve
 
 soundsOf :: PlayerState -> PlayerState -> [Sound]
 soundsOf before after

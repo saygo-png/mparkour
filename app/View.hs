@@ -38,7 +38,7 @@ data Msg
     Refresh
   | -- | A new frame: its time, the input since the last one, the look now (yaw and pitch), and what is made of a
     -- procedural map.
-    Frame Double [Raw] (Double, Double) (Maybe Making)
+    Frame Double [Raw] (Double, Double) [Making]
   | -- | Draws the frame of this time.
     Draw Double
   | -- | That is done, and took so many ms.
@@ -50,8 +50,6 @@ data Msg
   | NewScene Scene3D
   | -- | Starts or resumes playing, after a change.
     Play (Model -> Model)
-  | -- | Starts making a procedural map.
-    Make (Model -> Model)
   | Change (Model -> Model)
   | -- | News from the room.
     Heard (Model -> Model)
@@ -170,7 +168,7 @@ data Hud = Hud
 hudOf :: Model -> Hud
 hudOf m =
   Hud
-    { gaReady = canGa (levelOf m) p
+    { gaReady = canGa m.course.level p
     , score
     , notices
     , hint = (hint, m.options.bindings) <$ guard m.playing
@@ -227,7 +225,7 @@ hud h =
          ]
       ++ [touchButtons | h.touch]
       ++ [button "invitation" (Play id) "Click to play" | h.invited]
-      ++ [ box "loading" [div_ [] [text ("Making the map: " <> made <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []], button "" (Make (\m -> m{making = Nothing})) "Cancel"]
+      ++ [ box "loading" [div_ [] [text ("Making the map: " <> made <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []], button "" (Change (\m -> m{making = Nothing})) "Cancel"]
          | Just (made, done) <- [h.loading]
          ]
   where
@@ -258,10 +256,10 @@ procedural :: Put c -> View c () m Msg
 procedural put =
   div_
     []
-    [ put "infinite" (.bestScore) $ \best ->
-        div_ [] [row "Infinite mode" [button "" (Make startInfinite) "Play", span_ [] [text ("Best " <> ms best)]], line "Random sections that get harder and never end. One reset ends the run."]
+    [ put "infinite" (\m -> (m.bestScore, startMade m)) $ \(best, canStart) ->
+        div_ [] [row "Infinite mode" [button "" ((if canStart then Play else Change) (startInfinite . (\m -> m{lastScore = Nothing}))) "Play", span_ [] [text ("Best " <> ms best)]], line "Random sections that get harder and never end. One reset ends the run."]
     , put "recipe" (.options.recipe) recipeRows
-    , row "" [button "" (Make startProcedural) "Play"]
+    , row "" [button "" (Change startProcedural) "Play"]
     ]
 
 recipeRows :: Recipe -> View c () m Msg
@@ -321,7 +319,7 @@ multiplayer put =
     ]
   where
     join origin = case origin of
-      Made _ -> Make (goTo origin)
+      Made _ -> Change (goTo origin)
       FromFile _ -> Play (goTo origin)
 
 -- | The maps to choose from, and beside them the details of one. An upright phone has no room
@@ -400,7 +398,6 @@ settings put =
     Settings
     settingsOptions
     [ put "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows
-    , put "tuning" (.options.curve) curveRows
     ]
 
 -- | A page, by its name, with the rows of its options, then others, and a button that resets those options once the
@@ -481,20 +478,6 @@ keyRows bindings =
     key c chord =
       button (if isShared bindings chord then "key shared" else "key") (setOption (\o -> o{bindings = delete (c, chord) o.bindings})) (ms (chordName chord))
     add c = button "add" (open (Rebinding c)) "+"
-
--- | Sliders for the GA curve.
-curveRows :: GaCurve -> View c () m Msg
-curveRows curve =
-  div_
-    []
-    [ heading "GA curve" (button "reset" (setOption (\o -> o{curve = defaultGaCurve})) "Reset")
-    , knob "Flight speed (m/s)" (8, 40) 0.5 (.gcSpeed) (\v c -> c{gcSpeed = v})
-    , knob "Turn acceleration (m/s²)" (20, 1000) 5 (.gcAccel) (\v c -> c{gcAccel = v})
-    , knob "Ease-out rate (1/s)" (0.5, 8) 0.05 (.gcEase) (\v c -> c{gcEase = v})
-    , knob "Release speed (m/s)" (0, 15) 0.1 (.gcRelease) (\v c -> c{gcRelease = v})
-    ]
-  where
-    knob name range increment value set = sliderRow name range increment (value curve) (\x -> setOption (\o -> o{curve = set x o.curve}))
 
 -- | A slider over a range in steps, with its value now and what a move does.
 sliderRow :: MisoString -> (Double, Double) -> Double -> Double -> (Double -> Msg) -> View c () m Msg

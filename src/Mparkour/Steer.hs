@@ -111,7 +111,7 @@ mapOf level l = unsafePerformIO $ withForeignPtr tables $ \t -> withForeignPtr (
       [gravity, tickDt, jumpVelocity - gravity * tickDt / 2, runSpeed, airAccel, boostTime, playerRadius]
         <> [playerRadius * sqrt (1 - walkableNormalY * walkableNormalY) + 0.01, lift]
         <> [sinking, tickDt * fromIntegral known - glided known / sinking, fallenFor glideFallSpeed]
-        <> [max (slingMax * (1 + steepBonus)) level.gaCurve.gcSpeed + runSpeed]
+        <> [max (slingMax * (1 + steepBonus)) gaSpeed + runSpeed]
         <> [fromIntegral l.room.window, fromIntegral l.count, fromIntegral charged]
         <> concat [[goal.y + 0.01, goal.x, goal.z, c.cpRadius] | c <- drop 1 level.checkpoints, let goal = c.cpCentre]
         <> map fromIntegral [length solids + length kills, length heights]
