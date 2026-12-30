@@ -53,7 +53,9 @@ your colorschemes.
 | `src/Mparkour/Track.hs` | What procedural maps are built of: ground, platforms, obstacles, checkpoints. |
 | `src/Mparkour/Procedural.hs` | Procedural maps: deals the kinds of sections, and keeps those that have no easier way. |
 | `src/Mparkour/Recipe.hs` | The player's options for a procedural map, and what its difficulty means. |
-| `src/Mparkour/Section.hs` | The kinds of sections, each built around a random way through it. |
+| `src/Mparkour/Section.hs` | Sections, each built around a random way through it: the obstacles, and whether other ways fail. |
+| `src/Mparkour/Pull.hs` | How a section starts: where it goes, its GA, and playing ways out of it. |
+| `src/Mparkour/Plan.hs` | The kinds of sections: each finds a way, and what makes it the only one. |
 | `src/Mparkour/Scenery.hs` | Random obstacles around the flights through a section. |
 | `src/Mparkour/Ways.hs` | Ways to get from a checkpoint to the next, played in the sim, and the fastest ones it finds. |
 | `src/Mparkour/Steer.hs`, `cbits/steer.c` | The search for easy ways through a procedural section, for a player who steers. |
