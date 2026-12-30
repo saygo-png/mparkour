@@ -23,6 +23,9 @@ jobs:
   # request's run aren't checked again (.github/find-results.sh).
   checks:
     runs-on: ubuntu-latest
+    outputs:
+      stale: ${{ steps.earlier.outputs.stale }}
+      miso: ${{ steps.key.outputs.miso }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -46,7 +49,6 @@ jobs:
 
       - name: Restore miso
         if: steps.earlier.outputs.run == ''
-        id: local-builds
         uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/local-builds
@@ -67,18 +69,6 @@ jobs:
             .#checks.x86_64-linux.formatting \
             .#checks.x86_64-linux.size
 
-      # Only main saves: pull requests' caches would crowd out main's.
-      - name: Export miso
-        if: steps.earlier.outputs.run == '' && steps.local-builds.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
-        run: .github/nix-local-builds.sh save "$RUNNER_TEMP/local-builds" acceptance hlint stan
-
-      - name: Save miso
-        if: steps.earlier.outputs.run == '' && steps.local-builds.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}/local-builds
-          key: ${{ steps.key.outputs.miso }}
-
       # An artifact needs a file; only its name is ever looked at.
       - name: Record that these files passed
         if: github.event_name == 'pull_request' && steps.earlier.outputs.run == ''
@@ -92,3 +82,35 @@ jobs:
           path: ${{ runner.temp }}/passed
           retention-days: 30
           overwrite: true
+
+  # Only main saves miso: pull requests' caches would crowd out main's.
+  save-miso:
+    needs: checks
+    if: needs.checks.outputs.stale == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - uses: nixbuild/nix-quick-install-action@v35
+        with:
+          nix_conf: max-jobs = auto
+
+      - name: Restore an older miso
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/local-builds
+          key: ${{ needs.checks.outputs.miso }}
+          restore-keys: nix-local-builds-${{ runner.os }}-
+
+      - name: Import it
+        run: .github/nix-local-builds.sh restore "$RUNNER_TEMP/local-builds"
+
+      - name: Export miso
+        run: .github/nix-local-builds.sh save "$RUNNER_TEMP/local-builds" acceptance hlint stan
+
+      - name: Save miso
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/local-builds
+          key: ${{ needs.checks.outputs.miso }}

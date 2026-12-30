@@ -225,7 +225,9 @@ Without them, a build takes a few minutes.
 A pull request's run keeps the site it built, and a record that the checks passed,
 under a hash of the files they came from. A later run with the same files, like the
 one on `main` after a merge, uses those instead of building and testing again
-(`.github/find-results.sh`). Starting a workflow by hand always does the work.
+(`.github/find-results.sh`): it deploys the pull request's site as it is
+(`.github/deploy-pages.sh`). If a cache is missing on `main`, it is filled after
+that. Starting a workflow by hand always does the work.
 
 To build what CI deploys locally:
 
