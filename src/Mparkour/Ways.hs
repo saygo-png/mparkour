@@ -16,7 +16,7 @@ data Move
     Sling Double
   | -- | A superjump, with forward pressed so many ticks after it.
     Superjump Int
-  | -- | Letting go of GA.
+  | -- | Letting go of GA, and gliding once that no longer launches.
     Cancel
   deriving stock (Show, Eq)
 
@@ -86,7 +86,7 @@ launchKeys :: Move -> [(Int, EventKind)]
 launchKeys = \case
   Sling _ -> [(0, Press Jump)]
   Superjump forward -> [(0, Press Crouch), (1, Press Jump), (forward, Press Forward)]
-  Cancel -> [(0, Release GA), (1, Press Jump)]
+  Cancel -> [(0, Release GA), (ceiling (cancelWindow / tickDt), Press Jump)]
 
 -- | The player after each tick from a launch on, by all of the keys, until they die.
 playedKeys :: Level -> Double -> Double -> [(Int, EventKind)] -> PlayerState -> [PlayerState]

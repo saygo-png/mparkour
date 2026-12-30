@@ -554,8 +554,23 @@ launchTests =
           superjumps = map (peak Crouch) [200, 600, 1000]
       check "higher when charged" (and . drop 1 . zipWith (>) superjumps) (map (peak Jump) [200, 600, 1000])
       check "grows with charge" (all (uncurry (<)) . steps) superjumps
+  , testCase "backwards_sling" $ do
+      let sling keys pitch = head [p.vel | p <- run (safeScene [] [V3 0 8 (-25)]) ([lookAt 0 0 15 (Press GA)] <> [lookAt 500 0 15 (Press key) | key <- keys] <> [lookAt 600 0 pitch (Press Jump)]) 1, p.boost > 0]
+          (forward, back) = (sling [] 0, sling [Back] 0)
+      check "the opposite way, and slower" (near (backwardsSling *^ V3 (-forward.x) forward.y (-forward.z))) back
+      check "looking down launches up" (> 12) (sling [Back] (-80)).y
+      assertBool "with forward held too it goes forward" (near forward (sling [Forward, Back] 0))
+  , testCase "cancel_launches" $ do
+      let states key late = run (safeScene [] [V3 0 8 (-25)]) ([lookAt 100 0 15 (Press GA)] <> [lookAt 600 0 20 (Release GA) | late >= 0] <> [lookAt (600 + max 0 late) 0 20 (Press key)]) 1
+          launched key late = listToMaybe [p.vel | p <- states key late, p.boost > 0]
+          Just normal = launched Jump (-1)
+      forM_ [0, 16, 32] $ \late -> do
+        check "a slingshot, slower over the ground" (maybe False (near (withY normal.y (cancelKept *^ horizontal normal)))) (launched Jump late)
+        assertEqual "a superjump as high" (launched Crouch (-1)) (launched Crouch late)
+      assertEqual "not any later" Nothing (launched Jump 48)
+      assertBool "keeps the bhop" (last (states Jump 0)).bhopStored
   , testCase "no_superjump_after_releasing_ga" $ do
-      let states = drop 40 (run (safeScene [] [V3 0 6 (-25)]) [lookAt 0 0 12 (Press GA), lookAt 600 0 12 (Release GA), lookAt 620 0 89 (Press Crouch)] 1.5)
+      let states = drop 40 (run (safeScene [] [V3 0 6 (-25)]) [lookAt 0 0 12 (Press GA), lookAt 600 0 12 (Release GA), lookAt 660 0 89 (Press Crouch)] 1.5)
       assertBool "no crouch in the air" (not (any (\p -> p.crouched && not p.grounded) states))
       check "no upward launch" (< 12) (maximum [p.vel.y | p <- states])
   , testCase "propjump_height" $ do
@@ -609,6 +624,16 @@ bhopTests =
     testCase "no_bhop_while_ga_is_held_after_a_launch" $ do
       let hops release = length (landingJumps (run (safeScene [] [V3 0 0.9 (-20)]) ([at 100 (Press GA), lookAt 500 0 (-30) (Press Jump)] <> [at 600 (Release GA) | release]) 1.4))
       map hops [False, True] @?= [0, 1]
+  , -- Starts in the air without a bhop. The end of the GA dips to the ground, which kills.
+    testCase "cancel_superjump_regains_the_bhop" $ do
+      let level = (course []){crystals = [Crystal (V3 0 0.9 (-18)) (Turn 0 0)]}
+          states keys = runFrom level (placed level (V3 0 1 0)) (lookAt 20 0 5 (Press GA) : keys) 12
+          touch = length (takeWhile (not . (.grounded)) (states []))
+          tried early late = states [at (tickMs * (fromIntegral (touch + k) + 0.5)) key | (k, key) <- [(-early, Release GA), (late - early, Press Crouch), (late - early + 2, Press Jump)]]
+          results early late = let ps = tried early late in (length (filter (uncurry bhopped) (steps ps)), (ps !! (touch + 20)).deaths)
+      map (uncurry results) [(-1, 0), (-1, 2), (1, 2)] @?= [(1, 0), (1, 0), (1, 0)]
+      assertEqual "not from high above the ground" (0, 0) (results 12 0)
+      check "without the superjump the ground kills" (> 0) (last (states [at (tickMs * fromIntegral (touch + 2)) (Release GA)])).deaths
   , testCase "no_bhop_from_slippery" $ do
       let hops solids = length (filter (uncurry bhopped) (steps (run (course solids) (cancelled <> [lookAt 1000 0 8 (Press Forward)]) 6)))
       assertEqual "a slippery slab stores no bhop" (hops []) (hops [(Slippery, box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75))])

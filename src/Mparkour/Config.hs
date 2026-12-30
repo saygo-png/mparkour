@@ -180,6 +180,15 @@ liftMin = 0.5
 
 liftMax = 0.6
 
+-- | A slingshot with the back key held goes the opposite way, this much as fast.
+backwardsSling = 0.8
+
+-- | A launch still works this long after GA is let go, and then keeps this much of its speed over
+-- the ground. [HYP]
+cancelWindow = 0.04
+
+cancelKept = 0.5
+
 -- | A launch keeps its speed for this long while GA is held, and GA counts as in use. [measured]
 boostTime = 0.992
 

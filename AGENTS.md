@@ -46,6 +46,7 @@ Definitions [SITE]:
 - Slingshot (sling): press JUMP while in GA. You launch along the direction you are looking.
 - Superjump (sj): press CROUCH while in GA. You launch upward.
 - Cancel GA: release the GA key.
+- Cancel sling, cancel sj: release the GA key, then press JUMP or CROUCH right after it.
 - Glide: hold jump in the air to slow your fall.
 
 Default inputs (all rebindable): GA = Shift (hold to fly, release to cancel), jump/glide = Space, tap
@@ -205,8 +206,13 @@ second event simply sees the state the first one left behind.
   lets it act and cuts nothing off, and pressing GA again doesn't stop it. [measured]
 - GA held through a launch starts the next GA as soon as the cooldown is over and a target is faced (6.1).
   [measured]
-- Releasing GA with no action (Cancel GA): end GA, keep the velocity, start cooldown. An action after that is no
-  launch. [measured]
+- A slingshot with the back key held, and not the forward key, goes exactly opposite to the look, at 80% of the
+  speed: looking down launches up. The keys don't change a superjump. [SITE]
+- Releasing GA with no action (Cancel GA): end GA, keep the velocity, start cooldown.
+- A launch within 3 ticks after releasing GA still works, with the charge from then. It keeps half of its speed over
+  the ground and all of its upward speed, so a cancel sling is short and a cancel superjump as high as a normal one.
+  With GA let go, its landing can bhop at once. Until the 3 ticks are over the ground is as safe as during a GA, so a
+  cancel superjump late in the dip can touch it and so regain the bhop. [USER; the window and the half are HYP]
 
 ### 6.4 Targeting and beam
 
@@ -229,9 +235,9 @@ Y = falls out of the rules, L = likely but needs tuning, D = needs a designed ru
 | Tech | Source of the behaviour | Status |
 |---|---|---|
 | Slingshot, Superjump | 6.3 | Y |
-| Backwards Slingshot | GA ignores the camera in the main phase; sling uses look direction | L |
+| Backwards Slingshot | the back key turns the slingshot around (6.3) | Y |
 | Late Slingshot / Superjump | end window and charge peak (6.1) | L |
-| Cancel GA Slingshot / Superjump | event order + air drain | L |
+| Cancel GA Slingshot / Superjump | launches right after releasing GA (6.3) | L |
 | Bunnyhop, GA Cancel Bhop | landing jump (5.2) | Y |
 | Pseudo Bunnyhop, Bhop Reset | sling velocity into a landing jump; touching the ground during a GA stores the bhop again (5.2) | Y |
 | Crouch GA (bhop / sling / sj), Walking Slant Jump, Reverse Crouch GA | motion of the crouch carried into GA (5.1) | Y |
@@ -262,6 +268,7 @@ between hypotheses; do not copy trajectories. Record the game version with the d
 
 Still open:
 - Whether a blocked GA charges like a flying one.
+- How fast cancelled launches are, and how long after releasing GA they work.
 - Slingshots into walls at several angles: restitution and threshold.
 
 ---
@@ -278,8 +285,8 @@ Still open:
     never bounce you. [measured] Standing still on it for 3 seconds bumps you straight up, as high as a
     jump. [USER]
 
-  Touching Ground while a GA is active (flight or coast) never returns you. Only standing on it after the
-  GA has ended does. Checkpoints and required orbs work as usual. [USER]
+  Touching Ground while a GA is active (flight or coast), or can still launch (6.3), never returns you. Only standing
+  on it after that does. Checkpoints and required orbs work as usual. [USER]
   Kill zones also return you, anywhere. They are see-through, and never add up where they overlap. [USER]
 - Checkpoint: a flat circle on the ground, radius per checkpoint (2.8 m on the main course). It counts only
   when you land on the ground inside it, not while passing above it, and not on a roof over it or under its
@@ -353,7 +360,7 @@ Still open:
   kind that work at too many ticks in a row: 24 at 10, and 8 from 14 on, with 2 degrees of aim. It leaves
   none out, whatever the timing of the crouch, the steering in the air, the glides and a bhop on the way. [USER] A
   launch counts if it leaves 5 cm of room beside solids and at the checkpoint's edge. It doesn't know that the edge of
-  an obstacle can push a player up. It is C with SIMD. [USER]
+  an obstacle can push a player up, and leaves out backwards and cancelled slingshots, which are only slower ones. It is C with SIMD. [USER]
 - Some options leave an easier way nearly everywhere, so what is allowed grows with the tries for a section. Without
   slingshots and superjumps, or without heights, a map doesn't get harder than at about 5.
 - Long glides are no fun, so the ways only have short ones [USER]: at most a second at difficulty 1, and less in harder sections.
