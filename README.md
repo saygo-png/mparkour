@@ -11,7 +11,7 @@ nix run              # build and serve on http://localhost:8000
 nix run . -- 8080    # another port
 nix run .#optimized  # optimized like the deployed build (slower to build)
 nix run .#dev        # in the repository: reloads the map being played when it changes
-nix flake check      # the acceptance tests, the end-to-end test, hlint and stan
+nix flake check      # the acceptance tests, the end-to-end test, hlint, stan and the size
 ```
 
 The menu shows the controls and changes them. A link with `?play=` and a map's file name opens that map

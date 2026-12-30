@@ -493,5 +493,9 @@ players as GA targets (a gameplay change that needs its own design).
 The game is a web wasm based game written in Haskell using the miso library.
 When writing it, look for opportunities where you can use existing libraries to write less code.
 
+Every line of code is a liability. `app`, `src` and `cbits` have at most 5600 lines, as `tokei` counts them
+(without comments and blank lines). The `size` check fails past that. The point is code that is easy to understand
+and maintain: reuse and abstractions make room, not dense lines. [USER]
+
 Overwatch assets, names and Mercy's likeness belong to Blizzard. Build your own character, art and names,
 and copy only the mechanics.
