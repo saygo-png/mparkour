@@ -401,7 +401,7 @@ Still open:
   any number of bindings, each a key, a mouse button, or several held together. Mouse sensitivity and toggling GA
   are there too. The controls and the settings each have a button that resets that page to its defaults. [USER]
 - Settings: the FOV (in degrees across a 16:9 window as in Overwatch, 103 by default [USER]), volume, frame timing,
-  rain (on by default) and the colorscheme.
+  rain (on by default), racing the best run (on by default) and the colorscheme.
 - Maps: the menu opens on the map selection [USER], a grid that has room for many maps. Each
   shows a preview picture that the build draws, with a thin square border in the colour of the grid's
   stronger lines [USER], its title, difficulty and whether it has been completed. Clicking
@@ -410,6 +410,9 @@ Still open:
   its Details button picks. Hovering over a run in the graph shows its time and date. [USER]
   An upright phone shows only the maps, and Details puts these in place of the map's picture.
   The difficulties are those of https://mercyparkour.codes/extras.
+- Racing the best run: a ghost as in section 12 plays the inputs of the player's best run on the map. It keeps to the
+  run's timer: it starts again when the timer does, and waits while a run is paused by a skip. It is optional. [USER]
+  When the map or the rules have changed so much that it never finishes, the next completed run replaces it.
 - Logo: the favicons are made from `web/logo.svg` when the site is built. A link to the game on social media,
   Discord above all, shows the preview of a map as a large picture. On Discord it also has a Play button, which opens the
   tutorial instead of the menu. [USER] The first click then starts it, as browsers only lock the pointer after one.

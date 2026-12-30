@@ -18,6 +18,8 @@ data Options = Options
   -- ^ From 0 to 100.
   , showFrames :: Bool
   , rain :: Bool
+  , showBest :: Bool
+  -- ^ The best run on the map, as a ghost.
   , showWays :: Bool
   -- ^ The ways to the next checkpoint.
   , toggleGa :: Bool
@@ -47,6 +49,7 @@ defaultOptions phone =
     , volume = 50
     , showFrames = False
     , rain = True
+    , showBest = True
     , showWays = False
     , toggleGa = phone
     , bindings = defaultBindings
@@ -79,6 +82,7 @@ settingsOptions =
   , Option "volume" (.volume) (\volume o -> o{volume}) (Slider "Volume" (0, 100) 5)
   , switch "frames" "Show frame timing" (.showFrames) (\showFrames o -> o{showFrames})
   , switch "rain" "Rain" (.rain) (\rain o -> o{rain})
+  , switch "best" "Race your best run" (.showBest) (\showBest o -> o{showBest})
   , Option "scheme" (.scheme) (\scheme o -> o{scheme}) Special
   ]
 controlsOptions =
@@ -125,12 +129,16 @@ saveOptions o = forM_ allOptions $ \(Option k value _ _) -> save k (value o)
 -- | What 'save' saved under a name, if it is there and readable. Local storage can be
 -- unavailable (private windows, files): then nothing is remembered.
 load :: (Read a) => MisoString -> IO (Maybe a)
-load k = do
-  found <- (fromJSValUnchecked =<< call (jsg "localStorage") "getItem" ["mparkour." <> k]) `orElse` pure Nothing
-  pure (readMaybe . fromMisoString =<< found)
+load k = (readMaybe . fromMisoString =<<) <$> loadText k
 
 save :: (Show a) => MisoString -> a -> IO ()
-save k v = call_ (jsg "localStorage") "setItem" ("mparkour." <> k, ms (show v)) `orElse` pure ()
+save k = saveText k . ms . show
+
+loadText :: MisoString -> IO (Maybe MisoString)
+loadText k = (fromJSValUnchecked =<< call (jsg "localStorage") "getItem" ["mparkour." <> k]) `orElse` pure Nothing
+
+saveText :: MisoString -> MisoString -> IO ()
+saveText k text = call_ (jsg "localStorage") "setItem" ("mparkour." <> k, text) `orElse` pure ()
 
 -- | Whether what is saved is there afterwards.
 works :: IO Bool

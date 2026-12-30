@@ -45,6 +45,23 @@ fetch path options = await =<< call (jsg "window") "fetch" . (path,) =<< object 
 contents :: JSVal -> MisoString -> IO JSVal
 contents response kind = await =<< call response kind ()
 
+-- | A text as gzip in base64, and back. Ours come out about a third as long.
+compressed, decompressed :: MisoString -> IO MisoString
+compressed text = do
+  bytes <- (`contents` "arrayBuffer") =<< streamed "CompressionStream" =<< toJSVal text
+  fromJSValUnchecked =<< (\array -> call array "toBase64" ()) =<< newJS "Uint8Array" [bytes]
+decompressed text = do
+  bytes <- call (jsg "Uint8Array") "fromBase64" [text]
+  fromJSValUnchecked =<< (`contents` "text") =<< streamed "DecompressionStream" bytes
+
+-- | A response with what one of the browser's compression streams makes of a text or bytes.
+streamed :: MisoString -> JSVal -> IO JSVal
+streamed kind content = do
+  stream <- (\blob -> call blob "stream" ()) =<< newJS "Blob" [[content]]
+  zipper <- newJS kind ["gzip" :: MisoString]
+  zipped <- call stream "pipeThrough" [zipper]
+  newJS "Response" [zipped]
+
 -- | The files in a folder of the site (listed by web/build-site.sh).
 filesIn :: MisoString -> IO [MisoString]
 filesIn folder = (fetch (folder <> "/list.json") [] >>= (`contents` "json") >>= fromJSValUnchecked) `orElse` pure []

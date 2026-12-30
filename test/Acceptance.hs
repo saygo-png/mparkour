@@ -48,6 +48,7 @@ main = do
       , testGroup "crystals and beams" crystalTests
       , testGroup "course sections clear" [testCase ("layer " <> show i) (sectionClears course i events) | (i, events) <- sectionRuns]
       , testCase "a ghost does what its player did, also when it comes late" (ghostFollows course)
+      , testCase "the ghost of a run keeps to the timer of the run here" (ghostRaces course)
       , testGroup "procedural maps" proceduralTests
       , testGroup "ways" wayTests
       , testGroup "feedback" feedbackTests
@@ -874,9 +875,22 @@ ghostFollows course = forM_ [6, 300] $ \size -> do
       ghost = foldl' (\g (new, inputs) -> play <$> hear "" new inputs g) Nothing parts
   ((.now) <$> ghost) @?= Just end
   where
+    (whole, end) = runsOf course !! 300
+    start = whole.start
+    play g = until (\g' -> g'.played == length g.heard.inputs) (follow 16 (Just course)) g
+
+-- | It is where the run was after as many ticks, also when the timer goes back.
+ghostRaces :: Level -> Assertion
+ghostRaces course = zipWithM_ (@?=) (map (.now) (drop 1 (scanl (\g at -> race at course g) (ghostOf "" whole) times))) [snd (runsOf course !! ceiling at) | at <- times]
+  where
+    (whole, _) = runsOf course !! 300
+    times = [0, 0.4 .. 100] <> [0.7, 1.2 .. 50]
+
+-- | A run and where it is, after each of its ticks.
+runsOf :: Level -> [(Log, PlayerState)]
+runsOf course = iterate tick (Log start mempty, standing course start)
+  where
     start = Start{number = 1, origin = FromFile "", yaw = 0.3, pitch = 0, held = Set.fromList [Forward]}
-    (whole, end) = iterate tick (Log start mempty, standing course start) !! 300
     tick (l, p) = (record now l, tickPlayer course now p)
       where
         now = [e | e <- concatMap snd (take 1 sectionRuns), floor (e.evTime / tickMs) == length l.inputs]
-    play g = until (\g' -> g'.played == length g.heard.inputs) (follow 16 (Just course)) g
