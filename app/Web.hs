@@ -41,26 +41,22 @@ movement e = (,) <$> movementX e <*> movementY e
 fetch :: MisoString -> [Field] -> IO JSVal
 fetch path options = await =<< call (jsg "window") "fetch" . (path,) =<< object options
 
--- | What is in a response, as @"text"@, @"json"@, @"blob"@ or @"arrayBuffer"@.
+-- | What is in a response, as @"text"@, @"json"@, @"blob"@, @"bytes"@ or @"arrayBuffer"@.
 contents :: JSVal -> MisoString -> IO JSVal
 contents response kind = await =<< call response kind ()
 
 -- | A text as gzip in base64, and back. Ours come out about a third as long.
 compressed, decompressed :: MisoString -> IO MisoString
-compressed text = do
-  bytes <- (`contents` "arrayBuffer") =<< streamed "CompressionStream" =<< toJSVal text
-  fromJSValUnchecked =<< (\array -> call array "toBase64" ()) =<< newJS "Uint8Array" [bytes]
-decompressed text = do
-  bytes <- call (jsg "Uint8Array") "fromBase64" [text]
-  fromJSValUnchecked =<< (`contents` "text") =<< streamed "DecompressionStream" bytes
+compressed text = fromJSValUnchecked =<< (\bytes -> call bytes "toBase64" ()) =<< streamed "CompressionStream" "bytes" =<< toJSVal text
+decompressed text = fromJSValUnchecked =<< streamed "DecompressionStream" "text" =<< call (jsg "Uint8Array") "fromBase64" [text]
 
--- | A response with what one of the browser's compression streams makes of a text or bytes.
-streamed :: MisoString -> JSVal -> IO JSVal
-streamed kind content = do
+-- | What one of the browser's compression streams makes of a text or bytes, as one of the 'contents'.
+streamed :: MisoString -> MisoString -> JSVal -> IO JSVal
+streamed kind result content = do
   stream <- (\blob -> call blob "stream" ()) =<< newJS "Blob" [[content]]
   zipper <- newJS kind ["gzip" :: MisoString]
   zipped <- call stream "pipeThrough" [zipper]
-  newJS "Response" [zipped]
+  (`contents` result) =<< newJS "Response" [zipped]
 
 -- | The files in a folder of the site (listed by web/build-site.sh).
 filesIn :: MisoString -> IO [MisoString]
