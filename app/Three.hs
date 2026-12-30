@@ -84,12 +84,15 @@ JS("new Float32Array(new Float64Array(__exports.memory.buffer, $1, $2))", jsFloa
 JS("$1.opacity = $2", setOpacity, Paint -> Double -> IO ())
 JS("$1.forceSinglePass = !!$2", setSinglePass, Paint -> Bool -> IO ())
 JS("$1.render($2, $3)", render, JSVal -> Object -> Object -> IO ())
--- | Compiles what an object needs to be seen by a camera in a scene, without making the page wait for it.
-JS("$1.compileAsync($2, $3, $4).then(() => $2.ready = true)", compile, JSVal -> Object -> Object -> Object -> IO ())
--- | Whether 'compile' is done with it.
+-- | Compiles what an object needs to be seen by a camera in a scene, without making the page wait for it. Firefox can't
+-- tell when its shaders are done (it has no KHR_parallel_shader_compile), but does its work for WebGL in order, so
+-- it is done with them once it is done with what comes after them. Asking for the uniforms has three.js do what it
+-- else does when it first draws with a program.
+JS("$1.compileAsync($2, $3, $4).then(async () => { const gl = $1.getContext(), programs = [...$1.info.programs], after = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); while (gl.getSyncParameter(after, gl.SYNC_STATUS) === gl.UNSIGNALED) await new Promise((later) => setTimeout(later, 4)); gl.deleteSync(after); for (const program of programs) program.getUniforms(); $2.ready = true; })", compile, JSVal -> Object -> Object -> Object -> IO ())
+-- | Whether 'compile' is done with it, or web/index.html with the wand.
 JS("!!$1.ready", isReady, Object -> IO Bool)
--- | Draws a scene as large as the canvas of this id, if it fits, into the lower left corner, copies it there, and draws another
--- scene over it. All in one call, or the browser could show the first one in between.
-JS("const to = document.getElementById($4); if (to) { const from = $1.domElement, fit = Math.min(1, from.width / to.width, from.height / to.height), width = fit * to.width, height = fit * to.height, all = $1.getViewport(new THREE.Vector4()), ratio = $1.getPixelRatio(); $1.setViewport(0, 0, width / ratio, height / ratio); $1.render($2, $3); to.getContext('2d').drawImage(from, 0, from.height - height, width, height, 0, 0, to.width, to.height); $1.setViewport(all); } $1.render($5, $6)", renderBoth, JSVal -> Object -> Object -> JSVal -> Object -> Object -> IO ())
+-- | Draws a scene off screen, into a target of this size, and then, once the GPU is done, into the page's canvas of this
+-- id, upside down. Not on the game's canvas, as some browsers show what is drawn there right away.
+JS("const to = document.getElementById($7); if (to && !to.waiting) { to.waiting = true; to.pixels ||= new ImageData($3, $4); $1.setRenderTarget($2); $1.render($5, $6); $1.setRenderTarget(null); $1.readRenderTargetPixelsAsync($2, 0, 0, $3, $4, to.pixels.data).then(() => to.getContext('2d').putImageData(to.pixels, 0, 0)).catch(console.error).finally(() => (to.waiting = false)); }", renderTo, JSVal -> JSVal -> Int -> Int -> Object -> Object -> JSVal -> IO ())
 -- | How often a texture repeats over a unit of its coordinates, and where it starts.
 JS("$1.repeat.set($2, $3); $1.offset.set($4, $5)", setCoordinates, Texture -> Double -> Double -> Double -> Double -> IO ())

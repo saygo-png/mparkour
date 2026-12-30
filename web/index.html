@@ -52,7 +52,7 @@
       :root { font-size: max(10px, min(100vw / 144, 100vh / 81)); }
       @font-face { font-family: "Google Sans"; src: url("fonts/google-sans.woff2"); font-weight: 400 700; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); font: 15px/1.4 "Google Sans", sans-serif; font-variant-numeric: tabular-nums; color: var(--fg); -webkit-user-select: none; user-select: none; }
-      #view { touch-action: none; position: fixed; inset: 0; display: block; }
+      #view canvas { touch-action: none; position: fixed; inset: 0; display: block; }
       [hidden] { display: none !important; }
       .hud > div, .menu { position: fixed; text-shadow: 0 1px 2px var(--bg); }
       .crosshair { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1px var(--bg); }
@@ -96,7 +96,8 @@
       .map { position: relative; }
       .map .start { width: 100%; }
       .map .info { position: absolute; right: 0; bottom: 0; }
-      .map canvas { display: block; box-sizing: border-box; width: 100%; border: 1px solid var(--bg2); aspect-ratio: 16 / 9; margin-bottom: 0.8rem; }
+      /* The previews are drawn upside down (`renderTo` in app/Three.hs). */
+      .map canvas { transform: scaleY(-1); display: block; box-sizing: border-box; width: 100%; border: 1px solid var(--bg2); aspect-ratio: 16 / 9; margin-bottom: 0.8rem; }
       .map .start:is(:hover, :focus-visible) canvas { filter: brightness(1.2); }
       .completed { color: var(--green); }
       .about, .map .close { display: none; }
@@ -201,16 +202,37 @@
           }
         };
       }
-      const { instance } = await WebAssembly.instantiateStreaming(fetch("mparkour.wasm"), {
+      const loading = WebAssembly.instantiateStreaming(fetch("mparkour.wasm"), {
         wasi_snapshot_preview1: wasi.wasiImport,
         ghc_wasm_jsffi: calls,
       });
+
+      // For app/Render.hs. Starting WebGL freezes the page for a while, so the first renderer is made while the
+      // game still loads and there is nothing to freeze.
+      const makeRenderer = () => {
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("webgl2", { antialias: true, stencil: true, desynchronized: true, powerPreference: "high-performance" });
+        if (!context) return null;
+        const renderer = new THREE.WebGLRenderer({ canvas, context });
+        renderer.setPixelRatio(Math.min(1.5, devicePixelRatio));
+        renderer.setSize(innerWidth, innerHeight);
+        return renderer;
+      };
+      let first = makeRenderer();
+      globalThis.takeRenderer = () => {
+        const renderer = first ?? makeRenderer();
+        first = null;
+        return renderer;
+      };
+
+      const { instance } = await loading;
       Object.assign(exports, instance.exports);
       wasi.initialize(instance);
       globalThis.wand = loadWand().catch((e) => {
         console.error(e);
         return Object.assign(new THREE.Group(), { name: "Tip" }).translateY(1);
       });
+      wand.then(() => (wand.ready = true));
       await instance.exports.start();
     </script>
   </body>

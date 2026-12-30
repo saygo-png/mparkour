@@ -45,7 +45,7 @@ data Msg
     Drawn Double Double
   | -- | Brings the page and the browser up to date with the game.
     Tell
-  | -- | A new canvas, for this colorscheme.
+  | -- | A new element for a canvas, for this colorscheme.
     NewCanvas Scheme DOMRef
   | NewScene Scene3D
   | -- | Starts or resumes playing, after a change.
@@ -84,7 +84,7 @@ viewPage put (shown, made) =
     [ div_ [class_ (if any snd shown then "menu" else "menu rainy"), hidden_ (isNothing shown)] $
         navigation put shown : [div_ [class_ "page", hidden_ (fmap fst shown /= Just page)] [content | i <= made || fmap fst shown == Just page] | (i, (page, content)) <- zip [1 :: Int ..] pages]
     , -- With a key, so that another scheme gets a new canvas with a new scene.
-      put "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [canvas_ [id_ "view", Miso.key_ (ms (show scheme)), Miso.onCreatedWith (NewCanvas scheme)] []])
+      put "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [div_ [id_ "view", Miso.key_ (ms (show scheme)), Miso.onCreatedWith (NewCanvas scheme)] []])
     , put "hud" hudOf hud
     ]
   where
