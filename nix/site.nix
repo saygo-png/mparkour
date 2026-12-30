@@ -1,5 +1,5 @@
 # The site: web/index.html, the game compiled to wasm, and the JS it loads, put
-# together by web/build-site.sh, with the maps' previews (web/previews.mjs). `nix run`
+# together by web/build-site.sh, with the picture for links to it (web/link-preview.mjs). `nix run`
 # serves it (package.nix); CI builds the same with cabal for GitHub Pages.
 # wasmHaskellPackages must contain mparkour (see flake.nix).
 {
@@ -24,5 +24,5 @@ runCommand "mparkour-site" ({
   // import ./playwright.nix pkgs) ''
   export HOME=$TMPDIR
   bash ${../web}/build-site.sh ${wasmHaskellPackages.mparkour}/bin/mparkour.wasm $out
-  node ${../web}/previews.mjs $out
+  node ${../web}/link-preview.mjs $out
 ''

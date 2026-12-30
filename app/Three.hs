@@ -6,7 +6,7 @@ module Three where
 
 import Foreign.Marshal.Array (withArrayLen)
 import Foreign.Ptr (Ptr)
-import Miso.DSL (JSVal, ToArgs, ToJSVal, ToObject, eval, jsg, setField, (!), (#))
+import Miso.DSL (JSVal, ToArgs (..), ToJSVal (..), ToObject, eval, jsg, setField, (!), (#))
 import Miso.DSL qualified as DSL
 import Miso.String (MisoString)
 import Mparkour.Prelude
@@ -29,13 +29,7 @@ type Texture = Obj Pictured
 
 -- | @new "Mesh" args@ is @new THREE.Mesh(...args)@.
 new :: (ToArgs args) => MisoString -> args -> IO (Obj kind)
-new name args = Obj <$> (jsg "THREE" ! name >>= (`DSL.new` args))
-
-newMesh :: Geometry -> Paint -> IO Object
-newMesh geometry paint = new "Mesh" (geometry, paint)
-
-add :: Object -> Object -> IO ()
-add parent child = void (parent # "add" $ [child])
+new name args = toJSVal name >>= \kind -> Obj <$> (jsNew kind =<< toJSVal =<< toArgs args)
 
 -- | A @Float32Array@ of these numbers, made in one call however many there are.
 floats :: [Double] -> IO JSVal
@@ -79,6 +73,10 @@ setVertex attribute i (V3 x y z) = jsVertex attribute i x y z
 -- Native builds are only for the editor and the linters.
 #define JS(code, name, type) ;name :: type; name = error "This only runs in the browser."
 #endif
+JS("new THREE[$1](...$2)", jsNew, JSVal -> JSVal -> IO JSVal)
+JS("new THREE.Mesh($1, $2)", newMesh, Geometry -> Paint -> IO Object)
+-- | Adds the second to the first.
+JS("$1.add($2)", add, Object -> Object -> IO ())
 JS("$1.visible = false", jsHide, Object -> IO ())
 JS("$1.visible = true; $1.position.set($2, $3, $4); $1.quaternion.set($5, $6, $7, $8); $1.scale.set($9, $10, $11)", jsPlace, Object -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> IO ())
 JS("$1.setXYZW($2, $3, $4, $5, $6); $1.addUpdateRange(4 * $2, 4); $1.needsUpdate = true", jsVertex, JSVal -> Int -> Double -> Double -> Double -> Double -> IO ())
@@ -86,5 +84,12 @@ JS("new Float32Array(new Float64Array(__exports.memory.buffer, $1, $2))", jsFloa
 JS("$1.opacity = $2", setOpacity, Paint -> Double -> IO ())
 JS("$1.forceSinglePass = !!$2", setSinglePass, Paint -> Bool -> IO ())
 JS("$1.render($2, $3)", render, JSVal -> Object -> Object -> IO ())
+-- | Compiles what an object needs to be seen by a camera in a scene, without making the page wait for it.
+JS("$1.compileAsync($2, $3, $4).then(() => $2.ready = true)", compile, JSVal -> Object -> Object -> Object -> IO ())
+-- | Whether 'compile' is done with it.
+JS("!!$1.ready", isReady, Object -> IO Bool)
+-- | Draws a scene as large as the canvas of this id, if it fits, into the lower left corner, copies it there, and draws another
+-- scene over it. All in one call, or the browser could show the first one in between.
+JS("const to = document.getElementById($4); if (to) { const from = $1.domElement, fit = Math.min(1, from.width / to.width, from.height / to.height), width = fit * to.width, height = fit * to.height, all = $1.getViewport(new THREE.Vector4()), ratio = $1.getPixelRatio(); $1.setViewport(0, 0, width / ratio, height / ratio); $1.render($2, $3); to.getContext('2d').drawImage(from, 0, from.height - height, width, height, 0, 0, to.width, to.height); $1.setViewport(all); } $1.render($5, $6)", renderBoth, JSVal -> Object -> Object -> JSVal -> Object -> Object -> IO ())
 -- | How often a texture repeats over a unit of its coordinates, and where it starts.
 JS("$1.repeat.set($2, $3); $1.offset.set($4, $5)", setCoordinates, Texture -> Double -> Double -> Double -> Double -> IO ())

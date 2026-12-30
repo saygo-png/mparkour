@@ -34,10 +34,13 @@ brushPoly planes
       nubBy
         (\a b -> norm (a - b) < eps)
         [ v
-        | a : others <- tails planes
-        , b : more <- tails others
-        , c <- more
-        , Just v <- [meet a b c]
+        | a@(Plane na _) : others <- tails planes
+        , b@(Plane nb _) : more <- tails others
+        , let edge = cross na nb
+        , c@(Plane nc _) <- more
+        , -- Planes that don't meet in a point. All sides of a cylinder are parallel to its axis, so this drops most.
+        abs (dot edge nc) >= 1e-9
+        , let v = meet a b c
         , all (\(Plane n d) -> dot n v - d < eps) planes
         ]
     -- In order, counter-clockwise about a normal.
@@ -45,11 +48,7 @@ brushPoly planes
       where
         middle = sum vs ^/ fromIntegral (length vs)
         right = normalize (sum (take 1 vs) - middle)
-    meet (Plane n1 d1) (Plane n2 d2) (Plane n3 d3)
-      | abs det < 1e-9 = Nothing
-      | otherwise = Just ((d1 *^ cross n2 n3 + d2 *^ cross n3 n1 + d3 *^ cross n1 n2) ^/ det)
-      where
-        det = dot n1 (cross n2 n3)
+    meet (Plane n1 d1) (Plane n2 d2) (Plane n3 d3) = (d1 *^ cross n2 n3 + d2 *^ cross n3 n1 + d3 *^ cross n1 n2) ^/ dot n1 (cross n2 n3)
 
 closestOnSegment :: Vec -> Vec -> Vec -> Vec
 closestOnSegment a b p

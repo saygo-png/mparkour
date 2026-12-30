@@ -56,7 +56,7 @@ async function courseRuns() {
 
 // * Serving the site
 
-const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".map": "text/plain", ".webp": "image/webp" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".map": "text/plain" };
 
 function serve(dir) {
   const server = createServer(async (req, res) => {
@@ -125,6 +125,7 @@ async function bindGa(page) {
   await page.waitForSelector(".capture", { state: "detached" });
   await page.reload();
   await page.click("button:text-is('Controls')", { timeout: 30_000 });
+  await row.locator(".key").first().waitFor();
   const keys = await row.locator(".key").allTextContents();
   // The rain has been drawn behind the menu until here. It takes software WebGL too long
   // to draw it in every frame of the runs.

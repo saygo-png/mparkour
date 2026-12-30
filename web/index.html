@@ -96,8 +96,8 @@
       .map { position: relative; }
       .map .start { width: 100%; }
       .map .info { position: absolute; right: 0; bottom: 0; }
-      .map img { display: block; box-sizing: border-box; width: 100%; border: 1px solid var(--bg2); aspect-ratio: 16 / 9; margin-bottom: 0.8rem; }
-      .map .start:is(:hover, :focus-visible) img { filter: brightness(1.2); }
+      .map canvas { display: block; box-sizing: border-box; width: 100%; border: 1px solid var(--bg2); aspect-ratio: 16 / 9; margin-bottom: 0.8rem; }
+      .map .start:is(:hover, :focus-visible) canvas { filter: brightness(1.2); }
       .completed { color: var(--green); }
       .about, .map .close { display: none; }
       .details { grid-area: 1 / 2; position: sticky; top: 0; display: grid; gap: 1rem; }

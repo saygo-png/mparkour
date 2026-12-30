@@ -38,6 +38,9 @@ data Model = Model
   -- ^ The yaw and pitch of the look now.
   , fps :: Fps
   , frames :: FrameStats
+  , menuPages :: Int
+  -- ^ How many of the menu's pages are filled. At first only the one with the maps, so that it is there fast. The others
+  -- come after the maps, one in each frame.
   , options :: Options
   , phone :: Bool
   , page :: Page
@@ -135,8 +138,6 @@ data Room = Room
 data GameMap = GameMap
   { file :: MisoString
   , mapLevel :: Level
-  , picture :: MisoString
-  -- ^ Its preview's URL.
   , runs :: [Run]
   -- ^ The completed ones, newest first.
   , best :: ~(Maybe Log)
@@ -169,6 +170,7 @@ initialModel phone options seed bestScore =
       , camera = (0, 0)
       , fps = noFps
       , frames = noFrames
+      , menuPages = 1
       , options
       , phone
       , page = Maps Nothing
@@ -342,7 +344,7 @@ nextFrame t raws camera made m0 = case m0.planned of
   [] | isJust m0.making -> worked t (withMade (takeInput t raws m0))
   [] ->
     seekWays . moveGhosts frameMs . runTicks maxTicksPerFrame $
-      m1{lastFrame = Just t, camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
+      m1{lastFrame = Just t, menuPages = if null m0.maps && isNothing m0.problem then 1 else min 5 (m0.menuPages + 1), camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
   where
     withMade m = foldl' (flip grown) m made
     frameMs = maybe 0 (t -) m0.lastFrame

@@ -32,7 +32,7 @@ files :: FilePath -> Application
 files directory = staticApp (defaultFileServerSettings directory){ssMaxAge = NoStore}
 
 -- | Maps from the source tree, marked as served for development. Their list
--- and previews are the site's.
+-- is the site's.
 dev :: FilePath -> Application -> Application
 dev maps site req respond = case pathInfo req of
   "maps" : path | all (".map" `isSuffixOf`) path -> files maps req{pathInfo = path} (respond . mapResponseHeaders (("X-Mparkour-Dev", "1") :))

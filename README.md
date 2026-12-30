@@ -77,12 +77,12 @@ your colorschemes.
 | `app/Storage.hs` | The options in one table: how each is saved, set, reset and shown. What the browser remembers. |
 | `app/FrameStats.hs` | The numbers of the frame timing display. |
 | `app/Render.hs` | The three.js scene, built from the same polygons the physics uses. |
-| `app/Shading.hs` | Changes to three.js's shaders, which light the ground in mixes of the colorscheme's colours. |
+| `app/Shading.hs` | Changes to three.js's shaders: the grid and the stars. |
 | `app/Three.hs` | Types for the parts of three.js the game uses. |
 | `app/Web.hs` | Small helpers over miso's JS DSL: objects, method calls, promises, canvas textures. |
 | `test/Acceptance.hs` | The acceptance tests of `AGENTS.md` section 8, and replays that clear each course section. |
 | `test/e2e/play.mjs` | The end-to-end test: the built site in headless Chromium, from Play through the course runs of `test/CourseRuns.hs`. |
-| `web/previews.mjs` | Has the game draw the picture of each map that the map selection shows, in headless Chromium, when the site is built. The first one is also the picture that social media show with a link to the game. |
+| `web/link-preview.mjs` | Has the game draw the picture that social media show with a link to it, in headless Chromium, when the site is built. |
 | `web/index.html` | Loads three.js, the wand and the wasm module, then calls `start` (the game's `main`). |
 | `web/models/` | The wand, a model made in Blender (glTF binary); see its README for how to export one. |
 
@@ -192,7 +192,7 @@ derivation behind `nix build`).
   optimizes that with binaryen's `wasm-opt`, minifies three.js with esbuild,
   generates `ghc_wasm_jsffi.js` with GHC's post-linker (the JS half of the
   Haskell↔JS calls) and puts both next to `index.html` and the JS libraries.
-  `nix/site.nix` runs it on the Nix-built game, and then `web/previews.mjs`.
+  `nix/site.nix` runs it on the Nix-built game, and then `web/link-preview.mjs`.
 - `nix/icons.nix` makes the favicons from `web/logo.svg`. They are in CI's Nix
   cache with the wasm toolchain.
 - `nix/package.nix` is what `nix run` starts: `nix/serve.hs`, Warp serving the
@@ -233,7 +233,7 @@ To build what CI deploys locally:
 nix develop .#wasm
 wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour
 web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour)" publish
-nix develop .#e2e --command node web/previews.mjs publish
+nix develop .#e2e --command node web/link-preview.mjs publish
 ```
 
 ## Credits

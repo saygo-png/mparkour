@@ -1,9 +1,11 @@
 {-# LANGUAGE MultilineStrings #-}
 
 -- | Draws the level with three.js, from the polygons the physics collides with.
-module Render (Scene3D, Frame (..), Ghost (..), setup, close, draw, picture) where
+module Render (Scene3D, Frame (..), Ghost (..), Preview (..), setup, close, draw, previewSize, picture) where
 
-import Control.Monad ((<=<))
+import Control.Monad (filterM, mplus, (<=<))
+import Data.Map (Map)
+import Data.Map qualified as Map
 import Data.Set qualified as Set
 import Miso.CSS.Color (rgba, white)
 import Miso.Canvas qualified as Canvas
@@ -29,8 +31,7 @@ data Scene3D = Scene3D
 
 -- | What there is with every map. It is made for the first one, so that the page loads fast.
 data Props = Props
-  { paints :: Paints
-  , wand :: Wand
+  { wand :: Wand
   , held :: Held
   , halo :: Object
   -- ^ The glow of the targeted crystal.
@@ -46,6 +47,10 @@ data Drawn = Drawn
   { window :: (Int, Int)
   , lens :: Double
   -- ^ The FOV.
+  , paints :: Maybe Paints
+  -- ^ Once a map or a preview has been drawn.
+  , album :: Maybe Album
+  -- ^ Once a preview has been drawn.
   , props :: Maybe Props
   -- ^ Once a map has been picked.
   , levelView :: Maybe LevelView
@@ -93,24 +98,26 @@ setupWith colour canvas ctx = do
   dpr <- get (jsg "window") "devicePixelRatio"
   call_ renderer "setPixelRatio" [min 1.5 (dpr :: Double)]
 
+  (scene, camera) <- foggy colour
+  rainfall <- makeRain (blend 0.5 (colour Blue) (colour Fg))
+  mapM_ (add scene) [camera, rainfall.drops]
+  compile renderer scene camera scene
+  time <- Miso.FFI.now
+  noWay <- new "Group" ()
+  drawn <- newIORef Drawn{window = (0, 0), lens = 0, paints = Nothing, album = Nothing, props = Nothing, levelView = Nothing, wayView = (Nothing, noWay), ghosts = [], motion = motionless (time / 1000)}
+  pure Scene3D{renderer, scene, camera, colour, rainfall, drawn}
+
+-- | An empty scene and its camera.
+foggy :: (Role -> Colour) -> IO (Object, Object)
+foggy colour = do
   scene <- new "Scene" ()
   setField scene "background" =<< new "Color" [colour Bg]
   setField scene "fog" =<< new "Fog" (colour Bg, fogNear, fogFar)
-  camera <- new "PerspectiveCamera" (1 :: Double, 1 :: Double, 0.05 :: Double, fogFar)
-  rainfall <- makeRain (blend 0.5 (colour Blue) (colour Fg))
-  mapM_ (add scene) [camera, rainfall.drops]
-  time <- Miso.FFI.now
-  noWay <- new "Group" ()
-  drawn <- newIORef Drawn{window = (0, 0), lens = 0, props = Nothing, levelView = Nothing, wayView = (Nothing, noWay), ghosts = [], motion = motionless (time / 1000)}
-  pure Scene3D{renderer, scene, camera, colour, rainfall, drawn}
+  (scene,) <$> new "PerspectiveCamera" (1 :: Double, 1 :: Double, 0.05 :: Double, fogFar)
 
 makeProps :: Scene3D -> IO Props
 makeProps Scene3D{scene, camera, colour} = do
-  -- The ground of a light scheme would be brighter than white.
-  let light = if colour Bg > colour Fg then 0.8 else 1 :: Double
-  hemi <- new "HemisphereLight" (0xfbf1c7 :: Int, 0xa89984 :: Int, 2.6 * light)
-  sun <- new "DirectionalLight" (0xfbf1c7 :: Int, 1.4 * light)
-  place sun (Just still{at = V3 0.4 1 0.25})
+  (sky, starPaint) <- makeStars (colour Fg)
   wand <- makeWand colour
   -- A unit open cylinder, stretched each frame.
   cylinder <- new "CylinderGeometry" (1 :: Double, 1 :: Double, 1 :: Double, 10 :: Int, 1 :: Int, True)
@@ -122,11 +129,9 @@ makeProps Scene3D{scene, camera, colour} = do
   (stick, _) <- wand.another False
   (grayStick, _) <- wand.another True
   leaf <- makeLeaf (colour Green)
-  (sky, starPaint) <- makeStars (colour Fg)
   mapM_ (add camera) [stick, grayStick]
-  mapM_ (add scene) ([hemi, sun, beam, halo, leaf.blade, sky] ++ map fst (bhopWave : checkpointWaves))
-  paints <- makePaints colour
-  pure Props{paints, wand, held = Held{..}, halo, bhopWave, checkpointWaves, sky, starPaint}
+  mapM_ (add scene) ([sky, beam, halo, leaf.blade] ++ map fst (bhopWave : checkpointWaves))
+  pure Props{wand, held = Held{..}, halo, bhopWave, checkpointWaves, sky, starPaint}
 
 -- | Frees the GPU's memory when the canvas is gone.
 close :: Scene3D -> IO ()
@@ -137,7 +142,8 @@ close s = call_ s.renderer "forceContextLoss" ()
 -- | What the meshes of all levels share.
 data Paints = Paints
   { colour :: Role -> Colour
-  , solid :: Material -> Paint
+  , surfaces :: [(Material, Face -> Bool, Paint)]
+  -- ^ What paints which faces of the solids.
   , killZone :: Paint
   , crystalShape :: Geometry
   , hole :: Int -> Texture
@@ -148,17 +154,26 @@ data Paints = Paints
 
 makePaints :: (Role -> Colour) -> IO Paints
 makePaints colour = do
-  ground <- solidPaint colour Ground
-  slippery <- solidPaint colour Slippery
+  let gridded shade (line, wideLine) = do
+        paint <- basic shade []
+        paint <$ (setField paint "defines" =<< object ["USE_UV" := True, "GRID_LINE" := glslColour line, "GRID_STRONG_LINE" := glslColour wideLine])
+      isFloor face = face.fNormal.y >= walkableNormalY
+      -- The colours closest to the walls', for little contrast.
+      onWalls = case sortOn (\c -> norm (channels c - channels (colour Wall))) (delete (colour Wall) (map colour [Bg, Bg1, Bg2, Bg3])) of
+        line : wideLine : _ -> (line, wideLine)
+        _few -> (colour Wall, colour Wall)
+  ground <- gridded (blend 0.5 (colour Bg) (colour Bg1)) (colour Bg1, colour Bg2)
+  wall <- gridded (colour Wall) onWalls
+  slippery <- basic (colour Slick) []
   killZone <- merging (colour Red) ["opacity" := (0.35 :: Double)]
   crystalShape <- new "OctahedronGeometry" [1 :: Double]
   call_ crystalShape "scale" (0.45 :: Double, 0.75 :: Double, 0.45 :: Double)
-  let mask = radialMask 256 [(0.7, 0), (0.95, 1)]
-  (evenHole, oddHole) <- (,) <$> mask <*> mask
+  evenHole <- radialMask 256 [(0.7, 0), (0.95, 1)]
+  oddHole <- copyOf evenHole
   wallFade <- linearMask [(0, 0.1), (1, 1)]
-  mapM_ keep [ground, slippery, killZone]
+  mapM_ keep [ground, wall, slippery, killZone]
   keep crystalShape
-  let solid = \case Ground -> ground; Slippery -> slippery
+  let surfaces = [(Ground, isFloor, ground), (Ground, not . isFloor, wall), (Slippery, const True, slippery)]
       hole number = if even number then evenHole else oddHole
   pure Paints{..}
 
@@ -189,11 +204,11 @@ levelFor scene paints f = \case
     if null extra.solids && null extra.checkpoints
       then pure v
       else do
-        (group, more) <- buildLevel paints (length v.built.checkpoints) extra
+        (group, more) <- buildLevel (const True) paints (length v.built.checkpoints) extra
         add v.meshes group
         pure v{built = f.level, dissolves = v.dissolves ++ more, presences = v.presences ++ map (const gone) more, settled = Nothing}
   old -> do
-    (meshes, dissolves) <- buildLevel paints 0 f.level
+    (meshes, dissolves) <- buildLevel (const True) paints 0 f.level
     add scene meshes
     -- Only now, so that three.js keeps the shaders that both use.
     forM_ old (dispose . (.meshes))
@@ -233,18 +248,20 @@ gem :: Double -> Vec -> [[Vec]]
 gem size p = [[p + size *^ V3 x 0 0, p + size *^ V3 0 0 z, p + size *^ V3 0 y 0] | x <- [-1, 1], y <- [-1.6, 1.6], z <- [-1, 1]]
 
 -- | The meshes of a level, or of what was added to one after so many checkpoints, and which
--- of them come and go.
-buildLevel :: Paints -> Int -> Level -> IO (Object, [Dissolve])
-buildLevel paints before level = do
+-- of them come and go. Of those, it makes only the ones that are needed, by when they are 'wanted'.
+buildLevel :: ((Frame -> Double -> Double) -> Bool) -> Paints -> Int -> Level -> IO (Object, [Dissolve])
+buildLevel needed paints before level = do
   group <- new "Group" ()
-  let shapes with polys = unless (null polys) $ with =<< polygons (concatMap polyFaces polys)
-  forM_ every $ \m -> shapes (add group <=< (`newMesh` paints.solid m)) [s.poly | s <- level.solids, s.material == m]
+  let dissolving' makePaint shape middle wanted = sequence [dissolving group makePaint shape middle wanted | needed wanted]
+      shapes with faces = unless (null faces) $ with =<< polygons (map (.fVerts) faces)
+  forM_ paints.surfaces $ \(material, has, paint) ->
+    shapes (add group <=< (`newMesh` paint)) [face | s <- level.solids, s.material == material, face <- s.poly.pFaces, has face]
   -- After the ways, which would be hidden behind them.
-  shapes (addMerged group 4 paints.killZone) level.killZones
-  orbs <- zipWithM (makeOrb paints group) [0 ..] level.orbs
-  crystals <- mapM (makeCrystal paints group) level.crystals
-  checkpoints <- zipWithM (makeCheckpoint paints group) [before ..] level.checkpoints
-  pure (group, orbs ++ concat crystals ++ concat checkpoints)
+  shapes (addMerged group 4 paints.killZone) (concatMap (.pFaces) level.killZones)
+  orbs <- zipWithM (makeOrb paints dissolving') [0 ..] level.orbs
+  crystals <- mapM (makeCrystal paints dissolving') level.crystals
+  checkpoints <- zipWithM (makeCheckpoint paints dissolving') [before ..] level.checkpoints
+  pure (group, concat orbs ++ concat crystals ++ concat checkpoints)
 
 -- | Adds a mesh that comes and goes to a group: with its paint, its shape, its middle and when it
 -- is there ('wanted').
@@ -256,6 +273,9 @@ dissolving group makePaint shape middle wanted = do
   add group mesh
   pure Dissolve{mesh, paint, middle, wanted, spread = 1.2, flying = 1, rate = 1}
 
+-- | 'dissolving' in a level's group, for what is needed.
+type Dissolving = IO Paint -> Geometry -> Vec -> (Frame -> Double -> Double) -> IO [Dissolve]
+
 -- | For 'wanted': all there while something is so.
 while :: (Frame -> Bool) -> Frame -> Double -> Double
 while holds f _ = if holds f then 1 else 0
@@ -265,48 +285,49 @@ onTheWay :: Int -> Frame -> Bool
 onTheWay section f = section <= f.player.checkpoint + 1
 
 -- | The orb of a number in the level's list.
-makeOrb :: Paints -> Object -> Int -> Orb -> IO Dissolve
-makeOrb paints group i o = do
+makeOrb :: Paints -> Dissolving -> Int -> Orb -> IO [Dissolve]
+makeOrb paints dissolves i o = do
   shape <- new "SphereGeometry" (o.orbRadius, 32 :: Int, 20 :: Int)
-  orb <- dissolving group (scattering (paints.colour (if o.orbKind == Refresh then Blue else Purple)) []) shape o.orbCentre $ while (\f -> onTheWay o.orbSection f && Set.notMember i f.player.collected)
+  orbs <- dissolves (scattering (paints.colour (if o.orbKind == Refresh then Blue else Purple)) []) shape o.orbCentre $ while (\f -> onTheWay o.orbSection f && Set.notMember i f.player.collected)
   -- The player is inside it, and has to see where to go next.
-  pure orb{flying = 0.3}
+  pure [orb{flying = 0.3} | orb <- orbs]
 
 -- | One place of the crystal: gray, and yellow while it is there.
-makeCrystal :: Paints -> Object -> Crystal -> IO [Dissolve]
-makeCrystal paints group c = do
+makeCrystal :: Paints -> Dissolving -> Crystal -> IO [Dissolve]
+makeCrystal paints dissolves c = do
   gray <- crystal Gray (onTheWay c.crystalTurn.turnCheckpoint)
   -- It covers the gray one.
   yellow <- crystal Yellow (\f -> c.crystalPos `elem` f.crystals)
-  pure [d{rate = 1.3} | d <- [gray, yellow]]
+  pure [d{rate = 1.3} | d <- gray <> yellow]
   where
-    crystal role = dissolving group (scattering (paints.colour role) []) paints.crystalShape c.crystalPos . while
+    crystal role = dissolves (scattering (paints.colour role) []) paints.crystalShape c.crystalPos . while
 
 -- | The circle and the wall of the checkpoint of a number, in each of its looks: reached, next and after next.
 -- The later ones are drawn over the earlier ones.
-makeCheckpoint :: Paints -> Object -> Int -> Checkpoint -> IO [Dissolve]
-makeCheckpoint paints group number c = do
+makeCheckpoint :: Paints -> Dissolving -> Int -> Checkpoint -> IO [Dissolve]
+makeCheckpoint paints dissolves number c = do
   circle <- polygons [[rim (2 * pi * (i + 0.5) / 48) | i <- [0 .. 47]]]
   wall <- new "CylinderGeometry" (c.cpRadius, c.cpRadius, 0.49 :: Double, 64 :: Int, 1 :: Int, True)
   call_ wall "translate" (0 :: Double, 0.245 :: Double, 0 :: Double)
   let part shape role fields opacity holds = do
-        d <- dissolving group (scattering (paints.colour role) (("depthWrite" := False) : fields)) shape c.cpCentre (\f sinceReached -> if holds f sinceReached then opacity else 0)
-        pure d{spread = 0, rate = checkpointSpeed}
+        made <- dissolves (scattering (paints.colour role) (("depthWrite" := False) : fields)) shape c.cpCentre (\f sinceReached -> if holds f sinceReached then opacity else 0)
+        pure [d{spread = 0, rate = checkpointSpeed} | d <- made]
       flat = part circle
       upright role fields = part wall role (("alphaMap" := paints.wallFade) : fields)
   -- What is hidden of the next one's wall shows through, so that players know where to land. Only where something is in
   -- front of it (GreaterDepth). It is blended, but drawn with what is solid (CustomBlending), so that the wand can
   -- be drawn over it.
   let hidden = upright Green ["depthFunc" := (6 :: Int), "transparent" := False, "blending" := (5 :: Int)] 0.5 (\f _ -> ahead f == 1)
-  sequence
-    [ flat Gray [] 0.25 (\f _ -> ahead f <= 0)
-    , upright Gray [] 0.55 (\f since -> ahead f == 0 && not (next f since))
-    , flat Green ["alphaMap" := paints.hole number] 0.85 next
-    , upright Green [] 0.9 next
-    , hidden >>= \d -> d <$ setField d.mesh "renderOrder" (1 :: Int) -- After what hides it.
-    , flat Aqua [] 0.5 afterNext
-    , upright Aqua [] 0.55 afterNext
-    ]
+  concat
+    <$> sequence
+      [ flat Gray [] 0.25 (\f _ -> ahead f <= 0)
+      , upright Gray [] 0.55 (\f since -> ahead f == 0 && not (next f since))
+      , flat Green ["alphaMap" := paints.hole number] 0.85 next
+      , upright Green [] 0.9 next
+      , hidden >>= \ds -> ds <$ forM_ ds (\d -> setField d.mesh "renderOrder" (1 :: Int)) -- After what hides it.
+      , flat Aqua [] 0.5 afterNext
+      , upright Aqua [] 0.55 afterNext
+      ]
   where
     rim a = V3 (c.cpRadius * cos a) 0.03 (-(c.cpRadius * sin a))
     ahead f = number - f.player.checkpoint
@@ -432,28 +453,12 @@ addMerged group order paint shape = do
     setField mesh "renderOrder" turn
     add group mesh
 
-solidPaint :: (Role -> Colour) -> Material -> IO Paint
-solidPaint colour = \case
-  Ground -> do
-    paint <- lambert ground
-    paint <$ (setField paint "defines" =<< object ["USE_UV" := True, "GRID_LINE" := glslColour (colour Bg1), "GRID_STRONG_LINE" := glslColour (colour Bg2), shades (darkest : lightest : map colour [Bg, Bg1, Bg2, Bg3, Gray, Fg4, Fg]) ground])
-  -- The cream light would turn blue green.
-  Slippery -> lambert (blend (-0.4) (colour Slick) 0)
-  where
-    ground = blend 0.5 (colour Bg) (colour Bg1)
-    darkest = blend 0.25 (min (colour Bg) (colour Fg)) 0
-    lightest = blend 0.5 (max (colour Bg) (colour Fg)) 0xffffff
-
--- | For what the light shades, with flat faces.
-lambert :: Colour -> IO Paint
-lambert colour = new "MeshLambertMaterial" =<< object ["color" := colour, "flatShading" := True]
-
 setAttribute :: Geometry -> MisoString -> Int -> [Double] -> IO ()
 setAttribute geo name itemSize xs = do
   attr <- new "Float32BufferAttribute" . (,itemSize) =<< floats xs
   call_ geo "setAttribute" (name, attr)
 
--- | A shape of convex polygons, with flat face normals.
+-- | A shape of convex polygons.
 polygons :: [[Vec]] -> IO Geometry
 polygons faces = do
   let tris = [[a, b, c] | a : rest <- faces, (b, c) <- zip rest (drop 1 rest)]
@@ -466,6 +471,7 @@ polygons faces = do
   geo <- new "BufferGeometry" ()
   setAttribute geo "position" 3 (concat [[x, y, z] | tri <- tris, V3 x y z <- tri])
   setAttribute geo "uv" 2 uvs
+  -- Only because three.js's own shapes have them: without, it would compile more shaders.
   call_ geo "computeVertexNormals" ()
   pure geo
 
@@ -539,7 +545,7 @@ makeRain colour = do
   -- its ripple, and the droplets that jump up.
   setAttribute geo "position" 3 (concat [[x, y, part] | part <- [0 .. 5], (x, y) <- [(-sqrt 3, -1), (sqrt 3, -1), (0, 2)]])
   let perDrop name = do
-        Obj attribute <- new "InstancedBufferAttribute" . (,4 :: Int) =<< floats (replicate (4 * dropCount) 0)
+        Obj attribute <- new "InstancedBufferAttribute" . (,4 :: Int) =<< floats (replicate (4 * dropCount) (-1000)) -- Long gone.
         attribute <$ call_ geo "setAttribute" (name :: MisoString, attribute)
   hits <- perDrop "hit"
   surfaces <- perDrop "surface"
@@ -654,7 +660,8 @@ rainFragment =
   """
 
 -- | Sends the drops to the GPU that started to fall since the last frame, or all of them
--- when that was in another level, somewhere else or without rain.
+-- when that was in another level, somewhere else or without rain. In the menu it only starts to
+-- rain, as all of them take a while.
 drawRain :: Rain -> Bool -> Frame -> Motion -> Double -> IO ()
 drawRain r newLevel f was time = do
   place r.drops (still <$ guard f.options.rain)
@@ -671,7 +678,9 @@ drawRain r newLevel f was time = do
     elsewhere = newLevel || not was.raining || norm (f.eye - was.lastEye) > 3
     dropsAt t = floor (t * fromIntegral dropsPerSecond) :: Int
     newest = dropsAt time
-    lastDrop = if elsewhere then newest - dropCount else dropsAt was.time
+    lastDrop
+      | elsewhere = if f.picked then newest - dropCount else newest
+      | otherwise = dropsAt was.time
     -- It takes about a second to come down to the player, who will be further by then.
     centre = if elsewhere then f.eye else f.eye + horizontal (speedOf (time - was.time) was.lastEye f.eye)
     -- Without a map, it falls on a ground that doesn't show.
@@ -763,8 +772,7 @@ makeWand colour = do
   let scale = wandLength / norm top
   call_ modelScale "multiplyScalar" [scale]
   let another isGray = do
-        -- Bluish, or the cream light would turn the gray olive.
-        paint <- lambert (if isGray then blend 0.7 (colour Gray) 0x7d86a8 else colour Wood)
+        paint <- basic (colour (if isGray then Gray else Wood)) []
         copy <- call model "clone" ()
         copied <- descendants copy
         forM_ copied $ \o -> do
@@ -924,24 +932,21 @@ leant along sway = fromUnitVectors along (normOr along (along + sway.lean))
 -- | A leaf on the wand while a bhop is stored. It falls off when the bhop is used.
 data Leaf = Leaf
   { blade :: Object
-  , halves :: [Paint]
+  , paint :: Paint
   , growth :: Texture
   -- ^ Slides along the leaf to show it from its root to its tip.
   }
 
--- | A leaf that points down from the origin, in two greens.
+-- | A leaf that points down from the origin.
 makeLeaf :: Colour -> IO Leaf
 makeLeaf green = do
   blade <- new "Group" ()
   setField blade "renderOrder" (6 :: Int) -- Over the waves and what is merged.
   growth <- linearMask [(0.4, 0), (0.6, 1)]
-  halves <- forM [(1, green), (-1, blend 0.2 green 0)] $ \(side, colour) -> do
-    paint <- sheer colour ["alphaMap" := growth, "side" := doubleSide, "forceSinglePass" := True]
-    let edge = [(0, 0), (0.17, 0.18), (0.25, 0.4), (0.18, 0.7), (0, 1)]
-    half <- polygons [[leafLength *^ V3 (side * x) (-y) (0.3 * x) | (x, y) <- edge]]
-    add blade =<< newMesh half paint
-    pure paint
-  pure Leaf{blade, halves, growth}
+  paint <- sheer green ["alphaMap" := growth, "side" := doubleSide, "forceSinglePass" := True]
+  halves <- polygons [[leafLength *^ V3 (side * x) (-y) (0.3 * x) | (x, y) <- [(0, 0), (0.17, 0.18), (0.25, 0.4), (0.18, 0.7), (0, 1)]] | side <- [1, -1]]
+  add blade =<< newMesh halves paint
+  pure Leaf{blade, paint, growth}
 
 data LeafState = LeafState
   { bend :: Sway
@@ -980,7 +985,7 @@ drawLeaf there leaf f l = do
   place leaf.blade (still{at = f.eye + l.from, turn = leant (rotate hanging (V3 0 (-1) 0)) l.bend <> hanging <> flutter} <$ guard (l.fallen < 1))
   -- 'polygons' has 10 m to a texture unit. The leaf is as long as 0.4 of the texture.
   setCoordinates leaf.growth 0 (-(4 / leafLength)) 0 (0.6 * (1 - l.grown))
-  forM_ leaf.halves (`setOpacity` (there * (1 - l.fallen ^ (2 :: Int))))
+  setOpacity leaf.paint (there * (1 - l.fallen ^ (2 :: Int)))
   where
     hanging = f.view <> strike f <> axisAngle (V3 0 0 1) (pi + 0.1)
     -- It turns over as it falls.
@@ -1022,43 +1027,48 @@ advance tip time f was = Motion{lastEye = f.eye, raining = f.options.rain, ..}
 
 -- * Drawing
 
-draw :: Scene3D -> Frame -> IO ()
-draw s f = do
+-- | Also draws one of the previews, if they show. There may be none yet.
+draw :: Scene3D -> Maybe [Preview] -> Frame -> IO ()
+draw s previews f = do
   old <- readIORef s.drawn
   window <- windowSize
   when ((old.window, old.lens) /= (window, f.options.fov)) $ resize s window f.options.fov
   time <- (/ 1000) <$> Miso.FFI.now
   place s.camera (Just still{at = f.eye, turn = f.view})
   drawRain s.rainfall (f.picked && Just f.levelNumber /= ((.shown) <$> old.levelView)) f old.motion time
-  let now = old{window, lens = f.options.fov}
+  paints <- if f.picked || isJust previews then Just <$> maybe (makePaints s.colour) pure old.paints else pure old.paints
+  -- One step a frame, so that the menu stays smooth.
+  shown <- sequence (turnPage s <$> old.paints <*> pure time <*> previews <*> pure old.album)
+  let now = old{window, lens = f.options.fov, paints, album = shown `mplus` old.album}
   writeIORef s.drawn
-    =<< if f.picked
-      then drawLevel s f time old now
-      else pure now{motion = old.motion{time, lastEye = f.eye, raining = f.options.rain}}
-  render s.renderer s.scene s.camera
+    =<< case paints of
+      Just p | f.picked -> drawLevel s p f time old now
+      _notPicked -> pure now{motion = old.motion{time, lastEye = f.eye, raining = f.options.rain}}
+  ready <- isReady s.scene
+  when ready $ case shown of
+    Nothing -> render s.renderer s.scene s.camera
+    Just a -> toJSVal a.open >>= \to -> renderBoth s.renderer a.stage a.lookout to s.scene s.camera
 
 -- | Moves everything but the rain. Takes what the last frame drew, and that with this frame's
 -- window.
-drawLevel :: Scene3D -> Frame -> Double -> Drawn -> Drawn -> IO Drawn
-drawLevel s f time old now = do
+drawLevel :: Scene3D -> Paints -> Frame -> Double -> Drawn -> Drawn -> IO Drawn
+drawLevel s paints f time old now = do
   p <- maybe (makeProps s) pure old.props
-  before <- levelFor s.scene p.paints f old.levelView
+  before <- levelFor s.scene paints f old.levelView
   let was = old.motion
       motion = advance p.wand.tip time f was
       lv = comeAndGo time (time - was.time) f before
   when (isNothing old.props || old.window /= now.window) $ setField p.starPaint "size" (fromIntegral (snd now.window) / 500 :: Double)
-  -- In the fog, so what is almost lost in it doesn't hide them.
-  place p.sky (Just still{at = f.eye, size = 95})
-  setOpacity p.starPaint time
+  drawSky (p.sky, p.starPaint) f time
   unless (isJust before.settled && before.settled == lv.settled) $ sequence_ (zipWith3 dissolve lv.dissolves before.presences lv.presences)
   forM_ (listToMaybe (drop f.player.checkpoint f.level.checkpoints)) $ \c -> do
     let age = waveAge (checkpointSpeed * (time - snd lv.reached))
         run behind wave = runWave wave c.cpCentre (c.cpRadius * waveReach * (age - behind)) (age - behind)
         -- 'polygons' has 10 m to a texture unit.
         k = 5 / (c.cpRadius * waveReach * max 0.06 age)
-    setCoordinates (p.paints.hole f.player.checkpoint) k k 0.5 0.5
+    setCoordinates (paints.hole f.player.checkpoint) k k 0.5 0.5
     -- All of the next one is at the texture's corner, outside the hole.
-    setCoordinates (p.paints.hole (f.player.checkpoint + 1)) 0 0 0 0
+    setCoordinates (paints.hole (f.player.checkpoint + 1)) 0 0 0 0
     zipWithM_ run [0, 0.3] p.checkpointWaves
   -- It keeps up with the player, who would outrun it.
   let (ground, bhopAge) = maybe (0, 1) (fmap waveAge) f.bhop
@@ -1079,18 +1089,99 @@ drawLevel s f time old now = do
   ghosts <- zipWithM (drawGhost p.wand.tip time f.eye) known f.others
   pure now{props = Just p, levelView = Just lv, wayView, ghosts, motion}
 
--- | Draws the first frame, without the wand, as the data URL of a WebP image.
+-- | Draws the first frame, without the wand, as the data URL of a JPEG, because not every site shows WebP.
 picture :: Scene3D -> Frame -> IO MisoString
 picture s f = do
   -- This makes the wand.
-  draw s f
+  draw s Nothing f
   call_ s.camera "clear" ()
-  draw s f
-  fromJSValUnchecked =<< call (s.renderer ! "domElement") "toDataURL" ("image/webp" :: MisoString, 0.9 :: Double)
+  draw s Nothing f
+  fromJSValUnchecked =<< call (s.renderer ! "domElement") "toDataURL" ("image/jpeg" :: MisoString, 0.9 :: Double)
 
 resize :: Scene3D -> (Int, Int) -> Double -> IO ()
 resize s (w, h) fov = do
   call_ s.renderer "setSize" (w, h)
-  setField s.camera "fov" (360 / pi * atan (9 / 16 * tan (fov * pi / 360)))
-  setField s.camera "aspect" (fromIntegral w / fromIntegral h :: Double)
-  call_ s.camera "updateProjectionMatrix" ()
+  setLens s.camera (w, h) fov
+
+-- | For a picture this large, with a FOV.
+setLens :: Object -> (Int, Int) -> Double -> IO ()
+setLens camera (w, h) fov = do
+  setField camera "fov" (360 / pi * atan (9 / 16 * tan (fov * pi / 360)))
+  setField camera "aspect" (fromIntegral w / fromIntegral h :: Double)
+  call_ camera "updateProjectionMatrix" ()
+
+-- * Previews
+
+-- | A map's preview: the id of the page's canvas that shows it, and what is on it.
+data Preview = Preview {canvasId :: MisoString, sees :: Frame}
+
+-- | All previews are drawn in one scene, that shows one map at a time.
+data Album = Album
+  { stage :: Object
+  , lookout :: Object
+  -- ^ Its camera.
+  , stars :: (Object, Paint)
+  , uncut :: Paints
+  -- ^ The game's paints, but for its hole in the green circle.
+  , starts :: Map MisoString Object
+  -- ^ The meshes of the maps' first sections, by the ids of their canvases.
+  , open :: MisoString
+  -- ^ The one that shows, if any.
+  }
+
+-- | Readies the album for the preview after the one that was drawn last. Before that, in frames of their own, it makes the
+-- album and what is new in it.
+turnPage :: Scene3D -> Paints -> Double -> [Preview] -> Maybe Album -> IO Album
+turnPage s paints time previews = \case
+  Nothing -> makeAlbum s paints
+  Just album -> do
+    forM_ (Map.lookup album.open album.starts) (`place` Nothing)
+    case find (\p -> Map.notMember p.canvasId album.starts) previews of
+      Just new' -> do
+        start <- makeStart s album new'
+        pure album{starts = Map.insert new'.canvasId start album.starts, open = ""}
+      Nothing -> do
+        let (before, rest) = break ((== album.open) . (.canvasId)) previews
+        ready <- filterM (isReady . snd) [(p, start) | p <- drop 1 rest <> before <> take 1 rest, Just start <- [Map.lookup p.canvasId album.starts]]
+        forM_ (listToMaybe ready) $ \(p, start) -> do
+          place start (Just still)
+          place album.lookout (Just still{at = p.sees.eye, turn = p.sees.view})
+          drawSky album.stars p.sees time
+        pure album{open = maybe "" ((.canvasId) . fst) (listToMaybe ready)}
+
+makeAlbum :: Scene3D -> Paints -> IO Album
+makeAlbum s paints = do
+  (stage, lookout) <- foggy s.colour
+  setLens lookout previewSize 73
+  stars <- makeStars (s.colour Fg)
+  add stage (fst stars)
+  compile s.renderer stage lookout stage
+  whole <- copyOf (paints.hole 0)
+  -- All of the circle is at the texture's corner, outside the hole.
+  setCoordinates whole 0 0 0 0
+  pure Album{stage, lookout, stars, uncut = paints{hole = const whole}, starts = Map.empty, open = ""}
+
+-- | The size of a preview's canvas.
+previewSize :: (Int, Int)
+previewSize = (480, 270)
+
+makeStart :: Scene3D -> Album -> Preview -> IO Object
+makeStart s album p = do
+  (start, dissolves) <- buildLevel ((> 0) . opacity) album.uncut 0 (startOf p.sees.level)
+  add album.stage start
+  forM_ dissolves $ \d -> dissolve d gone (Presence 1 (opacity d.wanted) False mempty)
+  compile s.renderer start album.lookout album.stage
+  place start Nothing
+  pure start
+  where
+    opacity wanted = wanted p.sees 1000
+
+-- | A level with only the checkpoints, crystals and orbs that show at its start.
+startOf :: Level -> Level
+startOf l = l{checkpoints = take 3 l.checkpoints, crystals = [c | c <- l.crystals, c.crystalTurn.turnCheckpoint <= 1], orbs = [o | o <- l.orbs, o.orbSection <= 1]}
+
+drawSky :: (Object, Paint) -> Frame -> Double -> IO ()
+drawSky (sky, paint) f time = do
+  -- In the fog, so what is almost lost in it doesn't hide them.
+  place sky (Just still{at = f.eye, size = 95})
+  setOpacity paint time
