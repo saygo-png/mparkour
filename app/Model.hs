@@ -39,13 +39,13 @@ data Model = Model
   , fps :: Fps
   , frames :: FrameStats
   , menuPages :: Int
-  -- ^ How many of the menu's pages are filled. At first only the one with the maps, so that it is there fast. The others
-  -- come after the maps, one in each frame.
+  -- ^ How many of the menu's pages are filled, besides the open one. 0 until all levels are read, so that the menu is
+  -- there fast. Then one more in each frame.
   , options :: Options
   , phone :: Bool
   , page :: Page
   , maps :: Map MisoString GameMap
-  -- ^ By file name. They load once the menu is there.
+  -- ^ By file name.
   , mapName :: MisoString
   -- ^ The file being played. Empty before the first and on a procedural map.
   , walked :: Double
@@ -137,7 +137,10 @@ data Room = Room
 -- | A map to choose.
 data GameMap = GameMap
   { file :: MisoString
-  , mapLevel :: Level
+  , about :: Level
+  -- ^ With only its name, description and difficulty.
+  , mapLevel :: ~Level
+  -- ^ Takes long to read, so only when it is needed.
   , runs :: [Run]
   -- ^ The completed ones, newest first.
   , best :: ~(Maybe Log)
@@ -150,11 +153,11 @@ data Run = Run {seconds :: Double, date :: String}
 
 -- | Whether the menu shows them the same (levels can't be compared).
 instance Eq GameMap where
-  (==) = (==) `on` \g -> (g.file, g.mapLevel.levelName, g.mapLevel.description, g.mapLevel.difficulty, g.runs)
+  (==) = (==) `on` \g -> (g.file, g.about.levelName, g.about.description, g.about.difficulty, g.runs)
 
 -- | The tutorial first, then the easiest.
 mapsInOrder :: [GameMap] -> [GameMap]
-mapsInOrder = sortOn (\g -> (g.mapLevel.levelName /= "Tutorial", g.mapLevel.difficulty, g.mapLevel.levelName))
+mapsInOrder = sortOn (\g -> (g.about.levelName /= "Tutorial", g.about.difficulty, g.about.levelName))
 
 initialModel :: Bool -> Options -> StdGen -> Int -> Model
 initialModel phone options seed bestScore =
@@ -170,7 +173,7 @@ initialModel phone options seed bestScore =
       , camera = (0, 0)
       , fps = noFps
       , frames = noFrames
-      , menuPages = 1
+      , menuPages = 0
       , options
       , phone
       , page = Maps Nothing
@@ -258,12 +261,6 @@ goTo = \case
 playMap :: MisoString -> Model -> Model
 playMap file m = maybe m (\g -> startOver (setLevel g.mapLevel m{mapName = file, problem = Nothing})) (Map.lookup file m.maps)
 
--- | Has a map ready to start, or opens the menu if it didn't load.
-invite :: MisoString -> Model -> Model
-invite file m
-  | Map.member file m.maps = (playMap file m){page = Invited}
-  | otherwise = m{page = Maps Nothing}
-
 -- | Starts making a map from the player's options. Once all of it is there, a click starts it.
 startProcedural :: Model -> Model
 startProcedural m = make m.options.recipe m
@@ -313,18 +310,17 @@ setCourse origin level routes m = m{course = Course (m.course.number + 1) level 
 mapProblem :: MisoString -> MisoString -> Model -> Model
 mapProblem file why m = m{problem = Just ("The map didn't load: " <> file <> ": " <> why)}
 
--- | Swaps in a new version of a map, or adds it if no version of it loaded before. If it is
--- being played, the place in the run stays unless its checkpoint is gone. If it doesn't load,
--- the course stays.
-changeMap :: GameMap -> MisoString -> Model -> Model
-changeMap g src m = case parseMap (fromMisoString src) of
-  Left err -> mapProblem g.file (ms err) m
+-- | Swaps in a new version of a map. If it is being played, the place in the run stays unless its checkpoint is gone.
+-- If it doesn't load, the course stays.
+changeMap :: MisoString -> MisoString -> Model -> Model
+changeMap file src m = case parseMap (fromMisoString src) of
+  Left err -> mapProblem file (ms err) m
   Right level
-    | g.file /= m.mapName -> loaded
+    | file /= m.mapName -> loaded
     | m.cur.checkpoint < length level.checkpoints -> setLevel level loaded
     | otherwise -> restart (setLevel level loaded)
     where
-      loaded = m{maps = Map.insertWith (\_ old -> old{mapLevel = level}) g.file g{mapLevel = level} m.maps, problem = Nothing}
+      loaded = m{maps = Map.adjust (\g -> g{about = level, mapLevel = level}) file m.maps, problem = Nothing}
 
 -- | The most ticks run in one frame; after a longer stall the run time skips ahead.
 maxTicksPerFrame :: Int
@@ -344,7 +340,7 @@ nextFrame t raws camera made m0 = case m0.planned of
   [] | isJust m0.making -> worked t (withMade (takeInput t raws m0))
   [] ->
     seekWays . moveGhosts frameMs . runTicks maxTicksPerFrame $
-      m1{lastFrame = Just t, menuPages = if null m0.maps && isNothing m0.problem then 1 else min 5 (m0.menuPages + 1), camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
+      m1{lastFrame = Just t, menuPages = if m0.menuPages == 0 then 0 else min 5 (m0.menuPages + 1), camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
   where
     withMade m = foldl' (flip grown) m made
     frameMs = maybe 0 (t -) m0.lastFrame

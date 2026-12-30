@@ -47,7 +47,7 @@
     <link rel="modulepreload" href="ghc_wasm_jsffi.js" />
     <style>
       /* Until the game sets the colours of the colorscheme (src/Mparkour/Scheme.hs). */
-      :root { --bg: #2d353b; --fg: #d3c6aa; }
+      :root { --bg: #2d353b; --fg: #d3c6aa; --yellow: #dbbc7f; }
       /* The menu's unit, so that it fills a big window like a small one. */
       :root { font-size: max(10px, min(100vw / 144, 100vh / 81)); }
       @font-face { font-family: "Google Sans"; src: url("fonts/google-sans.woff2"); font-weight: 400 700; }
@@ -97,7 +97,15 @@
       .map .start { width: 100%; }
       .map .info { position: absolute; right: 0; bottom: 0; }
       /* The previews are drawn upside down (`renderTo` in app/Three.hs). */
-      .map canvas { transform: scaleY(-1); display: block; box-sizing: border-box; width: 100%; border: 1px solid var(--bg2); aspect-ratio: 16 / 9; margin-bottom: 0.8rem; }
+      .map canvas { transform: scaleY(-1); display: block; box-sizing: border-box; width: 100%; border: 1px solid var(--bg2); aspect-ratio: 16 / 9; }
+      .preview { display: grid; margin-bottom: 0.8rem; }
+      .preview > * { grid-area: 1 / 1; }
+      .spinner { place-self: center; width: 24px; height: 40px; background: var(--yellow); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); animation: spin 1s linear infinite; }
+      .drawn + .spinner { display: none; }
+      /* While the game downloads: until the page has another div, the game's. */
+      body > .spinner { position: fixed; inset: 0; margin: auto; }
+      body > .spinner:not(:only-of-type) { display: none; }
+      @keyframes spin { to { transform: rotate(1turn); } }
       .map .start:is(:hover, :focus-visible) canvas { filter: brightness(1.2); }
       .completed { color: var(--green); }
       .about, .map .close { display: none; }
@@ -147,6 +155,7 @@
     </style>
   </head>
   <body>
+    <div class="spinner"></div>
     <script type="module">
       // app/Three.hs (the game's three.js types) uses the global THREE.
       import * as THREE from "three";

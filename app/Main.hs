@@ -6,6 +6,7 @@ module Main (main) where
 
 import Control.Concurrent (MVar, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (AllocationLimitExceeded (..), finally, handle)
+import Data.Either (fromRight)
 import Data.Map qualified as Map
 import FrameStats (FrameStats (drawMs))
 import Input (Input)
@@ -20,7 +21,7 @@ import Model hiding (jobs)
 import Model qualified
 import Mparkour.Ghosts qualified as Ghosts (Ghost (..))
 import Mparkour.Level hiding (OrbKind (..))
-import Mparkour.MapFile (parseMap)
+import Mparkour.MapFile (parseAbout, parseMap)
 import Mparkour.Procedural (Making (..), buildMap)
 import Mparkour.Scheme (colourOf, toHex)
 import Mparkour.Sim
@@ -189,7 +190,7 @@ draw devices w = do
   Sound.setGlide devices.audio (m.playing && gliding m.cur)
   start <- Miso.FFI.now
   let previews = case m.page of
-        Maps _ | not m.playing -> Just [Render.Preview{canvasId = previewId g.file, sees = overview (start / 1000) g.file g.mapLevel} | g <- mapsInOrder (Map.elems m.maps)]
+        Maps _ | not m.playing, m.menuPages > 0 -> Just [Render.Preview{canvasId = previewId g.file, sees = overview (start / 1000) g.file g.mapLevel} | g <- mapsInOrder (Map.elems m.maps)]
         _notShown -> Nothing
   forM_ w.scene $ \scene -> Render.draw scene previews (frame m)
   end <- Miso.FFI.now
@@ -286,7 +287,7 @@ preview file = do
 overview :: Double -> MisoString -> Level -> Render.Frame
 overview seconds file level = (frame m){Render.eye, Render.view = look (yawTo d) (asin d.y), Render.target = Nothing}
   where
-    m = playMap file (addMap GameMap{file, mapLevel = level, runs = [], best = Nothing} (initialModel False (Storage.defaultOptions False){fov = 73, rain = False} (mkStdGen 0) 0))
+    m = playMap file (addMap GameMap{file, about = level, mapLevel = level, runs = [], best = Nothing} (initialModel False (Storage.defaultOptions False){fov = 73, rain = False} (mkStdGen 0) 0))
     eye = to + rotate (axisAngle up (0.15 * sin (0.4 * seconds))) (from - to)
     d = normalize (to - eye)
     (from, to) = fromMaybe (start + 1.6 *^ up, start + 20 *^ along + up) (find clear [beside (-1), beside 1])
@@ -313,7 +314,9 @@ play linked = do
   link <- get (jsg "location") "href"
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< call (jsg "Date") "now" () :: IO Double)
   canSave <- Storage.works
-  let start = (initialModel phone options seed bestScore){canSave, page = if isJust linked then Starting else maybe (Maps Nothing) (const Multiplayer) secret, room}
+  (maps, readings) <- unzip <$> (mapM loadMap . filter (".map" `Miso.String.isSuffixOf`) =<< filesIn "maps")
+  let menu = foldr addMap (initialModel phone options seed bestScore){canSave, page = maybe (Maps Nothing) (const Multiplayer) secret, room, problem = "The maps didn't load." <$ guard (null maps)} maps
+      start = maybe menu (\file -> (playMap file menu){page = Invited}) (mfilter (`Map.member` menu.maps) linked)
       -- 122 random bits. What is shorter could be guessed.
       secret = mfilter ((== 36) . Miso.String.length) (Just (Miso.String.drop 6 (snd (Miso.String.breakOn "#room=" link))))
       room = Room{link, copied = False, others = Map.empty} <$ secret
@@ -323,34 +326,29 @@ play linked = do
   startAppWithContext
     (Map.insert "input" BUBBLE defaultEvents)
     World{now = start, told = start, scene = Nothing}
-    page{Miso.subs = [browserSub devices, loadMaps linked] <> [\sink _ -> Net.join sent (sink . Heard) s | Just s <- [secret]]}
+    page{Miso.subs = [browserSub devices, \sink _ -> mapM_ ($ sink) readings >> sink (Change (\m -> m{menuPages = 1}))] <> [\sink _ -> Net.join sent (sink . Heard) s | Just s <- [secret]]}
 
--- | Sends the maps as they load. The menu is there before them, so that the page loads fast.
-loadMaps :: Maybe MisoString -> Sub a Msg
-loadMaps linked sink _ = do
-  files <- filter (".map" `Miso.String.isSuffixOf`) <$> filesIn "maps"
-  when (null files) $ sink (Change (\m -> m{problem = Just "The maps didn't load."}))
-  let loaded file = when (linked == Just file) $ sink (Change (invite file))
-  forM_ linked $ \file -> unless (file `elem` files) (loaded file)
-  forM_ files $ \file -> background $ do
-    fetched <- fetchMap file
-    runs <- Storage.load ("runs." <> file)
-    -- Older versions of the game saved only the times, or only the best one.
-    times <- Storage.load ("runs." <> file)
-    best <- Storage.load ("best." <> file)
-    bestRun <- (traverse decompressed =<< Storage.loadText ("best-run." <> file)) `orElse` pure Nothing
-    let g = GameMap{file, mapLevel = emptyLevel, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = Net.fromSaved =<< bestRun}
-    level <- forM fetched $ \(text, _) -> do
-      let source = fromMisoString text
-      -- Now, as a call to JS can't be stopped and then go on.
-      void (evaluate (length source))
-      gradually (parseMap source)
-    sink . Change $ case level of
-      Nothing -> mapProblem file "not found"
-      Just (Left err) -> mapProblem file (ms err)
-      Just (Right mapLevel) -> addMap g{mapLevel}
-    loaded file
-    forM_ fetched $ \(source, dev) -> when dev (watchMap g source sink)
+-- | A map with its saved runs, and what is left to do with it once the menu is there: to read its level, and to watch it
+-- in development.
+loadMap :: MisoString -> IO (GameMap, (Msg -> IO ()) -> IO ())
+loadMap file = do
+  (text, dev) <- fromMaybe ("", False) <$> fetchMap file
+  runs <- Storage.load ("runs." <> file)
+  -- Older versions of the game saved only the times, or only the best one.
+  times <- Storage.load ("runs." <> file)
+  best <- Storage.load ("best." <> file)
+  bestRun <- (traverse decompressed =<< Storage.loadText ("best-run." <> file)) `orElse` pure Nothing
+  let source = fromMisoString text
+      about = fromRight emptyLevel (parseAbout source)
+      level = parseMap source
+  -- Now, as a call to JS can't be stopped and then go on.
+  void (evaluate (length source))
+  pure
+    ( GameMap{file, about, mapLevel = fromRight about level, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = Net.fromSaved =<< bestRun}
+    , \sink -> do
+        either (sink . Change . mapProblem file . ms) (const (pure ())) =<< gradually level
+        when dev (background (watchMap file text sink))
+    )
 
 -- | A map's text, and whether the server marked it as served for development.
 fetchMap :: MisoString -> IO (Maybe (MisoString, Bool))
@@ -363,12 +361,12 @@ fetchMap file = (`orElse` pure Nothing) $ do
   pure (if ok then Just (source, dev) else Nothing)
 
 -- | In development, polls a map, whose text is this now, and sends its changes.
-watchMap :: GameMap -> MisoString -> (Msg -> IO ()) -> IO ()
-watchMap g old sink = do
+watchMap :: MisoString -> MisoString -> (Msg -> IO ()) -> IO ()
+watchMap file old sink = do
   threadDelay 250000
-  fetchMap g.file >>= \case
-    Just (new, _) | new /= old -> sink (Change (changeMap g new)) >> watchMap g new sink
-    _same -> watchMap g old sink
+  fetchMap file >>= \case
+    Just (new, _) | new /= old -> sink (Change (changeMap file new)) >> watchMap file new sink
+    _same -> watchMap file old sink
 
 #ifdef wasm32_HOST_ARCH
 -- | web/index.html calls this once the module is loaded.
