@@ -53,8 +53,7 @@ runs:
         restore-keys: cabal-${{ runner.os }}-
 
     # Hackage's package list, so `cabal update` (~20 s) only runs when there
-    # is none for the key. Restoring an older list makes that update
-    # incremental.
+    # is none for the key.
     - name: Restore Hackage package list
       id: hackage-cache
       uses: actions/cache/restore@v5
@@ -76,11 +75,16 @@ runs:
             "$(nix eval --impure --raw --expr "(builtins.getFlake \"git+file://$PWD\").inputs.$input.outPath")" > /dev/null
         done
 
+    # GHC makes a lot of garbage: with more room for it, it is a sixth faster.
+    # The compressed package list is only for updating it, and half of its cache.
     - name: Build dependencies
       shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
+      env:
+        GHCRTS: -A128m
       run: |
         if [ "${{ steps.hackage-cache.outputs.cache-hit }}" != true ]; then
           wasm32-wasi-cabal update
+          rm -f "$CABAL_DIR"/packages/*/01-index.tar.gz
         fi
         wasm32-wasi-cabal build --project-file=cabal.project.release --only-dependencies exe:mparkour
 

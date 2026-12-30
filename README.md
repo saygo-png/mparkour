@@ -219,7 +219,7 @@ a pinned Hackage `index-state` (bump it to update the dependencies). Then it run
 `web/build-site.sh`.
 
 Two caches keep it quick: the Nix store, which only holds the wasm toolchain
-(about 1 GB), and the cabal store with the built dependencies (under 100 MB).
+(about 500 MB), and the cabal store with the built dependencies (under 100 MB).
 Without them, a build takes a few minutes.
 
 A pull request's run keeps the site it built, and a record that the checks passed,

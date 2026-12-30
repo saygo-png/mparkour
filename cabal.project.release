@@ -19,3 +19,9 @@ optimization: 2
 package *
   optimization: 2
   ghc-options: -fexpose-all-unfoldings -fspecialise-aggressively -fno-full-laziness
+
+-- Nothing loads the game while it compiles (it has no Template Haskell), so it
+-- needs no second, dynamic compilation. No docs either.
+package mparkour
+  shared: False
+documentation: False

@@ -13,14 +13,16 @@
   wasi-sdk = callPackage "${ghc-wasm-meta}/pkgs/wasi-sdk.nix" {};
   ghc =
     (callPackage "${ghc-wasm-meta}/pkgs/wasm32-wasi-ghc.nix" {flavour = ghcVersion;}).overrideAttrs (old: {
-      # Half of the 4 GB install is docs and profiling libraries, which nothing
-      # here uses (no profiling builds, see below). Dropping them halves the Nix
-      # store CI restores.
+      # Most of the 4 GB install is docs, profiling libraries, and the libraries of
+      # the compiler, of Haddock and of Cabal, which nothing here uses (no profiling
+      # builds, see below). Without them, CI restores its Nix store in half the time.
       postInstall =
         (old.postInstall or "")
         + ''
           rm -r "$out/doc"
-          find "$out/lib" \( -name '*_p.a' -o -name '*.p_hi' \) -delete
+          find "$out/lib" \( -name '*_p.a' -o -name '*_p-ghc*.so' -o -name '*.p_hi' -o -name '*.p_dyn_hi' \) -delete
+          find "$out/lib" -mindepth 1 \( -name 'libHSghc-${ghcVersion}*' -o -name 'libHSCabal-*' -o -name 'libHShaddock-*' \) -delete
+          rm -r "$out"/lib/*/{ghc-${ghcVersion},Cabal-,haddock-}*-inplace
         '';
     })
     // {
