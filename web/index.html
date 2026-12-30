@@ -115,9 +115,7 @@
       .start:is(:hover, :focus-visible) canvas { filter: brightness(1.2); }
       .spinner { place-self: center; width: 24px; height: 40px; background: var(--yellow); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); animation: spin 1s linear infinite; }
       @keyframes spin { to { transform: rotate(1turn); } }
-      /* While the game downloads: until the page has another div, the game's. */
-      body > .spinner { position: fixed; inset: 0; margin: auto; }
-      body > .spinner:not(:only-of-type), .drawn + .spinner { display: none; }
+      .drawn + .spinner { display: none; }
       .completed { color: var(--green); }
       .details, .about { display: grid; gap: 1rem; }
       .details { order: 1; width: 22rem; position: sticky; top: 0; }
@@ -159,7 +157,6 @@
     </style>
   </head>
   <body>
-    <div class="spinner"></div>
     <script type="module">
       // app/Three.hs (the game's three.js types) uses the global THREE.
       import * as THREE from "three";
