@@ -309,7 +309,7 @@ multiplayer put =
   div_
     []
     [ put "name" (.options.playerName) $ \name ->
-        row "Your name" [input_ [type_ "text", maxlength_ "16", value_ (ms name), onChange (\typed -> setOption (\o -> o{playerName = fromMisoString typed}))]]
+        row "Your name" [input_ [type_ "text", maxlength_ (ms maxNameLength), value_ (ms name), onChange (\typed -> setOption (\o -> o{playerName = fromMisoString typed}))]]
     , put "room" (\m -> (\r -> (r.link, r.copied, friendsOf m)) <$> m.room) $ \case
         Nothing -> div_ [] [row "Play with friends" [button "" (EnterRoom True) "Make a room"], box "danger" [text "Everyone in a room can find out the others' IP addresses."]]
         Just (link, copied, friends) ->

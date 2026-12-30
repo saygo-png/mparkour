@@ -71,7 +71,7 @@ your colorschemes.
 | `app/Main.hs` | The miso app: the frame loop, and every effect of a change to the model (sound, storage, bindings). |
 | `app/Model.hs` | The game around the sim as pure functions: the run clock, the menu's page, the options, loading a course. |
 | `app/View.hs` | The HUD, the menu and the touch buttons. |
-| `app/Net.hs` | Rooms: what the players send each other. Also how a run is saved. |
+| `app/Net.hs` | Rooms: what the players send each other. |
 | `app/Input.hs` | Browser input as timestamped events: keys, mouse buttons, pointer-lock mouse look. |
 | `app/Sound.hs` | Sound effects with WebAudio, from samples and oscillators. |
 | `app/Storage.hs` | The options in one table: how each is saved, set, reset and shown. What the browser remembers. |

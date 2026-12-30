@@ -4,8 +4,12 @@
 module Storage where
 
 import Control.Monad (foldM)
+import Data.Foldable (toList)
+import Data.List (scanl')
+import Data.Sequence qualified as Seq
 import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
 import Mparkour.Bindings (Bindings, defaultBindings, fromSaved, toSave)
+import Mparkour.Ghosts (Log (..), tickFromText, tickToText)
 import Mparkour.Procedural (Recipe, defaultRecipe)
 import Mparkour.Scheme (Scheme, builtIn, defaultScheme)
 import Web
@@ -26,7 +30,7 @@ data Options = Options
   -- ^ A GA press starts it and the next one cancels it, instead of holding.
   , bindings :: Bindings
   , playerName :: String
-  -- ^ For the others in a room.
+  -- ^ For the others in a room, at most 'maxNameLength' long.
   , recipe :: Recipe
   -- ^ For procedural maps.
   , scheme :: String
@@ -34,6 +38,9 @@ data Options = Options
   , ownSchemes :: [(String, Scheme)]
   }
   deriving stock (Eq)
+
+maxNameLength :: Int
+maxNameLength = 16
 
 -- | '==', but at once for what wasn't touched: that is the same object in memory. Comparing
 -- all the bindings and colours in every frame takes longer than a tick of the sim.
@@ -139,6 +146,16 @@ loadText k = (fromJSValUnchecked =<< call (jsg "localStorage") "getItem" ["mpark
 
 saveText :: MisoString -> MisoString -> IO ()
 saveText k text = call_ (jsg "localStorage") "setItem" ("mparkour." <> k, text) `orElse` pure ()
+
+-- | A run to save: its start, and a line for each tick. Each step of the work adds a line, and the last one has all.
+runToText :: Log -> [MisoString]
+runToText run = scanl' (\text inputs -> text <> "\n" <> ms (tickToText inputs)) (ms (show run.start)) (toList run.inputs)
+
+-- | A saved run. Its ticks are only read when they are played, as all of them take long.
+runFromText :: MisoString -> Maybe Log
+runFromText text = do
+  (start, ticks) <- uncons (lines (fromMisoString text))
+  (`Log` Seq.fromList (map tickFromText ticks)) <$> readMaybe start
 
 -- | Whether what is saved is there afterwards.
 works :: IO Bool
