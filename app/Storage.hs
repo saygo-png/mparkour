@@ -6,7 +6,6 @@ module Storage where
 import Control.Monad (foldM)
 import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
 import Mparkour.Bindings (Bindings, defaultBindings, fromSaved, toSave)
-import Mparkour.Level (GaCurve, defaultGaCurve)
 import Mparkour.Procedural (Recipe, defaultRecipe)
 import Mparkour.Scheme (Scheme, builtIn, defaultScheme)
 import Web
@@ -24,7 +23,6 @@ data Options = Options
   , toggleGa :: Bool
   -- ^ A GA press starts it and the next one cancels it, instead of holding.
   , bindings :: Bindings
-  , curve :: GaCurve
   , playerName :: String
   -- ^ For the others in a room.
   , recipe :: Recipe
@@ -52,7 +50,6 @@ defaultOptions phone =
     , showWays = False
     , toggleGa = phone
     , bindings = defaultBindings
-    , curve = defaultGaCurve
     , playerName = "Player"
     , recipe = defaultRecipe
     , scheme = defaultScheme
@@ -82,19 +79,18 @@ settingsOptions =
   , Option "volume" (.volume) (\volume o -> o{volume}) (Slider "Volume" (0, 100) 5)
   , switch "frames" "Show frame timing" (.showFrames) (\showFrames o -> o{showFrames})
   , switch "rain" "Rain" (.rain) (\rain o -> o{rain})
-  , switch "ways" "Show the fastest way" (.showWays) (\showWays o -> o{showWays})
   , Option "scheme" (.scheme) (\scheme o -> o{scheme}) Special
-  , Option "curve" (.curve) (\curve o -> o{curve, fov = o.fov}) Special
   ]
 controlsOptions =
-  [ Option "sensitivity" (.sensitivity) (\sensitivity o -> o{sensitivity, fov = o.fov}) (Slider "Mouse sensitivity" (0.5, 6) 0.1)
+  [ Option "sensitivity" (.sensitivity) (\sensitivity o -> o{sensitivity}) (Slider "Mouse sensitivity" (0.5, 6) 0.1)
   , switch "toggle-ga" "Toggle GA" (.toggleGa) (\toggleGa o -> o{toggleGa})
   , Option "keys" (toSave . (.bindings)) (\keys o -> o{bindings = fromSaved keys}) Special
   ]
 allOptions =
   settingsOptions
     ++ controlsOptions
-    ++ [ Option "own-schemes" (.ownSchemes) (\ownSchemes o -> o{ownSchemes}) Special
+    ++ [ Option "ways" (fromEnum . (.showWays)) (\on o -> o{showWays = on /= 0}) Special
+       , Option "own-schemes" (.ownSchemes) (\ownSchemes o -> o{ownSchemes}) Special
        , Option "recipe" (.recipe) (\recipe o -> o{recipe}) Special
        , Option "name" (.playerName) (\playerName o -> o{playerName}) Special
        ]
@@ -110,15 +106,18 @@ reset these defaults now = foldl' (\o (Option _ value set _) -> set (value defau
 loadOptions :: Options -> IO Options
 loadOptions defaults = foldM (\o (Option k _ set _) -> maybe o (`set` o) <$> load k) defaults (older ++ allOptions)
   where
-    -- What saves can have instead, for two options each.
+    -- What saves can have instead.
     older =
-      [ Option "settings" (\o -> Settings o.sensitivity o.curve) (\(Settings sensitivity curve) o -> o{sensitivity, curve, fov = o.fov}) Special
+      [ Option "settings" (Settings . (.sensitivity)) (\(Settings sensitivity) o -> o{sensitivity}) Special
       , Option "schemes" (\o -> (o.scheme, o.ownSchemes)) (\(scheme, ownSchemes) o -> o{scheme, ownSchemes}) Special
       ]
 
--- | Shares its names with 'Options', so updates of those there also name another field.
-data Settings = Settings {sensitivity :: Double, curve :: GaCurve}
-  deriving stock (Eq, Show, Read)
+-- | The mouse sensitivity, saved with what isn't read any more.
+newtype Settings = Settings Double
+  deriving stock (Eq, Show)
+
+instance Read Settings where
+  readsPrec _ s = [(Settings x, "") | Just rest <- [stripPrefix "Settings {sensitivity = " s], (x, _) <- reads rest]
 
 saveOptions :: Options -> IO ()
 saveOptions o = forM_ allOptions $ \(Option k value _ _) -> save k (value o)

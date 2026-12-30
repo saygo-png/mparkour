@@ -751,10 +751,10 @@ proceduralTests =
       forM_ (zip [0 ..] (reverse whole.made)) $ \(n, stage) ->
         assertBool (show n <> ": " <> describe stage.route.way) (stage.route.way.after `elem` launches whole.soFar.level n stage)
   | recipe <- [defaultRecipe, defaultRecipe{mapNumber = 2, easiest = 10, hardest = 25}, defaultRecipe{mapNumber = 3, turns = 2, obstacles = 2}, endlessRecipe 4]
-  , whole <- take 1 (filter playable (buildMap defaultGaCurve recipe))
+  , whole <- take 1 (filter playable (buildMap recipe))
   ]
     ++ [ testCase "infinite mode starts out into the fog, and what it adds later is out of sight" $ do
-           let course = [m.soFar.level.checkpoints | m <- buildMap defaultGaCurve (endlessRecipe 1), playable m, m.steps == 0]
+           let course = [m.soFar.level.checkpoints | m <- buildMap (endlessRecipe 1), playable m, m.steps == 0]
                far a b = norm ((.cpCentre) b - a.cpCentre)
            assertBool "into the fog" (all (> fogFar) [far a b | first <- take 1 course, a <- take 1 first, b <- take 1 (reverse first)])
            assertBool "out of sight" (all (> outOfSight) [far a b | longer <- take 1 (filter ((> lead + 3) . length) course), (a, b) <- zip longer (drop lead longer)])
@@ -771,7 +771,7 @@ proceduralTests =
              @?= []
        , testCase "maps are varied, with short sections that go up and down, and few under a roof" $
            forM_ [5, 10, 20] $ \n -> do
-             let sections = catMaybes (sectionsOf defaultGaCurve defaultRecipe{sections = 7, easiest = n, hardest = n})
+             let sections = catMaybes (sectionsOf defaultRecipe{sections = 7, easiest = n, hardest = n})
                  techs s = takeWhile (/= ',') (filter (`notElem` ("-°" <> ['0' .. '9'])) (describe s.route.way))
                  -- Whether there is something close above the player for most of a flight.
                  roofed s = length (filter under flight) * 2 > length flight
@@ -787,7 +787,7 @@ proceduralTests =
        , testCase "the ways only need what is allowed" $
            [ describe s.route.way
            | (tech, other) <- [(Slingshot, "SJ"), (SuperJump, "sling"), (CancelGa, "sling")]
-           , Just s <- sectionsOf defaultGaCurve defaultRecipe{sections = 3, allowed = Set.singleton tech}
+           , Just s <- sectionsOf defaultRecipe{sections = 3, allowed = Set.singleton tech}
            , any (`isInfixOf` describe s.route.way) [other, "crouch", "bhop"]
            ]
              @?= []
@@ -808,7 +808,7 @@ proceduralTests =
 sectionsFrom :: Int -> Double -> Double -> [(Level, Procedural.Stage)]
 sectionsFrom sections easiest hardest =
   [ (level{crystals = [Crystal stage.crystal (Turn 0 0)], checkpoints = [stage.from, stage.to]}, stage)
-  | m <- buildMap defaultGaCurve defaultRecipe{sections, easiest, hardest}
+  | m <- buildMap defaultRecipe{sections, easiest, hardest}
   , m.steps == 0
   , let level = m.soFar.level
   , stage : _ <- [m.made]

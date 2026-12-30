@@ -27,10 +27,10 @@ data Making = Making
   }
 
 -- | The map of a recipe: what there is of it after each step of work, and in the end all of it.
-buildMap :: GaCurve -> Recipe -> [Making]
-buildMap curve recipe = scanl' (\m -> maybe m{steps = m.steps + 1} (`add` m)) opening (sectionsOf curve recipe)
+buildMap :: Recipe -> [Making]
+buildMap recipe = scanl' (\m -> maybe m{steps = m.steps + 1} (`add` m)) opening (sectionsOf recipe)
   where
-    opening = Making{plan = recipe, soFar = begun (startOf (siteAt curve recipe [] 1)) emptyLevel{levelName = "Procedural map", gaCurve = curve}, made = [], steps = 0}
+    opening = Making{plan = recipe, soFar = begun (startOf (siteAt recipe [] 1)) emptyLevel{levelName = "Procedural map"}, made = [], steps = 0}
     add s m = m{soFar = extended (s.platform ++ s.blocks) s.red s.crystal s.to m.soFar, made = s : m.made, steps = 0}
 
 -- | An infinite course is made so many sections ahead of the players.
@@ -54,16 +54,16 @@ portionOf m = min 1 (partOf m + tried / (tried + 200) / fromIntegral (if endless
     tried = fromIntegral m.steps
 
 -- | Where the section with a number goes, after those before it.
-siteAt :: GaCurve -> Recipe -> [Stage] -> Int -> Site
-siteAt curve recipe before n = Site{curve, recipe, h = hardnessIn recipe (lerp recipe.easiest recipe.hardest done), beyond = 1, before = take 4 before}
+siteAt :: Recipe -> [Stage] -> Int -> Site
+siteAt recipe before n = Site{recipe, h = hardnessIn recipe (lerp recipe.easiest recipe.hardest done), beyond = 1, before = take 4 before}
   where
     done
       | endless recipe = 1 - exp (-(fromIntegral (n - 1) / 15))
       | otherwise = fromIntegral (n - 1) / fromIntegral (max 1 (recipe.sections - 1))
 
 -- | The sections of a map, with a 'Nothing' for each step of work before each.
-sectionsOf :: GaCurve -> Recipe -> [Maybe Stage]
-sectionsOf curve recipe = go gen [] 1
+sectionsOf :: Recipe -> [Maybe Stage]
+sectionsOf recipe = go gen [] 1
   where
     (shuffle, gen) = splitGen (mkStdGen recipe.mapNumber)
     -- The kinds are dealt like cards. A map has a tight roof only now and then.
@@ -79,7 +79,7 @@ sectionsOf curve recipe = go gen [] 1
           [] -> []
         (now, later) = splitGen gen'
         (looks, tries) = splitGen now
-        site = siteAt curve recipe before n
+        site = siteAt recipe before n
         -- Sections in a row are of different kinds, if they can be. After many tries it is the next one's turn.
         kinds = concatMap (replicate 8) . again $ case filter (`notElem` map (.kind) (take 1 before)) fitting of
           [] -> take 1 fitting

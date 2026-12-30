@@ -42,13 +42,6 @@ addUses k = \case
   Uses n -> Uses (n + k)
   Unlimited -> Unlimited
 
--- | The shape of the GA flight (6.1). Part of the level so the tuning panel can change it live.
-data GaCurve = GaCurve {gcSpeed :: Double, gcAccel :: Double, gcEase :: Double, gcRelease :: Double}
-  deriving stock (Show, Read, Eq)
-
-defaultGaCurve :: GaCurve
-defaultGaCurve = GaCurve gaSpeed gaAccel gaEase gaRelease
-
 data OrbKind
   = -- | Gives a GA back and resets the cooldown.
     Refresh
@@ -73,12 +66,11 @@ data Level = Level
   , checkpoints :: [Checkpoint]
   , orbs :: [Orb]
   , killZones :: [Poly]
-  , gaCurve :: GaCurve
   }
 
 -- | One with nothing in it.
 emptyLevel :: Level
-emptyLevel = Level{levelName = "", description = "", difficulty = Nothing, solids = [], crystals = [], checkpoints = [], orbs = [], killZones = [], gaCurve = defaultGaCurve}
+emptyLevel = Level{levelName = "", description = "", difficulty = Nothing, solids = [], crystals = [], checkpoints = [], orbs = [], killZones = []}
 
 -- | The Mercy parkour community's scale (https://mercyparkour.codes/extras).
 data Difficulty

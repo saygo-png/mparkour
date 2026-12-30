@@ -50,8 +50,7 @@ data Stage = Stage
 
 -- | Where the next section goes.
 data Site = Site
-  { curve :: GaCurve
-  , recipe :: Recipe
+  { recipe :: Recipe
   , h :: Double
   -- ^ How hard it is.
   , beyond :: Int
@@ -163,7 +162,6 @@ levelWith pull red solids to =
     , killZones = red <> concatMap (.red) pull.site.before
     , crystals = [Crystal pull.target (Turn 0 0)]
     , checkpoints = startOf pull.site : maybeToList to
-    , gaCurve = pull.site.curve
     }
 
 -- | A GA past some more solids and red.

@@ -113,7 +113,7 @@ tickPlayer level events start =
     -- 3. GA and the beam.
     aimed = updateGa level (updateBeam level controlled)
     -- 4-5, 8. Acceleration, gravity, glide, friction.
-    accelerated = integrate level aimed
+    accelerated = integrate aimed
     -- 6, 9. Move and collide, and triggers.
     (moved, died) = moveAndCollide level accelerated
     -- 7. Landing jump.
@@ -207,14 +207,13 @@ fly level g p
                 }
         }
   where
-    c = level.gaCurve
     left = g.gaStop - centre p
     dir = normOr g.gaDir left
     unseen = if lineOfSight level (eyePos p) g.gaGoal then 0 else g.gaUnseen + tickDt
-    easing = (c.gcSpeed - c.gcRelease) / c.gcEase
+    easing = (gaSpeed - gaRelease) / gaEase
     pull
       | not (pulling g) = 0
-      | otherwise = lerp (arrivalSpeed c.gcRelease (norm g.gaVel *^ dir)) c.gcSpeed (min 1 (norm left / easing))
+      | otherwise = lerp (arrivalSpeed (norm g.gaVel *^ dir)) gaSpeed (min 1 (norm left / easing))
     -- It has arrived once its flight, without the motion it carries along, is past the stop,
     -- or as close to it as solids let the player get.
     coast = not (pulling g) || (g.gaPull > 0 && (past || stalled))
@@ -222,14 +221,14 @@ fly level g p
     stalled = norm left < gaStallRange && g.gaTime > gaBlend && dot p.vel g.gaDir < gaStall
 
 -- | The part of a velocity that GA lets the player keep when it arrives (6.1).
-arriving :: Double -> Vec -> Vec
-arriving top v = withY (clampTo gaReleaseSteep v.y) (min 1 (top / max 1e-9 (norm h)) *^ h)
+arriving :: Vec -> Vec
+arriving v = withY (clampTo gaReleaseSteep v.y) (min 1 (gaRelease / max 1e-9 (norm h)) *^ h)
   where
     h = horizontal v
 
 -- | The speed that GA slows down to on its way, for its velocity.
-arrivalSpeed :: Double -> Vec -> Double
-arrivalSpeed top = min (top + gaReleaseBonus) . norm . arriving top
+arrivalSpeed :: Vec -> Double
+arrivalSpeed = min (gaRelease + gaReleaseBonus) . norm . arriving
 
 startGa :: Vec -> PlayerState -> PlayerState
 startGa crystal p =
@@ -272,22 +271,22 @@ approach v target maxDelta
     m = norm d
 
 -- | The velocity for this tick, from GA, the keys, gravity and friction.
-integrate :: Level -> PlayerState -> PlayerState
-integrate level p
+integrate :: PlayerState -> PlayerState
+integrate p
   -- A launch starts at its full speed.
   | p.boost >= boostTime = p
-  | Just g <- p.ga, pulling g = let v = pulledVelocity level.gaCurve g in p{vel = v, ga = Just g{gaVel = v}}
-  | Just g <- p.ga, g.gaPull > 0 = p{vel = arriving level.gaCurve.gcRelease p.vel}
+  | Just g <- p.ga, pulling g = let v = pulledVelocity g in p{vel = v, ga = Just g{gaVel = v}}
+  | Just g <- p.ga, g.gaPull > 0 = p{vel = arriving p.vel}
   -- Once GA no longer pulls, the player runs or falls like at any other time (6.1).
   | p.grounded = p{vel = groundVelocity p}
   | otherwise = p{vel = airVelocity p}
 
 -- | GA gets up to speed along the flight, while the velocity to the side fades out.
-pulledVelocity :: GaCurve -> Ga -> Vec
-pulledVelocity curve g = speed *^ g.gaDir + fading *^ (g.gaVel - along *^ g.gaDir)
+pulledVelocity :: Ga -> Vec
+pulledVelocity g = speed *^ g.gaDir + fading *^ (g.gaVel - along *^ g.gaDir)
   where
     along = dot g.gaVel g.gaDir
-    speed = along + clampTo (curve.gcAccel * tickDt) (g.gaPull - along)
+    speed = along + clampTo (gaAccel * tickDt) (g.gaPull - along)
     fading = max 0 (1 - tickDt / max tickDt (gaBlend + tickDt - g.gaTime))
 
 -- | On the ground: friction, then the keys.
