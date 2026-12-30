@@ -463,7 +463,6 @@ Still open:
   its Details button picks. Hovering over a run in the graph shows its time and date. [USER]
   An upright phone shows only the maps, and Details puts these in place of the map's picture.
   All this shows with the menu, and the logo's diamond turns in place of a preview until it is drawn. [USER]
-  It also turns while the game downloads, and while a map is made. [USER]
   The difficulties are those of https://mercyparkour.codes/extras.
 - Racing the best run: a ghost as in section 12 plays the inputs of the player's best run on the map. It keeps to the
   run's timer: it starts again when the timer does, and waits while a run is paused by a skip. It is optional. [USER]

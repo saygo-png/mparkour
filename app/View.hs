@@ -225,7 +225,7 @@ hud h =
          ]
       ++ [touchButtons | h.touch]
       ++ [button "invitation" (Play id) "Click to play" | h.invited]
-      ++ [ box "loading" [spinner, div_ [] [text ("Making the map: " <> made <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []], button "" (Change (\m -> m{making = Nothing})) "Cancel"]
+      ++ [ box "loading" [div_ [] [text ("Making the map: " <> made <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []], button "" (Change (\m -> m{making = Nothing})) "Cancel"]
          | Just (made, done) <- [h.loading]
          ]
   where
@@ -337,17 +337,13 @@ mapSelection put =
 previewId :: MisoString -> MisoString
 previewId = ("preview " <>)
 
--- | The logo's diamond, for as long as something loads.
-spinner :: View c () m Msg
-spinner = box "spinner" []
-
 mapTile :: Maybe MisoString -> Maybe MisoString -> GameMap -> View c () m Msg
 mapTile asked selected g =
   -- With a key, so that a preview stays with its map.
   div_ [class_ "map", Miso.key_ g.file] $
     [ button_
         [class_ "start", onClick (Play (playMap g.file))]
-        [box "preview" [canvas_ [id_ (previewId g.file), width_ (ms (fst previewSize)), height_ (ms (snd previewSize))] [], spinner], h2_ [] [text (ms g.about.levelName)], difficultyLine g]
+        [box "preview" [canvas_ [id_ (previewId g.file), width_ (ms (fst previewSize)), height_ (ms (snd previewSize))] [], box "spinner" []], h2_ [] [text (ms g.about.levelName)], difficultyLine g]
     ]
       ++ concat [[box "about" (aboutMap g), button "info close" (open (Maps Nothing)) "Close"] | asked == Just g.file]
       ++ [button (if selected == Just g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"]
