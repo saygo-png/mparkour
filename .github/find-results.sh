@@ -31,16 +31,20 @@ echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
 
 if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
   for key in "$@"; do
-    found=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/caches" \
-      -f key="$key" -f ref="$GITHUB_REF" --jq '.total_count')
-    if [ "$found" = 0 ]; then
-      echo "No cache $key"
-      echo "stale=true" >> "$GITHUB_OUTPUT"
-    fi
+    # In the background, as each takes about a second.
+    {
+      found=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/caches" \
+        -f key="$key" -f ref="$GITHUB_REF" --jq '.total_count')
+      if [ "$found" = 0 ]; then
+        echo "No cache $key"
+        echo "stale=true" >> "$GITHUB_OUTPUT"
+      fi
+    } &
   done
 fi
 
 if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+  wait
   exit
 fi
 
@@ -52,4 +56,5 @@ if [ -n "$run" ]; then
   printf 'run=%s\nid=%s\n' "$run" "$id" >> "$GITHUB_OUTPUT"
   echo "Same files as in [an earlier run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run): using its results." >> "$GITHUB_STEP_SUMMARY"
 fi
+wait
 echo "$artifact: ${run:-not found}"
