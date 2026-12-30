@@ -13,12 +13,6 @@ type = "Exclude"
 id = "STAN-0302"
 directory = "app/"
 
-# The C search only reads its arguments, so calls to it are pure.
-[[check]]
-type = "Exclude"
-id = "STAN-0212"
-file = "src/Mparkour/Steer.hs"
-
 # In the tests a partial function failing is a failed test.
 [[check]]
 type = "Exclude"

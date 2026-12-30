@@ -2,7 +2,8 @@
 module Main (main) where
 
 import CourseRuns (sectionRuns)
-import Data.List (group, isInfixOf)
+import Data.Ix (range)
+import Data.List (group, isInfixOf, nub)
 import Data.Maybe (fromJust)
 import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
@@ -16,8 +17,7 @@ import Mparkour.Procedural hiding (Stage (..), steps)
 import Mparkour.Procedural qualified as Procedural
 import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim hiding (pulling)
-import Mparkour.Steer
-import Mparkour.Track (Obstacle (..), Track (..), cuboid, orbTo, outOfSight)
+import Mparkour.Track (Obstacle (..), Track (..), crystalsOf, cuboid, outOfSight)
 import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
 import System.Directory (listDirectory)
@@ -791,25 +791,27 @@ proceduralTests =
        , testGroup "a launch works for no longer than the menu says" . eachOf [10, 25] $ \n ->
            forM_ (sectionsFrom 3 n n) $ \(level, stage) ->
              assertBool (describe stage.route.way) (fromIntegral (length (launches level 0 stage)) * tickMs <= fst (marginsOf defaultRecipe n))
-       , testGroup "the search misses no superjump of a player who steers at random" . eachOf [8, 20] $ \n ->
-           [ (describe stage.route.way, tick)
-           | (level, stage) <- sectionsFrom 3 n n
-           , (tick, p) <- drop 40 (pulledBy level 0 stage)
-           , not (superjumpWorks (launchesFor Room{window = 1, aim = 1}) level stage.route.way.start tick)
-           , any (maybe False (unlifted stage) . arrives . (\(yaw, forward, end) -> playedKeys level yaw 0 (launchKeys (Superjump forward) <> [(end, Release Jump)]) p)) (steering stage tick)
-           ]
-             @?= []
+       , testGroup "hard maps use many different jumps" . eachOf [1 .. 4] $ \mapNumber -> do
+           let tricks = map (.trick) (catMaybes (sectionsOf defaultRecipe{sections = 10, easiest = 15, hardest = 25, mapNumber}))
+           assertBool (unlines (map show tricks)) (length (nub tricks) >= 7 && all ((== 1) . length) (group tricks))
+       , testCase "in hard maps, no other GA gets the orb that is on GA" $
+           forM_ (sectionsFrom 8 18 22) $ \(level, stage) ->
+             assertEqual (describe stage.route.way) [] $
+               [ start
+               | not (leaps stage.route.way.start)
+               , start <- [Mparkour.Ways.plain, crouchGa, reverseCrouchGa]
+               , start /= stage.route.way.start
+               , -- They may touch it when the red bar at it gets them.
+               not (null (drop 10 (dropWhile (null . (.collected)) (gaFrom level (standingAt level 0) start))))
+               ]
        , testGroup "maps are varied, with short sections that go up and down, and few under a roof" . eachOf [5, 20] $ \n -> do
            let sections = catMaybes (sectionsOf defaultRecipe{sections = 7, easiest = n, hardest = n})
-               techs s = takeWhile (/= ',') (filter (`notElem` ("-°" <> ['0' .. '9'])) (describe s.route.way))
                -- Whether there is something close above the player for most of a flight.
                roofed s = length (filter under flight) * 2 > length flight
                  where
                    flight = concat (drop 1 s.route.trail)
-                   under p = any (\o -> or [distanceTo o.poly (p + V3 0 y 0) <= 0 | y <- [standHeight, standHeight + 0.5 .. standHeight + 4]]) s.blocks
-               said = unlines (map (\s -> show s.kind <> ": " <> describe s.route.way) sections)
-           assertBool said (Set.size (Set.fromList (map (show . (.kind)) sections)) >= 3)
-           assertBool said (Set.size (Set.fromList (map techs sections)) >= 2)
+                   under p = any (\poly -> or [distanceTo poly (p + V3 0 y 0) <= 0 | y <- [standHeight, standHeight + 0.5 .. standHeight + 4]]) (map (.poly) s.blocks <> s.red)
+               said = unlines (map (describe . (.route.way)) sections)
            assertBool ("roofs: " <> said) (length (filter roofed sections) * 2 < length sections)
            assertBool "up and down" (length (filter (\s -> s.to.cpCentre.y > s.from.cpCentre.y + 1) sections) <= 4)
            assertBool "short" (all (\s -> s.route.seconds - tickDt * fromIntegral (begins s.route.way.start) < 2.8) sections)
@@ -821,6 +823,8 @@ proceduralTests =
                | (tick, p) <- pulledBy level 0 stage
                , any (\(yaw, forward, end) -> isJust (arrives (playedKeys level yaw (pitchOf way.move) (launchKeys way.move <> [(0, Press Forward), (forward, Release Forward), (end, Release Jump)]) p{bhopStored = False}))) (steering stage tick)
                ]
+       , testGroup "a map can be made whatever is allowed" . eachOf (Set.empty : map Set.singleton (range (minBound, maxBound))) $ \allowed ->
+           length (catMaybes (sectionsOf defaultRecipe{sections = 8, easiest = 10, allowed})) @?= 8
        , testGroup "the ways only need what is allowed" . eachOf [(Slingshot, "SJ"), (SuperJump, "sling"), (CancelGa, "sling")] $ \(tech, other) ->
            [ describe s.route.way
            | Just s <- sectionsOf defaultRecipe{sections = 3, allowed = Set.singleton tech}
@@ -831,8 +835,6 @@ proceduralTests =
   where
     -- The ticks at which the launch of a section's way works.
     launches level n stage = [tick | (tick, p) <- pulledBy level n stage, isJust (arrives (flownOn level stage.route.way p))]
-    -- The search doesn't know that the edge of an obstacle can push a player up, only that of the checkpoint.
-    unlifted stage flight = and [q.vel.y <= p.vel.y + 0.1 | (p, q) <- zip (drop 2 flight) (drop 3 flight), norm (horizontal (q.pos - stage.to.cpCentre)) > stage.to.cpRadius + 1]
     pulledBy level n stage = zip [1 :: Int ..] (gaFrom level (standingAt level n) stage.route.way.start)
     steering stage tick = take 40 [(atan2 (-to.x) (-to.z) + turn, 1 + floor (60 * forward), floor (200 * end)) | (turn, forward, end) <- zip3 (numbers (-0.5, 0.5) 1) (numbers (0, 1 :: Double) 2) (numbers (0, 1 :: Double) 3)]
       where
@@ -846,7 +848,7 @@ sectionsFrom sections easiest hardest = sectionsMade defaultRecipe{sections, eas
 
 sectionsMade :: Recipe -> [(Level, Procedural.Stage)]
 sectionsMade recipe =
-  [ (level{crystals = [Crystal stage.crystal (Turn 0 0)], checkpoints = [stage.from, stage.to], orbs = map (orbTo 1) stage.orbs}, stage)
+  [ (level{crystals = crystalsOf 0 stage.crystals, checkpoints = [stage.from, stage.to], orbs = map ($ 0) stage.orbs}, stage)
   | m <- buildMap recipe
   , m.steps == 0
   , let level = m.soFar.level
@@ -855,7 +857,7 @@ sectionsMade recipe =
 
 -- | Hard sections in which the player jumps for an orb before GA, of the first map that has some.
 regaining :: [(Level, Procedural.Stage)]
-regaining = head (filter (not . null) [filter (\(_, s) -> leaps s.route.way.start) (sectionsMade defaultRecipe{sections = 12, easiest = 10, hardest = 10, mapNumber}) | mapNumber <- [1 ..]])
+regaining = concat (take 1 (filter (not . null) [filter (\(_, s) -> s.trick.opening == Regained) (sectionsMade defaultRecipe{sections = 12, easiest = 14, hardest = 14, mapNumber}) | mapNumber <- [1 .. 8]]))
 
 wayTests :: [TestTree]
 wayTests =
@@ -879,8 +881,8 @@ feedbackTests =
       assertBool "some fail" (not (null told))
       [t | t@(_, was, wanted) <- told, was /= Just wanted] @?= []
   | (name, needs, change, said) <-
-      [ ("an early launch", const True, \w -> fromLaunch w (later (-26)), (<> " 18 ms early") . named)
-      , ("a late launch", const True, \w -> fromLaunch w (later 26), (<> " 18 ms late") . named)
+      [ ("an early launch", const True, \w -> fromLaunch w (later (-26)), (<> " 18 ms early") . launchName)
+      , ("a late launch", const True, \w -> fromLaunch w (later 26), (<> " 18 ms late") . launchName)
       , ("no launch", const True, \w -> filter ((< launchTime w) . (.evTime)), ("No " <>) . techOf)
       , ("another launch", isSj, \w -> fromLaunch w (\e -> if e.evKind == Press Crouch then e{evKind = Press Jump} else e), const "Sling instead of SJ")
       , ("no forward", isSj, const (filter ((/= Press Forward) . (.evKind))), const "No forward")
@@ -890,9 +892,9 @@ feedbackTests =
   ]
     ++ [testCase "nothing is off" $ [describe w | (level, w) <- sections <> map (fmap (.route.way)) regaining, isJust (failure level w id)] @?= []]
   where
-    sections = [(level, s.route.way) | (level, s) <- sectionsFrom 5 17 20, s.route.way.start `elem` [Mparkour.Ways.plain, crouchGa]]
+    sections = [(level, s.route.way) | (level, s) <- sectionsFrom 8 17 20 <> sectionsMade defaultRecipe{sections = 2, easiest = 17, hardest = 17, allowed = Set.singleton SuperJump}, s.route.way.start `elem` [Mparkour.Ways.plain, crouchGa]]
     isSj w = techOf w == "SJ"
-    named w = if isSj w then "SJ" else "Sling"
+    launchName w = case techOf w of c : rest -> toUpper c : rest; [] -> []
     launchTime w = fromIntegral (begins w.start + w.after) * tickMs
     later by e = e{evTime = e.evTime + by}
     fromLaunch w f = map (\e -> if e.evTime > launchTime w then f e else e)

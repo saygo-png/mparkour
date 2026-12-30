@@ -73,15 +73,10 @@ marginsOf recipe difficulty = (fromIntegral (2 * tooFar 1 h - 1) * tickMs, 2 * (
 harder :: Double -> Double -> Double -> Double -> Double
 harder a b c h = if h < 1 then lerp a b h else lerp c b (0.5 ** (h - 1))
 
--- | In how many ticks the way of a section may work, and in how many a launch may for a player who steers. In
--- the end only the exact tick is good.
-tooEasy, steady :: Double -> Double
-tooEasy h = 2 + 16.8 * 0.41 ** h
-steady h = max 8 (24 * 0.3 ** (h - 1))
-
--- | By how many ticks a launch must be off to fail, with the time for it eased by a factor.
+-- | By how many ticks a launch must be off to fail, with the time for it eased by a factor. In the end only the
+-- exact tick is good.
 tooFar :: Double -> Double -> Int
-tooFar eased h = max 1 (round (eased * tooEasy h) `div` 2)
+tooFar eased h = max 1 (round (eased * (2 + 16.8 * 0.41 ** h)) `div` 2)
 
 -- | How far off the player may be with a launch that works, in ticks and in radians.
 slackAt :: Double -> Int

@@ -53,14 +53,14 @@ your colorschemes.
 | `src/Mparkour/Level.hs` | Level records: solids, crystals, checkpoints, orbs. |
 | `src/Mparkour/MapFile.hs` | Reads a TrenchBroom `.map` into a level. |
 | `src/Mparkour/Track.hs` | What procedural maps are built of: ground, platforms, obstacles, checkpoints. |
-| `src/Mparkour/Procedural.hs` | Procedural maps: deals the kinds of sections, and keeps those that have no easier way. |
+| `src/Mparkour/Procedural.hs` | Procedural maps: picks the techs of each section, and keeps those that have no easier way. |
 | `src/Mparkour/Recipe.hs` | The player's options for a procedural map, and what its difficulty means. |
 | `src/Mparkour/Section.hs` | Sections, each built around a random way through it: the obstacles, and whether other ways fail. |
 | `src/Mparkour/Pull.hs` | How a section starts: where it goes, its GA, and playing ways out of it. |
-| `src/Mparkour/Plan.hs` | The kinds of sections: each finds a way, and what makes it the only one. |
+| `src/Mparkour/Plan.hs` | A way out of a GA: the launch, a bhop, where it lands, and the gate across it. |
+| `src/Mparkour/Gate.hs` | Gates: a red bar with an orb in it, which only let a player through at the right height. |
 | `src/Mparkour/Scenery.hs` | Random obstacles around the flights through a section. |
 | `src/Mparkour/Ways.hs` | Ways to get from a checkpoint to the next, played in the sim, and the fastest ones it finds. |
-| `src/Mparkour/Steer.hs`, `cbits/steer.c` | The search for easy ways through a procedural section, for a player who steers. |
 | `web/maps/` | The courses, as TrenchBroom maps, which the map selection shows. The tests play `test-course.map` with the recorded runs in `test/CourseRuns.hs`. |
 | `editor/` | TrenchBroom's setup for the game: game config, entity definitions, textures. |
 | `src/Mparkour/Ghosts.hs` | A run as its inputs, and the ghosts that play one in the sim: the others in a room, and the best run. |
@@ -95,18 +95,13 @@ tick follows the tick order of `AGENTS.md` section 5. Techs (slingshot, superjum
 cancel GA slingshot, bunnyhop, propjump, ...) are not coded anywhere; they come
 out of those rules, and the tests check that they do.
 
-**Procedural maps** (`Mparkour.Procedural`) are made backwards. The generator plays a random way in the sim, puts the next
-checkpoint where that lands, and builds obstacles around the flight. It keeps the section if the way
-works with the margin that the difficulty asks for and not with more, and if no other launch is easier.
+**Procedural maps** (`Mparkour.Procedural`) are made backwards. The generator picks the techs of a section, plays a
+random way with them in the sim, puts the next checkpoint where that lands, and builds gates and obstacles around the
+flight. A gate (`Mparkour.Gate`) is a red bar with a required orb in it, so a player has to pass it at the right height,
+whatever they do. The generator keeps the section if the way works with the margin that the difficulty asks for and
+not with more, and if it finds no launch that is easier.
 A map is a lazy list of small steps of work, which a thread evaluates between the frames. Infinite mode is a map whose
 list has no end, so it goes on while someone plays, with the starts of the next courses in between.
-
-`easily` (`Mparkour.Steer`) looks for such launches, also for a player who steers in the air. How high a flight is
-doesn't depend on the steering. So `cbits/steer.c` keeps a bitmap of everywhere over the ground that the player can be,
-with a row of cells in a SIMD vector. Every four ticks it grows the area by what the player can move, and cuts out what
-is solid at that height. From the other end it works out from where a fall, a glide or a bhop still gets to the
-checkpoint, and keeps that for all launches. A launch may work where the two meet. The physics are tables that the sim fills, so
-it follows `Config.hs`.
 
 **Exact colliders.** Every solid is a convex polyhedron built from one record
 (a brush from the map: the space inside its planes). The physics uses its exact

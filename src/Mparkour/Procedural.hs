@@ -1,7 +1,6 @@
--- | Procedural maps: courses of random sections as the player wants them. Each section is of another
--- kind than the one before ("Mparkour.Section"). One is thrown away when its way allows more than it
--- should, or when a player who steers has an easier one ("Mparkour.Steer").
-module Mparkour.Procedural (module Mparkour.Recipe, module Mparkour.Procedural, Kind (..), Stage (..)) where
+-- | Procedural maps: courses of random sections as the player wants them. Each section needs other techs than those
+-- before ("Mparkour.Section").
+module Mparkour.Procedural (module Mparkour.Recipe, module Mparkour.Procedural, Trick (..), Opening (..), Exit (..), Stage (..)) where
 
 import Control.Monad.State.Strict (evalStateT)
 import Data.List (scanl')
@@ -10,7 +9,6 @@ import Mparkour.Prelude
 import Mparkour.Recipe
 import Mparkour.Scenery (splits)
 import Mparkour.Section
-import Mparkour.Steer
 import Mparkour.Track
 import Mparkour.Ways
 import System.Random (mkStdGen, randoms, splitGen)
@@ -31,7 +29,7 @@ buildMap :: Recipe -> [Making]
 buildMap recipe = scanl' (\m -> maybe m{steps = m.steps + 1} (`add` m)) opening (sectionsOf recipe)
   where
     opening = Making{plan = recipe, soFar = begun (startOf (siteAt recipe [] 1)) emptyLevel{levelName = "Procedural map"}, made = [], steps = 0}
-    add s m = m{soFar = extended (s.platform ++ s.blocks) s.red s.crystal s.orbs s.to m.soFar, made = s : m.made, steps = 0}
+    add s m = m{soFar = extended (s.platform ++ s.blocks) s.red s.crystals s.orbs s.to m.soFar, made = s : m.made, steps = 0}
 
 -- | An infinite course is made so many sections ahead of the players.
 lead :: Int
@@ -55,7 +53,7 @@ portionOf m = min 1 (partOf m + tried / (tried + 200) / fromIntegral (if endless
 
 -- | Where the section with a number goes, after those before it.
 siteAt :: Recipe -> [Stage] -> Int -> Site
-siteAt recipe before n = Site{recipe, h = hardnessIn recipe (lerp recipe.easiest recipe.hardest done), beyond = 1, before = take 4 before}
+siteAt recipe before n = Site{recipe, h = hardnessIn recipe (lerp recipe.easiest recipe.hardest done), eased = 1, before = take 4 before}
   where
     done
       | endless recipe = 1 - exp (-(fromIntegral (n - 1) / 15))
@@ -63,41 +61,30 @@ siteAt recipe before n = Site{recipe, h = hardnessIn recipe (lerp recipe.easiest
 
 -- | The sections of a map, with a 'Nothing' for each step of work before each.
 sectionsOf :: Recipe -> [Maybe Stage]
-sectionsOf recipe = go gen [] 1
+sectionsOf recipe = go (mkStdGen recipe.mapNumber) [] 1
   where
-    (shuffle, gen) = splitGen (mkStdGen recipe.mapNumber)
-    -- The kinds are dealt like cards. A map has a tight roof only now and then.
-    deck = again $ map snd (sortOn fst (zip (randoms shuffle :: [Double]) [Open, Open, Open, Fence, Ledge, Tower, Roof]))
-    again kinds = kinds <> again kinds
-    go gen' before n
+    go gen before n
       | n > recipe.sections = []
-      | otherwise = untilOne (concat (zipWith3 tried rooms (concatMap (replicate patient) (zip kinds themes)) (splits tries)))
+      | otherwise = untilOne (concatMap (maybe [Nothing] checked) (concat (zipWith tries [1 ..] (splits now))))
       where
         untilOne = \case
           Just s : _ -> Just s : go later (s : before) (n + 1)
           Nothing : more -> Nothing : untilOne more
           [] -> []
-        (now, later) = splitGen gen'
-        (looks, tries) = splitGen now
+        checked (stage, easier) = let (hard, easy) = break id easier in map (const Nothing) hard ++ [Just stage | null easy]
+        (now, later) = splitGen gen
         site = siteAt recipe before n
-        -- Sections in a row are of different kinds, if they can be. After many tries it is the next one's turn.
-        kinds = concatMap (replicate 8) . again $ case filter (`notElem` map (.kind) (take 1 before)) fitting of
-          [] -> take 1 fitting
-          others -> others
-        fitting = kindsAt site (take 7 (drop n deck))
-        themes = splits looks
-        -- Some recipes leave an easier way nearly everywhere, so it asks for less in time.
-        rooms = concat [replicate patience (tooFar e site.h, launchesFor Room{window = round (e * steady site.h), aim = max (2 * pi / 180) (aimAt site.h)}) | e <- iterate (* 1.15) 1]
-        patience = 3 + round (min 1 recipe.obstacles * harder 35 375 2000 site.h) :: Int
-        tried (beyond, launches) (kind, theme) try = case evalStateT (themeOf site kind) theme of
-          Nothing -> [Nothing]
-          Just drawn -> concatMap ((Nothing :) . maybe [] (checked launches)) (sectionsAt site{beyond} kind drawn try)
-    checked launches b
-      | launches.room.window > 34 = [Just b.stage]
-      | otherwise = map (const Nothing) hard ++ [Just b.stage | null easy]
-      where
-        (hard, easy) = break id (easily b.stage.route.way launches b.alone)
+        -- Those come first that are the least like the sections before.
+        tricks = sortOn (likeness before) (map snd (sortOn fst (zip (randoms later :: [Double]) (tricksAt site))))
+        -- Each round tries all tricks. Some recipes leave little that works, so then more time for a launch is fine.
+        tries turn gen' = zipWith (evalStateT . sectionAt site{eased = 1.1 ^ (turn `div` 4 :: Int)}) (concatMap (replicate patient) tricks) (splits gen')
 
--- | For how many tries a section keeps its theme.
+-- | How much a trick has in common with those of the sections before, the last ones above all.
+likeness :: [Stage] -> Trick -> Double
+likeness before trick = sum [0.7 ** n * shared old.trick | (n, old) <- zip [0 .. 12] before]
+  where
+    shared old = sum ([2 | old.exit == trick.exit] <> [2 | old.opening == trick.opening] <> [1 | old.bhops == trick.bhops] <> [5 | old == trick])
+
+-- | For how many tries in a row a section has the same trick.
 patient :: Int
-patient = 10
+patient = 15
