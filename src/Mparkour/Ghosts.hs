@@ -4,7 +4,6 @@ module Mparkour.Ghosts where
 
 import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
-import Data.Set qualified as Set
 import Mparkour.Level
 import Mparkour.Prelude
 import Mparkour.Procedural (Recipe)
@@ -28,10 +27,6 @@ data Log = Log
   -- ^ Those of each tick.
   }
   deriving stock (Eq)
-
--- | The start of a player's run, from what they do then. A GA key that is still held doesn't start one there.
-startOf :: Int -> Origin -> PlayerState -> Start
-startOf number origin p = Start{number, origin, yaw = p.yaw, pitch = p.pitch, held = Set.delete GA p.held}
 
 standing :: Level -> Start -> PlayerState
 standing level s = (newPlayer level){yaw = s.yaw, pitch = s.pitch, held = s.held}
@@ -61,11 +56,8 @@ hear :: String -> Maybe Start -> Seq [Event] -> Maybe Ghost -> Maybe Ghost
 hear name start inputs old = case (start, old) of
   (Nothing, Just g) -> Just g{heard = g.heard{inputs = g.heard.inputs <> inputs}}
   (Just s, Just g) | s == g.heard.start -> Just g{name, heard = g.heard{inputs}}
-  (Just s, _) -> Just (ghostOf name (Log s inputs))
+  (Just s, _) -> Just Ghost{name, heard = Log s inputs, played = 0, before = nowhere, now = nowhere, time = 0, bhop = Nothing}
   (Nothing, Nothing) -> Nothing
-
-ghostOf :: String -> Log -> Ghost
-ghostOf name heard = Ghost{name, heard, played = 0, before = nowhere, now = nowhere, time = 0, bhop = Nothing}
   where
     nowhere = newPlayer emptyLevel
 

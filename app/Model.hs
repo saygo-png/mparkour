@@ -184,7 +184,7 @@ initialModel phone options seed bestScore =
       , guide = Nothing
       , try = noTry
       , wrong = Nothing
-      , mine = Log (startOf 0 (FromFile "") p0) mempty
+      , mine = Log (Start 0 (FromFile "") 0 0 mempty) mempty
       , rival = Nothing
       , room = Nothing
       , lastScore = Nothing
@@ -217,14 +217,14 @@ restart m
 -- | Back to the start of the course. The clock, the look and what the player holds go on, but
 -- a GA key still held doesn't start one there.
 startOver :: Model -> Model
-startOver m = m{prev = p, cur = p, bhop = Nothing, try = noTry, wrong = Nothing, mine, rival = ghostOf "Best run" <$> ((.best) =<< Map.lookup m.mapName m.maps)}
+startOver m = m{prev = p, cur = p, bhop = Nothing, try = noTry, wrong = Nothing, mine, rival = (\run -> hear "Best run" (Just run.start) run.inputs Nothing) =<< (.best) =<< Map.lookup m.mapName m.maps}
   where
     p = standing m.course.level mine.start
     mine = newLog m m.cur
 
--- | A run that starts now, from what the player does.
+-- | A run that starts now, from what the player does. A GA key that is still held doesn't start one there.
 newLog :: Model -> PlayerState -> Log
-newLog m p = Log (startOf (m.mine.start.number + 1) m.course.origin p) mempty
+newLog m p = Log Start{number = m.mine.start.number + 1, origin = m.course.origin, yaw = p.yaw, pitch = p.pitch, held = Set.delete GA p.held} mempty
 
 -- | Changes the room, if there is one. At once, as it changes in every frame: a change left for later
 -- would keep the frame before it in memory.

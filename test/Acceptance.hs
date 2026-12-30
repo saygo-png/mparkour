@@ -881,9 +881,10 @@ ghostFollows course = forM_ [6, 300] $ \size -> do
 
 -- | It is where the run was after as many ticks, also when the timer goes back.
 ghostRaces :: Level -> Assertion
-ghostRaces course = zipWithM_ (@?=) (map (.now) (drop 1 (scanl (\g at -> race at course g) (ghostOf "" whole) times))) [snd (runsOf course !! ceiling at) | at <- times]
+ghostRaces course = zipWithM_ (@?=) (mapMaybe (fmap (.now)) (drop 1 (scanl (\g at -> race at course <$> g) ghost times))) [snd (runsOf course !! ceiling at) | at <- times]
   where
     (whole, _) = runsOf course !! 300
+    ghost = hear "" (Just whole.start) whole.inputs Nothing
     times = [0, 0.4 .. 100] <> [0.7, 1.2 .. 50]
 
 -- | A run and where it is, after each of its ticks.
