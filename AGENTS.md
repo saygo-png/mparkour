@@ -451,13 +451,12 @@ Still open:
 - Wand sway: the wand is heavy and held in a hand. It lags a little when the player speeds up, stops, lands or
   turns, and settles slowly without swinging.
 - Sounds, a serene soundscape: footsteps while walking on the ground, as gentle as a god walking on clouds
-  (soft breaths of air with a hint of the GA choir, without impact or bass, fairly quiet), a GA sound (a
-  choir), a pleasant glide sound (a looping choir that pauses between glides), checkpoint reached (a
-  clink of a wine glass that dies away fast), a choir when the course is finished, one note of the choir
-  on a bhop, and a crow caw on orb pickup. The GA sound follows the GA bar: it swells while the bar fills
-  and blooms into a steady chord when it is full. When GA ends without a launch it trails off, sinking in
-  pitch. A slingshot or superjump ends it upwards with a burst of the choir, a bigger and brighter one at
-  full charge.
+  (very quiet, soft breaths of air, without impact, bass or tone), a GA sound (a choir), a pleasant glide
+  sound (a looping choir that pauses between glides), checkpoint reached (a clink of a wine glass that dies
+  away fast), a choir when the course is finished, one note of the choir on a bhop, and a crow caw on orb
+  pickup. The GA sound follows the GA bar: it swells while the bar fills and blooms into a steady chord when
+  it is full. When GA ends without a launch it trails off, sinking in pitch. A slingshot or superjump ends
+  it upwards with a burst of the choir, a bigger and brighter one at full charge.
 
 ---
 
