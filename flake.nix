@@ -131,7 +131,8 @@
             mparkour = disableLibraryProfiling (dontHaddock super.mparkour);
           }));
     in {
-      acceptance = pkgs.haskell.lib.compose.doCheck native.mparkour;
+      # Only what the tests need, so without miso.
+      acceptance = with pkgs.haskell.lib.compose; doCheck (disableSharedLibraries (disableCabalFlag "game" (overrideCabal {executableHaskellDepends = [];} native.mparkour)));
 
       # On the optimized build, like the one CI deploys: some bugs only show
       # there.
@@ -173,14 +174,15 @@
           pname = "mparkour-stan";
           doCheck = false;
           doHaddock = false;
-          configureFlags = (old.configureFlags or []) ++ ["--ghc-option=-fwrite-ide-info"];
+          # The code itself isn't used, so it needs no optimization.
+          configureFlags = (old.configureFlags or []) ++ ["--ghc-option=-fwrite-ide-info" "--ghc-option=-O0"];
           postBuild = ''
             cp ${./.stan.toml} .stan.toml
             ${lib.getExe native.stan} --hiedir dist
             ${lib.getExe native.stan} --hiedir dist --json-output | ${lib.getExe pkgs.jq} -e '.observations == []' > /dev/null
           '';
         })
-        native.mparkour;
+        (pkgs.haskell.lib.compose.disableSharedLibraries native.mparkour);
     });
 
     devShells = eachSystem (system: pkgs: let
