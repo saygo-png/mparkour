@@ -35,16 +35,17 @@ runs:
 
     - name: Build website
       shell: nix develop .#wasm --command bash --noprofile --norc -eo pipefail {0}
+      env:
+        GHCRTS: -A128m
       run: |
         wasm32-wasi-cabal build --project-file=cabal.project.release exe:mparkour
         web/build-site.sh "$(wasm32-wasi-cabal list-bin --project-file=cabal.project.release exe:mparkour)" publish
 
-    - name: Draw the picture for links
-      shell: nix develop .#e2e --command bash --noprofile --norc -eo pipefail {0}
-      run: node web/link-preview.mjs publish
-
     # Plays the site in headless Chromium (test/e2e/play.mjs) before it is
     # deployed: from clicking Play through a scripted run of the course.
-    - name: End-to-end test
+    - name: End-to-end test, and the picture for links
       shell: nix develop .#e2e --command bash --noprofile --norc -eo pipefail {0}
-      run: node test/e2e/play.mjs publish
+      run: |
+        node web/link-preview.mjs publish &
+        node test/e2e/play.mjs publish
+        wait $!
