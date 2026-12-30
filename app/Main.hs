@@ -205,7 +205,7 @@ remember devices before m = do
   unless (m.options `same` before.options) $ applyOptions devices.input m.options >> Sound.setVolume devices.audio m.options.volume >> Storage.saveOptions m.options
   unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> do
     Storage.save ("runs." <> g.file) g.runs
-    unless (any ((`same` g.best) . (.best)) (Map.lookup m.mapName before.maps)) $ mapM_ (background . saveRun g.file . Net.toSave) g.best
+    unless (any ((`same` g.best) . (.best)) (Map.lookup m.mapName before.maps)) $ mapM_ (background . saveRun g.file . Storage.runToText) g.best
   when (m.bestScore /= before.bestScore) $ Storage.save "best.infinite" m.bestScore
   when (m.page /= before.page) $ sequence_ [Input.captureKeys devices.input | Rebinding _ <- [m.page]]
 
@@ -310,7 +310,7 @@ play linked = do
   moved <- newEmptyMVar
   jobs <- newIORef (0, [])
   made <- newIORef []
-  sent <- newIORef Net.notYet
+  sent <- newIORef Nothing
   link <- get (jsg "location") "href"
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< call (jsg "Date") "now" () :: IO Double)
   canSave <- Storage.works
@@ -344,7 +344,7 @@ loadMap file = do
   -- Now, as a call to JS can't be stopped and then go on.
   void (evaluate (length source))
   pure
-    ( GameMap{file, about, mapLevel = fromRight about level, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = Net.fromSaved =<< bestRun}
+    ( GameMap{file, about, mapLevel = fromRight about level, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = Storage.runFromText =<< bestRun}
     , \sink -> do
         either (sink . Change . mapProblem file . ms) (const (pure ())) =<< gradually level
         when dev (background (watchMap file text sink))

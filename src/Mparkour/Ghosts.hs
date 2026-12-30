@@ -28,6 +28,13 @@ data Log = Log
   }
   deriving stock (Eq)
 
+-- | The inputs of a tick as text, to send or save them.
+tickToText :: [Event] -> String
+tickToText inputs = show [(e.evYaw, e.evPitch, e.evKind) | e <- inputs]
+
+tickFromText :: String -> [Event]
+tickFromText text = [Event 0 evYaw evPitch evKind | (evYaw, evPitch, evKind) <- concat (readMaybe text)]
+
 standing :: Level -> Start -> PlayerState
 standing level s = (newPlayer level){yaw = s.yaw, pitch = s.pitch, held = s.held}
 
