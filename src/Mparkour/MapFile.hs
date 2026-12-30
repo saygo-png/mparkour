@@ -5,7 +5,9 @@
 -- Quake and Valve 220 faces both work.
 module Mparkour.MapFile (parseMap) where
 
+import Data.Char (digitToInt, isDigit)
 import Data.List (elemIndex)
+import Data.Ratio ((%))
 import Mparkour.Level
 import Mparkour.Prelude
 
@@ -47,8 +49,8 @@ block b = \case
         (inner, afterInner) <- block (emptyBlock n) rest
         block b{blocks = b.blocks ++ [inner]} afterInner
     | words l == ["}"] -> if b.line == 0 then Left (at n "there is a } too many") else Right (b, rest)
-    | Just k <- keyValue l -> block b{keys = b.keys ++ [k]} rest
     | Just f <- face l -> block b{faces = b.faces ++ [f]} rest
+    | Just k <- keyValue l -> block b{keys = b.keys ++ [k]} rest
     | otherwise -> Left (at n ("can't read " <> show l <> ". Is the map saved in the Quake or Valve 220 format?"))
 
 -- | Two quoted strings.
@@ -68,13 +70,25 @@ face l = do
 
 position :: [String] -> Maybe Vec
 position s = do
-  [x, y, z] <- traverse (readMaybe . fixup) s
+  [x, y, z] <- traverse number s
   Just (V3 x z (negate y) ^/ 32)
-  where
-    -- 'read' rejects "-.5" and "1.".
-    fixup = \case
-      '-' : rest -> '-' : fixup rest
-      x -> ['0' | "." `isPrefixOf` x] <> x <> ['0' | "." `isSuffixOf` x]
+
+-- | Also reads "-.5" and "1.", and is much faster than 'readMaybe', which is left with exponents.
+number :: String -> Maybe Double
+number = \case
+  '-' : rest -> negate <$> number rest
+  s
+    | null digits || not (all isDigit digits) -> readMaybe s
+    -- Doubles hold both of these exactly.
+    | value < 2 ^ (53 :: Int) && places <= 22 -> Just (value / 10 ^ places)
+    | otherwise -> Just (fromRational (value % 10 ^ places))
+    where
+      (whole, rest) = break (== '.') s
+      decimals = drop 1 rest
+      digits = whole <> decimals
+      places = length decimals
+      value :: (Num a) => a
+      value = foldl' (\n d -> 10 * n + fromIntegral (digitToInt d)) 0 digits
 
 -- * The level
 

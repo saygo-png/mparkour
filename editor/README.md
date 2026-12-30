@@ -73,8 +73,8 @@ ahead are hidden. In free mode, after the last
 checkpoint, all of them can be used; put a crystal in the last checkpoint's
 layer to have it only there. Two crystals in a layer can't have the same `orbs`.
 
-**Preview.** The site build draws the picture that the map selection shows, from
-the start toward the second checkpoint. `nix run .#dev` draws it when it starts.
+**Preview.** The map selection shows the map live, from the start toward the
+second checkpoint. Reload the page to see changes there.
 
 To turn a brush into a checkpoint or an orb, select it and pick the entity
 from the right-click menu (*Create Brush Entity*).

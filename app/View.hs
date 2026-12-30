@@ -1,5 +1,5 @@
 -- | The page around the canvas: the HUD, the menu with its settings, and the touch buttons.
-module View (Put, Msg (..), shownPage, viewPage, showLive) where
+module View (Put, Msg (..), shownPage, viewPage, showLive, previewId) where
 
 import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Map qualified as Map
@@ -23,7 +23,7 @@ import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, endless, ma
 import Mparkour.Scheme
 import Mparkour.Sim
 import Mparkour.Ways (Route (..), describe)
-import Render (Scene3D)
+import Render (Scene3D, previewSize)
 import Storage hiding (Settings (..))
 import Web
 
@@ -76,13 +76,13 @@ shownPage m =
     ConfirmReset page -> Just page
     page -> Just page
 
--- | Everything. The menu's pages stay, hidden, so that opening one is fast.
-viewPage :: Put c -> Maybe (Page, Bool) -> View c () m Msg
-viewPage put shown =
+-- | Everything. The menu's pages stay, hidden, so that opening one is fast. This many of them are filled, and the one that shows.
+viewPage :: Put c -> (Maybe (Page, Bool), Int) -> View c () m Msg
+viewPage put (shown, made) =
   box
     "game"
     [ div_ [class_ (if any snd shown then "menu" else "menu rainy"), hidden_ (isNothing shown)] $
-        navigation put shown : [div_ [class_ "page", hidden_ (fmap fst shown /= Just page)] [content] | (page, content) <- pages]
+        navigation put shown : [div_ [class_ "page", hidden_ (fmap fst shown /= Just page)] [content | i <= made || fmap fst shown == Just page] | (i, (page, content)) <- zip [1 :: Int ..] pages]
     , -- With a key, so that another scheme gets a new canvas with a new scene.
       put "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [canvas_ [id_ "view", Miso.key_ (ms (show scheme)), Miso.onCreatedWith (NewCanvas scheme)] []])
     , put "hud" hudOf hud
@@ -333,12 +333,17 @@ mapSelection put =
         box "maps" (map (mapTile asked selected) maps)
     ]
 
+-- | The id of the canvas for a map's preview.
+previewId :: MisoString -> MisoString
+previewId = ("preview " <>)
+
 mapTile :: Maybe MisoString -> Maybe MisoString -> GameMap -> View c () m Msg
 mapTile asked selected g =
-  box "map" $
+  -- With a key, so that a preview stays with its map.
+  div_ [class_ "map", Miso.key_ g.file] $
     [ button_
         [class_ "start", onClick (Play (playMap g.file))]
-        [img_ [src_ g.picture], h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g]
+        [canvas_ [id_ (previewId g.file), width_ (ms (fst previewSize)), height_ (ms (snd previewSize))] [], h2_ [] [text (ms g.mapLevel.levelName)], difficultyLine g]
     ]
       ++ concat [[box "about" (aboutMap g), button "info close" (open (Maps Nothing)) "Close"] | asked == Just g.file]
       ++ [button (if selected == Just g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"]
@@ -441,9 +446,8 @@ schemeRows (chosen, own) =
   where
     setSchemes scheme ownSchemes = setOption (\o -> o{scheme, ownSchemes})
     newName = fromMaybe "Custom" (find (`notElem` map fst own) ["Custom " <> show i | i <- [1 .. length own + 1]])
-    recolour role hex = setSchemes chosen [(name, if name == chosen then map change s else s) | (name, s) <- own]
+    recolour role hex = setSchemes chosen [(name, if name == chosen then (role, colour) : filter ((/= role) . fst) s else s) | (name, s) <- own]
       where
-        change (r, c) = (r, if r == role then colour else c)
         colour = fromMaybe 0 (readMaybe ("0x" <> drop 1 (fromMisoString hex)))
 
 -- | The controls: another page of the menu.

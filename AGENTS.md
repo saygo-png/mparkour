@@ -396,14 +396,14 @@ Still open:
   Problems show in red below its buttons, such as a browser that blocks storage, so that nothing is saved. [USER]
 - Procedural: one page starts infinite mode, and has the sliders and options for a procedural map. [USER]
 - Loading: the page is very fast to load. [USER] The menu appears first. The maps load after it, and the
-  scene, but for the rain, is made when the player picks the first map.
+  scene, but for the rain and the maps' previews, is made when the player picks the first map.
 - Controls: one page lists every action with its keys, and changes them. [USER] Every action takes
   any number of bindings, each a key, a mouse button, or several held together. Mouse sensitivity and toggling GA
   are there too. The controls and the settings each have a button that resets that page to its defaults. [USER]
 - Settings: the FOV (in degrees across a 16:9 window as in Overwatch, 103 by default [USER]), volume, frame timing,
   rain (on by default), racing the best run (on by default) and the colorscheme.
 - Maps: the menu opens on the map selection [USER], a grid that has room for many maps. Each
-  shows a preview picture that the build draws, with a thin square border in the colour of the grid's
+  shows a live preview of its start, over which the camera sways slowly, with a thin square border in the colour of the grid's
   stronger lines [USER], its title, difficulty and whether it has been completed. Clicking
   a map plays it. The tutorial is always the first one, then the easiest. [USER] Beside the maps are the
   description, the best time and a small graph of the times of the latest completed runs of one of them, which
@@ -416,7 +416,8 @@ Still open:
 - Logo: the favicons are made from `web/logo.svg` when the site is built. A link to the game on social media,
   Discord above all, shows the preview of a map as a large picture. On Discord it also has a Play button, which opens the
   tutorial instead of the menu. [USER] The first click then starts it, as browsers only lock the pointer after one.
-- Look: a grid on the ground, all in the colours of one colorscheme. Everforest is the default; gruvbox dark,
+- Look: a grid on the ground, all in the colours of one colorscheme. There is no lighting: floors, walls, the wand
+  and its leaf each have one flat colour, and walls are darker than floors. [USER] Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
 - HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. It is empty

@@ -188,7 +188,10 @@ draw devices w = do
   Sound.setGa devices.audio (if m.playing then chargeOf . (.gaTime) <$> m.cur.ga else Nothing)
   Sound.setGlide devices.audio (m.playing && gliding m.cur)
   start <- Miso.FFI.now
-  mapM_ (`Render.draw` frame m) w.scene
+  let previews = case m.page of
+        Maps _ | not m.playing -> Just [Render.Preview{canvasId = previewId g.file, sees = overview (start / 1000) g.file g.mapLevel} | g <- mapsInOrder (Map.elems m.maps)]
+        _notShown -> Nothing
+  forM_ w.scene $ \scene -> Render.draw scene previews (frame m)
   end <- Miso.FFI.now
   showLive m
   Net.tell devices.sent m
@@ -204,6 +207,15 @@ remember devices before m = do
     unless (any ((`same` g.best) . (.best)) (Map.lookup m.mapName before.maps)) $ mapM_ (background . saveRun g.file . Net.toSave) g.best
   when (m.bestScore /= before.bestScore) $ Storage.save "best.infinite" m.bestScore
   when (m.page /= before.page) $ sequence_ [Input.captureKeys devices.input | Rebinding _ <- [m.page]]
+
+-- | Works something out in between the frames.
+gradually :: a -> IO a
+gradually x = go (Nothing : (x `seq` [Just x]))
+  where
+    go steps =
+      workOn 3 steps >>= \case
+        Just done : _ -> pure done
+        rest -> threadDelay 4000 >> go rest
 
 -- | Works on a map's best run in between the frames, as a long one takes a while, and then saves it.
 saveRun :: MisoString -> [MisoString] -> IO ()
@@ -253,36 +265,38 @@ main = do
   let param name = fromJSValUnchecked =<< call params "get" [name :: MisoString]
   maybe (play =<< param "play") preview =<< param "preview"
 
--- | Only a picture of one of the maps, for the map selection: web/previews.mjs saves it.
+-- | Only a picture of one of the maps, for links to the game: web/link-preview.mjs saves it.
 preview :: MisoString -> IO ()
 preview file = do
   source <- maybe "" fst <$> fetchMap file
   forM_ (parseMap (fromMisoString source)) $ \mapLevel -> do
-    let m = playMap file (addMap GameMap{file, mapLevel, picture = "", runs = [], best = Nothing} (initialModel False (Storage.defaultOptions False){fov = 73, rain = False} (mkStdGen 0) 0))
-        (eye, view) = overview mapLevel
+    let shown = overview 0 file mapLevel
     canvas <- newCanvas
-    made <- Render.setup (colourOf (schemeOf m.options)) canvas
+    made <- Render.setup (colourOf (schemeOf shown.options)) canvas
     forM_ made $ \scene -> do
       -- By then, everything has dissolved into the level.
       threadDelay 2000000
-      url <- Render.picture scene (frame m){Render.eye, Render.view}
+      url <- Render.picture scene shown
       image <- newJS "Image" ()
       setField image "src" url
       call_ body "append" [image]
 
--- | Where to look at a level from, and which way: past the start to the next checkpoint, from
--- behind and above, from the side where nothing is in the way. If there is none, from the start itself.
-overview :: Level -> (Vec, Quaternion)
-overview level = (from, look (yawTo d) (asin d.y))
+-- | A map as a preview shows it after some seconds: past the start to the next checkpoint, from behind and above,
+-- from the side where nothing is in the way. If there is none, from the start itself. The camera sways around what
+-- it looks at.
+overview :: Double -> MisoString -> Level -> Render.Frame
+overview seconds file level = (frame m){Render.eye, Render.view = look (yawTo d) (asin d.y), Render.target = Nothing}
   where
-    d = normalize (to - from)
+    m = playMap file (addMap GameMap{file, mapLevel = level, runs = [], best = Nothing} (initialModel False (Storage.defaultOptions False){fov = 73, rain = False} (mkStdGen 0) 0))
+    eye = to + rotate (axisAngle up (0.15 * sin (0.4 * seconds))) (from - to)
+    d = normalize (to - eye)
     (from, to) = fromMaybe (start + 1.6 *^ up, start + 20 *^ along + up) (find clear [beside (-1), beside 1])
     (start, next) = case map (.cpCentre) level.checkpoints of
       a : b : _ -> (a, b)
       centres -> (sum centres, sum centres)
     along = normOr (V3 0 0 (-1)) (horizontal (next - start))
     beside side = (start - 14 *^ along + (13 * side) *^ cross along up + 11 *^ up, start + 20 *^ along + 2 *^ up)
-    clear (eye, _) = lineOfSight level eye (start + up)
+    clear (place, _) = lineOfSight level place (start + up)
 
 -- | The game. It opens on the menu, or on the map that the link names.
 play :: Maybe MisoString -> IO ()
@@ -305,7 +319,7 @@ play linked = do
       secret = mfilter ((== 36) . Miso.String.length) (Just (Miso.String.drop 6 (snd (Miso.String.breakOn "#room=" link))))
       room = Room{link, copied = False, others = Map.empty} <$ secret
       devices = Devices{input, audio, sent, moved, jobs, made}
-      page = part devices start "page" shownPage (viewPage (\name pick view -> name +> part devices start name pick view))
+      page = part devices start "page" (\m -> (shownPage m, m.menuPages)) (viewPage (\name pick view -> name +> part devices start name pick view))
   void (forkIO (makeMaps devices))
   startAppWithContext
     (Map.insert "input" BUBBLE defaultEvents)
@@ -321,18 +335,18 @@ loadMaps linked sink _ = do
   forM_ linked $ \file -> unless (file `elem` files) (loaded file)
   forM_ files $ \file -> background $ do
     fetched <- fetchMap file
-    -- Fetched, because the single HTML file of the game has its files behind @fetch@.
-    -- A map without a picture can still be played.
-    picture <- (`orElse` pure "") $ do
-      blob <- (`contents` "blob") =<< fetch ("maps/" <> Miso.String.dropEnd 4 file <> ".webp") []
-      fromJSValUnchecked =<< call (jsg "URL") "createObjectURL" [blob]
     runs <- Storage.load ("runs." <> file)
     -- Older versions of the game saved only the times, or only the best one.
     times <- Storage.load ("runs." <> file)
     best <- Storage.load ("best." <> file)
     bestRun <- (traverse decompressed =<< Storage.loadText ("best-run." <> file)) `orElse` pure Nothing
-    let g = GameMap{file, mapLevel = emptyLevel, picture, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = Net.fromSaved =<< bestRun}
-    sink . Change $ case fmap (parseMap . fromMisoString . fst) fetched of
+    let g = GameMap{file, mapLevel = emptyLevel, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = Net.fromSaved =<< bestRun}
+    level <- forM fetched $ \(text, _) -> do
+      let source = fromMisoString text
+      -- Now, as a call to JS can't be stopped and then go on.
+      void (evaluate (length source))
+      gradually (parseMap source)
+    sink . Change $ case level of
       Nothing -> mapProblem file "not found"
       Just (Left err) -> mapProblem file (ms err)
       Just (Right mapLevel) -> addMap g{mapLevel}

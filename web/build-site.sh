@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts the site together in OUT: index.html, the game's wasm with its JS half,
 # the maps, and the JS libraries the page loads. Used by nix/site.nix and by CI
-# (.github/workflows/deploy.yaml). web/previews.mjs then adds the maps' previews.
+# (.github/workflows/deploy.yaml). web/link-preview.mjs then adds link-preview.jpg.
 #
 # Usage: web/build-site.sh GAME.wasm OUT
 # Needs wasm32-wasi-ghc, wasm-opt and esbuild on PATH, THREE, TRYSTERO and
@@ -28,6 +28,10 @@ cp "$(dirname "$0")"/maps/*.map "$out/maps"
 for folder in sounds maps; do
   files=$(cd "$out/$folder" && printf ',"%s"' *)
   echo "[${files:1}]" >"$out/$folder/list.json"
+done
+# The page fetches the maps along with the game, so that they are there as soon as it is.
+for file in "$out"/maps/*; do
+  sed -i "s|^  </head>|    <link rel=\"preload\" href=\"maps/${file##*/}\" as=\"fetch\" crossorigin />\n&|" "$out/index.html"
 done
 # Makes the game about 40% smaller (20% when compressed), and up to 10% faster.
 wasm-opt -O3 --enable-bulk-memory --enable-reference-types --enable-simd --enable-sign-ext \
