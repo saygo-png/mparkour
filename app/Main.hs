@@ -271,8 +271,7 @@ preview file = do
   source <- maybe "" fst <$> fetchMap file
   forM_ (parseMap (fromMisoString source)) $ \mapLevel -> do
     let shown = overview 0 file mapLevel
-    canvas <- newCanvas
-    made <- Render.setup (colourOf (schemeOf shown.options)) canvas
+    made <- Render.setup (colourOf (schemeOf shown.options)) =<< body
     forM_ made $ \scene -> do
       -- By then, everything has dissolved into the level.
       threadDelay 2000000

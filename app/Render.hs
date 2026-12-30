@@ -29,7 +29,7 @@ data Scene3D = Scene3D
   , drawn :: IORef Drawn
   }
 
--- | What there is with every map. It is made for the first one, so that the page loads fast.
+-- | What there is with every map.
 data Props = Props
   { wand :: Wand
   , held :: Held
@@ -52,11 +52,13 @@ data Drawn = Drawn
   , album :: Maybe Album
   -- ^ Once a preview has been drawn.
   , props :: Maybe Props
-  -- ^ Once a map has been picked.
+  -- ^ Once all previews have been drawn, or a map has been picked.
   , levelView :: Maybe LevelView
   , wayView :: (Maybe Route, Object)
   -- ^ The way that is drawn.
   , ghosts :: [GhostView]
+  , dropsDue :: [Int]
+  -- ^ The raindrops that still have to be sent to the GPU.
   , motion :: Motion
   }
 
@@ -82,29 +84,23 @@ data Frame = Frame
   -- ^ To the next checkpoint, for the player to follow.
   }
 
--- | Nothing without WebGL 2.
+-- | Puts a new canvas into an element. Nothing without WebGL 2.
 setup :: (Role -> Colour) -> JSVal -> IO (Maybe Scene3D)
-setup colour canvas = do
-  -- Made here to ask for a fast GPU and a desynchronized canvas.
-  ctx <-
-    call canvas "getContext" . ("webgl2" :: MisoString,)
-      =<< object ["antialias" := True, "stencil" := True, "desynchronized" := True, "powerPreference" := ("high-performance" :: MisoString)]
-  missing <- isNull ctx
-  if missing then pure Nothing else Just <$> setupWith colour canvas ctx
+setup colour parent = do
+  renderer <- call (jsg "window") "takeRenderer" ()
+  missing <- isNull renderer
+  if missing then pure Nothing else Just <$> setupWith colour parent renderer
 
 setupWith :: (Role -> Colour) -> JSVal -> JSVal -> IO Scene3D
-setupWith colour canvas ctx = do
-  Obj renderer <- new "WebGLRenderer" =<< object ["canvas" := canvas, "context" := ctx]
-  dpr <- get (jsg "window") "devicePixelRatio"
-  call_ renderer "setPixelRatio" [min 1.5 (dpr :: Double)]
-
+setupWith colour parent renderer = do
+  call_ parent "append" [renderer ! "domElement"]
   (scene, camera) <- foggy colour
   rainfall <- makeRain (blend 0.5 (colour Blue) (colour Fg))
   mapM_ (add scene) [camera, rainfall.drops]
   compile renderer scene camera scene
   time <- Miso.FFI.now
   noWay <- new "Group" ()
-  drawn <- newIORef Drawn{window = (0, 0), lens = 0, paints = Nothing, album = Nothing, props = Nothing, levelView = Nothing, wayView = (Nothing, noWay), ghosts = [], motion = motionless (time / 1000)}
+  drawn <- newIORef Drawn{window = (0, 0), lens = 0, paints = Nothing, album = Nothing, props = Nothing, levelView = Nothing, wayView = (Nothing, noWay), ghosts = [], dropsDue = [], motion = motionless (time / 1000)}
   pure Scene3D{renderer, scene, camera, colour, rainfall, drawn}
 
 -- | An empty scene and its camera.
@@ -116,7 +112,7 @@ foggy colour = do
   (scene,) <$> new "PerspectiveCamera" (1 :: Double, 1 :: Double, 0.05 :: Double, fogFar)
 
 makeProps :: Scene3D -> IO Props
-makeProps Scene3D{scene, camera, colour} = do
+makeProps Scene3D{renderer, scene, camera, colour} = do
   (sky, starPaint) <- makeStars (colour Fg)
   wand <- makeWand colour
   -- A unit open cylinder, stretched each frame.
@@ -129,8 +125,13 @@ makeProps Scene3D{scene, camera, colour} = do
   (stick, _) <- wand.another False
   (grayStick, _) <- wand.another True
   leaf <- makeLeaf (colour Green)
-  mapM_ (add camera) [stick, grayStick]
-  mapM_ (add scene) ([sky, beam, halo, leaf.blade] ++ map fst (bhopWave : checkpointWaves))
+  -- Never shown: for the shaders of what flies when it dissolves.
+  flying <- newMesh cylinder =<< scattering (colour Gray) []
+  let (onCamera, inScene) = ([stick, grayStick], [flying, sky, beam, halo, leaf.blade] ++ map fst (bhopWave : checkpointWaves))
+  mapM_ (add camera) onCamera
+  mapM_ (add scene) inScene
+  mapM_ (`place` Nothing) (onCamera ++ inScene)
+  compile renderer scene camera scene
   pure Props{wand, held = Held{..}, halo, bhopWave, checkpointWaves, sky, starPaint}
 
 -- | Frees the GPU's memory when the canvas is gone.
@@ -198,21 +199,25 @@ data LevelView = LevelView
 levelFor :: Object -> Paints -> Frame -> Maybe LevelView -> IO LevelView
 levelFor scene paints f = \case
   Just v | v.shown == f.levelNumber -> do
-    let added :: (Level -> [a]) -> [a]
-        added things = drop (length (things v.built)) (things f.level)
+    -- One checkpoint a frame, as each takes a while.
+    let level = f.level{checkpoints = take (length v.built.checkpoints + 1) f.level.checkpoints}
+        added :: (Level -> [a]) -> [a]
+        added things = drop (length (things v.built)) (things level)
         extra = emptyLevel{solids = added (.solids), killZones = added (.killZones), crystals = added (.crystals), checkpoints = added (.checkpoints), orbs = added (.orbs)}
     if null extra.solids && null extra.checkpoints
       then pure v
       else do
         (group, more) <- buildLevel (const True) paints v.built extra
         add v.meshes group
-        pure v{built = f.level, dissolves = v.dissolves ++ more, presences = v.presences ++ map (const gone) more, settled = Nothing}
+        pure v{built = level, dissolves = v.dissolves ++ more, presences = v.presences ++ map (const gone) more, settled = Nothing}
   old -> do
-    (meshes, dissolves) <- buildLevel (const True) paints emptyLevel f.level
+    -- With the checkpoints that show.
+    let level = f.level{checkpoints = take (f.player.checkpoint + 3) f.level.checkpoints}
+    (meshes, dissolves) <- buildLevel (const True) paints emptyLevel level
     add scene meshes
     -- Only now, so that three.js keeps the shaders that both use.
     forM_ old (dispose . (.meshes))
-    pure LevelView{shown = f.levelNumber, built = f.level, meshes, dissolves, presences = map (const gone) dissolves, settled = Nothing, reached = (f.player.checkpoint, -1000)}
+    pure LevelView{shown = f.levelNumber, built = level, meshes, dissolves, presences = map (const gone) dissolves, settled = Nothing, reached = (f.player.checkpoint, -1000)}
 
 -- | The way that the frame shows: a thin line, yellow while GA pulls, orange after the launch and
 -- green after a bhop, with a crystal where each starts.
@@ -659,28 +664,25 @@ rainFragment =
   }
   """
 
--- | Sends the drops to the GPU that started to fall since the last frame, or all of them
--- when that was in another level, somewhere else or without rain. In the menu it only starts to
--- rain, as all of them take a while.
-drawRain :: Rain -> Bool -> Frame -> Motion -> Double -> IO ()
-drawRain r newLevel f was time = do
+-- | Sends the drops to the GPU that started to fall since the last frame. When that was in another level, somewhere else
+-- or without rain, all of them are due, some in each frame, as they take a while. It takes and gives those that are still
+-- due. In the menu it only starts to rain.
+drawRain :: Rain -> Bool -> Frame -> Motion -> Double -> [Int] -> IO [Int]
+drawRain r newLevel f was time waiting = do
   place r.drops (still <$ guard f.options.rain)
-  when f.options.rain $ do
-    setField r.clock "value" time
-    send (max (lastDrop + 1) (newest - dropCount + 1))
+  setField r.clock "value" time
+  if f.options.rain then later <$ mapM_ send (new' ++ now) else pure []
   where
-    send i = when (i <= newest) $ do
+    send i = do
       let (at, hitTime, facing, random) = raindrop f.eye.y lowest centre below i
           slot = i `mod` dropCount
       setVertex r.hits slot at hitTime
       setVertex r.surfaces slot facing random
-      send (i + 1)
     elsewhere = newLevel || not was.raining || norm (f.eye - was.lastEye) > 3
     dropsAt t = floor (t * fromIntegral dropsPerSecond) :: Int
-    newest = dropsAt time
-    lastDrop
-      | elsewhere = if f.picked then newest - dropCount else newest
-      | otherwise = dropsAt was.time
+    latest = take dropCount (iterate (subtract 1) (dropsAt time))
+    new' = if elsewhere then [] else takeWhile (> dropsAt was.time) latest
+    (now, later) = splitAt 200 $ if elsewhere then [i | f.picked, i <- latest] else waiting
     -- It takes about a second to come down to the player, who will be further by then.
     centre = if elsewhere then f.eye else f.eye + horizontal (speedOf (time - was.time) was.lastEye f.eye)
     -- Without a map, it falls on a ground that doesn't show.
@@ -1035,30 +1037,32 @@ draw s previews f = do
   when ((old.window, old.lens) /= (window, f.options.fov)) $ resize s window f.options.fov
   time <- (/ 1000) <$> Miso.FFI.now
   place s.camera (Just still{at = f.eye, turn = f.view})
-  drawRain s.rainfall (f.picked && Just f.levelNumber /= ((.shown) <$> old.levelView)) f old.motion time
+  dropsDue <- drawRain s.rainfall (f.picked && Just f.levelNumber /= ((.shown) <$> old.levelView)) f old.motion time old.dropsDue
   paints <- if f.picked || isJust previews then Just <$> maybe (makePaints s.colour) pure old.paints else pure old.paints
   -- One step a frame, so that the menu stays smooth.
   shown <- sequence (turnPage s <$> old.paints <*> pure time <*> previews <*> pure old.album)
-  let now = old{window, lens = f.options.fov, paints, album = shown `mplus` old.album}
+  -- What playing needs, once all previews are there, so that a map starts fast.
+  wandLoaded <- isReady . Obj =<< jsg "wand"
+  props <- if isNothing old.props && (f.picked || wandLoaded && any ((/= "") . (.open)) old.album) then Just <$> makeProps s else pure old.props
+  let now = old{window, lens = f.options.fov, paints, props, dropsDue, album = shown `mplus` old.album}
   writeIORef s.drawn
-    =<< case paints of
-      Just p | f.picked -> drawLevel s p f time old now
+    =<< case (paints, props) of
+      (Just p, Just q) | f.picked -> drawLevel s p q f time old now
       _notPicked -> pure now{motion = old.motion{time, lastEye = f.eye, raining = f.options.rain}}
   ready <- isReady s.scene
-  when ready $ case shown of
-    Nothing -> render s.renderer s.scene s.camera
-    Just a -> toJSVal a.open >>= \to -> renderBoth s.renderer a.stage a.lookout to s.scene s.camera
+  when ready $ do
+    forM_ shown $ \a -> uncurry (renderTo s.renderer a.sheet) previewSize a.stage a.lookout =<< toJSVal a.open
+    render s.renderer s.scene s.camera
 
 -- | Moves everything but the rain. Takes what the last frame drew, and that with this frame's
 -- window.
-drawLevel :: Scene3D -> Paints -> Frame -> Double -> Drawn -> Drawn -> IO Drawn
-drawLevel s paints f time old now = do
-  p <- maybe (makeProps s) pure old.props
+drawLevel :: Scene3D -> Paints -> Props -> Frame -> Double -> Drawn -> Drawn -> IO Drawn
+drawLevel s paints p f time old now = do
   before <- levelFor s.scene paints f old.levelView
   let was = old.motion
       motion = advance p.wand.tip time f was
       lv = comeAndGo time (time - was.time) f before
-  when (isNothing old.props || old.window /= now.window) $ setField p.starPaint "size" (fromIntegral (snd now.window) / 500 :: Double)
+  when (isNothing old.levelView || old.window /= now.window) $ setField p.starPaint "size" (fromIntegral (snd now.window) / 500 :: Double)
   drawSky (p.sky, p.starPaint) f time
   unless (isJust before.settled && before.settled == lv.settled) $ sequence_ (zipWith3 dissolve lv.dissolves before.presences lv.presences)
   forM_ (listToMaybe (drop f.player.checkpoint f.level.checkpoints)) $ \c -> do
@@ -1087,7 +1091,7 @@ drawLevel s paints f time old now = do
         forM_ old.ghosts (dispose . (.figure))
         mapM (makeGhost s p time) f.others
   ghosts <- zipWithM (drawGhost p.wand.tip time f.eye) known f.others
-  pure now{props = Just p, levelView = Just lv, wayView, ghosts, motion}
+  pure now{levelView = Just lv, wayView, ghosts, motion}
 
 -- | Draws the first frame, without the wand, as the data URL of a JPEG, because not every site shows WebP.
 picture :: Scene3D -> Frame -> IO MisoString
@@ -1120,6 +1124,8 @@ data Album = Album
   { stage :: Object
   , lookout :: Object
   -- ^ Its camera.
+  , sheet :: JSVal
+  -- ^ What it is drawn on.
   , stars :: (Object, Paint)
   , uncut :: Paints
   -- ^ The game's paints, but for its hole in the green circle.
@@ -1153,13 +1159,16 @@ makeAlbum :: Scene3D -> Paints -> IO Album
 makeAlbum s paints = do
   (stage, lookout) <- foggy s.colour
   setLens lookout previewSize 73
+  Obj sheet <- new "WebGLRenderTarget" . (fst previewSize,snd previewSize,) =<< object ["samples" := (4 :: Int), "stencilBuffer" := True, "colorSpace" := ("srgb" :: MisoString), "internalFormat" := ("RGBA8" :: MisoString)]
+  -- So that three.js draws the same colours as on the screen, with the same shaders.
+  setField sheet "isXRRenderTarget" True
   stars <- makeStars (s.colour Fg)
   add stage (fst stars)
   compile s.renderer stage lookout stage
   whole <- copyOf (paints.hole 0)
   -- All of the circle is at the texture's corner, outside the hole.
   setCoordinates whole 0 0 0 0
-  pure Album{stage, lookout, stars, uncut = paints{hole = const whole}, starts = Map.empty, open = ""}
+  pure Album{stage, lookout, sheet, stars, uncut = paints{hole = const whole}, starts = Map.empty, open = ""}
 
 -- | The size of a preview's canvas.
 previewSize :: (Int, Int)
