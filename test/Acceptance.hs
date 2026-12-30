@@ -17,7 +17,7 @@ import Mparkour.Procedural qualified as Procedural
 import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim hiding (pulling)
 import Mparkour.Steer
-import Mparkour.Track (Obstacle (..), Track (..), outOfSight)
+import Mparkour.Track (Obstacle (..), Track (..), orbTo, outOfSight)
 import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
 import System.Directory (listDirectory)
@@ -809,7 +809,16 @@ proceduralTests =
              assertBool said (Set.size (Set.fromList (map techs sections)) >= 2)
              assertBool ("roofs: " <> said) (length (filter roofed sections) * 2 < length sections)
              assertBool "up and down" (length (filter (\s -> s.to.cpCentre.y > s.from.cpCentre.y + 1) sections) <= 4)
-             assertBool "short" (all ((< 3) . (.route.seconds)) sections)
+             assertBool "short" (all (\s -> s.route.seconds - tickDt * fromIntegral (begins s.route.way.start) < 2.8) sections)
+       , testCase "sections with an orb beside the checkpoint need the bhop back" $ do
+           assertBool "some" (not (null regaining))
+           forM_ regaining $ \(level, stage) -> do
+             let way = stage.route.way
+             assertEqual (describe way) [] $
+               [ tick
+               | (tick, p) <- pulledBy level 0 stage
+               , any (\(yaw, forward, end) -> isJust (arrives (playedKeys level yaw (pitchOf way.move) (launchKeys way.move <> [(0, Press Forward), (forward, Release Forward), (end, Release Jump)]) p{bhopStored = False}))) (steering stage tick)
+               ]
        , testCase "the ways only need what is allowed" $
            [ describe s.route.way
            | (tech, other) <- [(Slingshot, "SJ"), (SuperJump, "sling"), (CancelGa, "sling")]
@@ -832,13 +841,20 @@ proceduralTests =
 -- | So many sections from one difficulty to another, each in a level that ends with it, but only with its own
 -- checkpoints.
 sectionsFrom :: Int -> Double -> Double -> [(Level, Procedural.Stage)]
-sectionsFrom sections easiest hardest =
-  [ (level{crystals = [Crystal stage.crystal (Turn 0 0)], checkpoints = [stage.from, stage.to]}, stage)
-  | m <- buildMap defaultRecipe{sections, easiest, hardest}
+sectionsFrom sections easiest hardest = sectionsMade defaultRecipe{sections, easiest, hardest}
+
+sectionsMade :: Recipe -> [(Level, Procedural.Stage)]
+sectionsMade recipe =
+  [ (level{crystals = [Crystal stage.crystal (Turn 0 0)], checkpoints = [stage.from, stage.to], orbs = map (orbTo 1) stage.orbs}, stage)
+  | m <- buildMap recipe
   , m.steps == 0
   , let level = m.soFar.level
   , stage : _ <- [m.made]
   ]
+
+-- | Hard sections in which the player jumps for an orb before GA.
+regaining :: [(Level, Procedural.Stage)]
+regaining = [made | mapNumber <- [1, 2, 3], made@(_, s) <- sectionsMade defaultRecipe{sections = 12, easiest = 10, hardest = 10, mapNumber}, leaps s.route.way.start]
 
 wayTests :: [TestTree]
 wayTests =
@@ -871,7 +887,7 @@ feedbackTests =
       , ("no crouch", \w -> w.start == crouchGa, \w -> filter (\e -> e.evTime > launchTime w || e.evKind == Press GA), const "No crouch before GA")
       ]
   ]
-    ++ [testCase "nothing is off" $ [describe w | (level, w) <- sections, isJust (failure level w id)] @?= []]
+    ++ [testCase "nothing is off" $ [describe w | (level, w) <- sections <> map (fmap (.route.way)) regaining, isJust (failure level w id)] @?= []]
   where
     sections = [(level, s.route.way) | (level, s) <- sectionsFrom 5 17 20, s.route.way.start `elem` [Mparkour.Ways.plain, crouchGa]]
     isSj w = techOf w == "SJ"

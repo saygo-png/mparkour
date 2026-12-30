@@ -31,7 +31,7 @@ buildMap :: Recipe -> [Making]
 buildMap recipe = scanl' (\m -> maybe m{steps = m.steps + 1} (`add` m)) opening (sectionsOf recipe)
   where
     opening = Making{plan = recipe, soFar = begun (startOf (siteAt recipe [] 1)) emptyLevel{levelName = "Procedural map"}, made = [], steps = 0}
-    add s m = m{soFar = extended (s.platform ++ s.blocks) s.red s.crystal s.to m.soFar, made = s : m.made, steps = 0}
+    add s m = m{soFar = extended (s.platform ++ s.blocks) s.red s.crystal s.orbs s.to m.soFar, made = s : m.made, steps = 0}
 
 -- | An infinite course is made so many sections ahead of the players.
 lead :: Int

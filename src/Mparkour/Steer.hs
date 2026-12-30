@@ -98,11 +98,14 @@ begun level bends s = Begun{ticks = length states, pulls = floats (concat (zipWi
     -- With how far from there one can be who was running as the GA started, or steers after its end.
     pull p bend k = [p.pos.x, p.pos.y, p.pos.z, p.vel.x, p.vel.y, p.vel.z, bend + airAccel * (tickDt * fromIntegral (max 0 (k - arrival))) ^ (2 :: Int) / 2]
 
--- | How far a GA bends at each tick at most when the player is running as it starts.
-bendsOf :: Level -> [Double]
-bendsOf level = map (foldl' max 0) (transpose [zipWith (\p q -> norm (horizontal (p.pos - q.pos))) (from (runSpeed *^ dirOf (pi / 4 * k) 0)) (from 0) | k <- [0 .. 7]])
+-- | How far a GA bends at each tick at most when the player is running as it starts, or up to 1 m further away
+-- if they jumped out of the checkpoint before.
+bendsOf :: Level -> Start -> [Double]
+bendsOf level s = map (foldl' max 0) (transpose [zipWith (\p q -> norm (horizontal (p.pos - q.pos))) (from (dirOf (pi / 4 * k) 0)) (from 0) | k <- [0 .. 7]])
   where
-    from vel = gaFrom level (standingAt level 0){vel} (Start 0 0)
+    before = foldl' (\_ p -> p) (standingAt level 0) (fst (startedFrom level (standingAt level 0) s))
+    (at, far) = if leaps s then (before{held = Set.empty}, 1) else (standingAt level 0, 0)
+    from way = gaFrom level at{vel = withY at.vel.y (runSpeed *^ way), pos = at.pos + far *^ way} plain
 
 mapOf :: Level -> Launches -> ForeignPtr Map
 mapOf level l = unsafePerformIO $ withForeignPtr tables $ \t -> withForeignPtr (floats world) $ \w -> withForeignPtr (floats blocks) $ \b -> withForeignPtr (floats heights) $ steerMap t w b >=> newForeignPtr steerFree
@@ -140,7 +143,7 @@ easily way l level =
   where
     looks = [[(b, after) | after <- reverse (takeWhile (<= b.ticks) [l.room.window, 2 * l.room.window ..])] | s <- starts, let b = begun level bends s]
     maps = mapOf level l
-    bends = bendsOf level
+    bends = bendsOf level way.start
     -- Neighbours are much alike, so they aren't looked at in a row.
     apart = max 3 l.room.window
     downs = takeWhile (< settled) [apart, 2 * apart ..] <> [settled]
@@ -148,11 +151,11 @@ easily way l level =
       Sling _ -> 0
       Superjump _ -> 1
       Cancel -> 2
-    starts = nubOrd ([way.start, plain, crouchGa, reverseCrouchGa] <> [Start d u | d <- downs, u <- 0 : takeWhile (< settled - 1) [apart, 2 * apart ..]])
+    starts = if leaps way.start then nubOrd (way.start : [Leap side run air | Leap side run _ <- [way.start], air <- [20, 20 + apart .. 44]]) else nubOrd ([way.start, plain, crouchGa, reverseCrouchGa] <> [Start d u | d <- downs, u <- 0 : takeWhile (< settled - 1) [apart, 2 * apart ..]])
 
 -- | Whether a player who steers could get through with a superjump after so many ticks of a GA.
 superjumpWorks :: Launches -> Level -> Start -> Int -> Bool
-superjumpWorks l level s = search l (mapOf level l) (begun level (bendsOf level) s) 1
+superjumpWorks l level s = search l (mapOf level l) (begun level (bendsOf level s) s) 1
 
 -- | Whether launches of a kind could work around a tick of a GA.
 search :: Launches -> ForeignPtr Map -> Begun -> CInt -> Int -> Bool

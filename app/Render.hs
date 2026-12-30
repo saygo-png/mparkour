@@ -200,15 +200,15 @@ levelFor scene paints f = \case
   Just v | v.shown == f.levelNumber -> do
     let added :: (Level -> [a]) -> [a]
         added things = drop (length (things v.built)) (things f.level)
-        extra = emptyLevel{solids = added (.solids), killZones = added (.killZones), crystals = added (.crystals), checkpoints = added (.checkpoints)}
+        extra = emptyLevel{solids = added (.solids), killZones = added (.killZones), crystals = added (.crystals), checkpoints = added (.checkpoints), orbs = added (.orbs)}
     if null extra.solids && null extra.checkpoints
       then pure v
       else do
-        (group, more) <- buildLevel (const True) paints (length v.built.checkpoints) extra
+        (group, more) <- buildLevel (const True) paints v.built extra
         add v.meshes group
         pure v{built = f.level, dissolves = v.dissolves ++ more, presences = v.presences ++ map (const gone) more, settled = Nothing}
   old -> do
-    (meshes, dissolves) <- buildLevel (const True) paints 0 f.level
+    (meshes, dissolves) <- buildLevel (const True) paints emptyLevel f.level
     add scene meshes
     -- Only now, so that three.js keeps the shaders that both use.
     forM_ old (dispose . (.meshes))
@@ -247,9 +247,9 @@ rod wide a b = [[a + p, b + p, b + q, a + q] | (p, q) <- zip corners (drop 1 cor
 gem :: Double -> Vec -> [[Vec]]
 gem size p = [[p + size *^ V3 x 0 0, p + size *^ V3 0 0 z, p + size *^ V3 0 y 0] | x <- [-1, 1], y <- [-1.6, 1.6], z <- [-1, 1]]
 
--- | The meshes of a level, or of what was added to one after so many checkpoints, and which
+-- | The meshes of a level, or of what was added to one that is already there, and which
 -- of them come and go. Of those, it makes only the ones that are needed, by when they are 'wanted'.
-buildLevel :: ((Frame -> Double -> Double) -> Bool) -> Paints -> Int -> Level -> IO (Object, [Dissolve])
+buildLevel :: ((Frame -> Double -> Double) -> Bool) -> Paints -> Level -> Level -> IO (Object, [Dissolve])
 buildLevel needed paints before level = do
   group <- new "Group" ()
   let dissolving' makePaint shape middle wanted = sequence [dissolving group makePaint shape middle wanted | needed wanted]
@@ -258,9 +258,9 @@ buildLevel needed paints before level = do
     shapes (add group <=< (`newMesh` paint)) [face | s <- level.solids, s.material == material, face <- s.poly.pFaces, has face]
   -- After the ways, which would be hidden behind them.
   shapes (addMerged group 4 paints.killZone) (concatMap (.pFaces) level.killZones)
-  orbs <- zipWithM (makeOrb paints dissolving') [0 ..] level.orbs
+  orbs <- zipWithM (makeOrb paints dissolving') [length before.orbs ..] level.orbs
   crystals <- mapM (makeCrystal paints dissolving') level.crystals
-  checkpoints <- zipWithM (makeCheckpoint paints dissolving') [before ..] level.checkpoints
+  checkpoints <- zipWithM (makeCheckpoint paints dissolving') [length before.checkpoints ..] level.checkpoints
   pure (group, concat orbs ++ concat crystals ++ concat checkpoints)
 
 -- | Adds a mesh that comes and goes to a group: with its paint, its shape, its middle and when it
@@ -1167,7 +1167,7 @@ previewSize = (480, 270)
 
 makeStart :: Scene3D -> Album -> Preview -> IO Object
 makeStart s album p = do
-  (start, dissolves) <- buildLevel ((> 0) . opacity) album.uncut 0 (startOf p.sees.level)
+  (start, dissolves) <- buildLevel ((> 0) . opacity) album.uncut emptyLevel (startOf p.sees.level)
   add album.stage start
   forM_ dissolves $ \d -> dissolve d gone (Presence 1 (opacity d.wanted) False mempty)
   compile s.renderer start album.lookout album.stage

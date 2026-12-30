@@ -92,7 +92,7 @@ mistake whole n w now t = do
         states = take (2 * length flown' + ticksIn 1) (fly f)
         there = arrives states
     endOf = foldl' (\_ p -> p.pos) 0
-    beginning = place <> crouching
+    beginning = if leaps w.start then [("GA from the wrong place", \f -> f{from = player, begin = plain})] else place <> crouching
       where
         place = [(printf "GA from %.1f m off the middle" away, \f -> f{from = middle{pos = player.pos, vel = player.vel, grounded = player.grounded}}) | let away = norm (player.pos - middle.pos), away > 0.05]
         crouching = [(said, \f -> f{begin = begun}) | let begun = startOf gaTick player crouch, Just said <- [crouchOff gaTick crouch w.start begun]]
@@ -168,14 +168,16 @@ startOf gaTick player c
 
 -- | What was off about the crouch before a GA, from how it should have been and how it was.
 crouchOff :: Int -> Crouching -> Start -> Start -> Maybe String
-crouchOff gaTick c wanted was
-  | wanted == was = Nothing
-  | wanted.downFor == 0 = Just "crouched before GA"
-  | was.downFor == 0 = Just "no crouch before GA"
-  | wanted.upFor == 0 && was.upFor > 0 = Just "stood up before GA"
-  | wanted.upFor > 0 && was.upFor == 0 = Just "still crouched at GA"
-  | wanted.upFor /= was.upFor = timing "standing up" (gaTick - wanted.upFor + 1) =<< c.released
-  | otherwise = timing "crouch" (gaTick - begins wanted) =<< c.pressed
+crouchOff gaTick c wanted was = case (wanted, was) of
+  (Start down up', Start down' up'')
+    | wanted == was -> Nothing
+    | down == 0 -> Just "crouched before GA"
+    | down' == 0 -> Just "no crouch before GA"
+    | up' == 0 && up'' > 0 -> Just "stood up before GA"
+    | up' > 0 && up'' == 0 -> Just "still crouched at GA"
+    | up' /= up'' -> timing "standing up" (gaTick - up' + 1) =<< c.released
+    | otherwise -> timing "crouch" (gaTick - begins wanted) =<< c.pressed
+  _leapt -> Nothing
 
 -- | How far a key was from the tick that it should have been in.
 timing :: String -> Int -> Double -> Maybe String

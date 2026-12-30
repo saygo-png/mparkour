@@ -27,8 +27,8 @@ sectionsAt site kind theme gen = case mfilter ends (evalStateT (pullOf site kind
   Just pull -> map (evalStateT (finished kind pull =<< planOf kind pull)) (take tries (splits ways))
   where
     (place, ways) = splitGen gen
-    -- A GA that ends on the ground leaves no time to see why a late launch failed.
-    ends pull = any ((> 0.3) . (.pos.y)) (take 1 (reverse pull.states))
+    -- A GA that ends on the ground leaves no time to see why a late launch failed. But only that regains a bhop.
+    ends pull = leaps theme.opener == any (.grounded) pull.states && (leaps theme.opener || any ((> 0.3) . (.pos.y)) (take 1 (reverse pull.states)))
     tries = if kind `elem` [Open, Tower] then 8 else 1 :: Int
 
 -- | The kinds that work there. From high up the player glides too far for some of them, and in the open there
@@ -50,11 +50,14 @@ themeOf site kind = do
   look <- oneOf [Walls, Towers, Wings, Blocks, Beams]
   -- Sections in a row mostly start differently.
   repeated <- chance 0.3
-  opener <- oneOf (filter (\o -> repeated || o `notElem` map (.route.way.start) (take 1 site.before)) openers) <|> pure plain
+  crouched <- oneOf (filter (\o -> repeated || o `notElem` map (.route.way.start) (take 1 site.before)) openers) <|> pure plain
+  leapt <- if kind == Roof && site.h > 0.5 && has site BunnyHop then chance 0.5 else pure False
+  opener <- if leapt then Leap <$> within 1.8 4.5 <*> pure (max 1 (ticksIn ((from.cpRadius - 0.4) / runSpeed))) <*> (floor <$> within 24 34) else pure crouched
   launches <- oneOf techs <|> pure [Sling 0]
   bhops <- chance 0.3
   pure Theme{look, opener, launches, bhops = bhops && has site BunnyHop}
   where
+    from = startOf site
     openers = plain : [crouchGa | has site CrouchGa] <> [reverseCrouchGa | has site ReverseCrouchGa]
     slings = map (Sling . (* (pi / 180)))
     superjumps = [map (Superjump . ticksIn) [0.5, 0.03, 0.9] | has site SuperJump]
@@ -79,14 +82,15 @@ finished kind pull@Pull{site} plan = do
   let level = levelOf pull plan scenery
       blocks = plan.needed <> scenery
   -- The GA and the sections before are as they were.
-  guard (map (.pos) (take plan.way.after (gaFrom level (standingAt level 0) plan.way.start)) == map (.pos) (take plan.way.after plan.pulls))
+  let started = startedFrom level (standingAt level 0) plan.way.start
+  guard (map (.pos) (take plan.way.after (snd started)) == map (.pos) (take plan.way.after plan.pulls))
   guard (not (any (any (touches 0 (plan.stand <> blocks <> map obstacle plan.red)) . (.flights)) site.before))
   flights <- lift (flightsOf pull plan scenery)
   flight <- lift (listToMaybe flights)
   pure
     Built
       { alone = level
-      , stage = Stage{kind, from, crystal = pull.target, to, platform = plan.stand, blocks, red = plan.red, route = routeOf plan.way plan.pulls flight, flights = map (map (.pos)) (plan.pulls : flights)}
+      , stage = Stage{kind, from, crystal = pull.target, orbs = orbsOf from pull.theme.opener, to, platform = plan.stand, blocks, red = plan.red, route = routeOf plan.way started flight, flights = map (map (.pos)) (uncurry (<>) started : flights)}
       }
   where
     from = startOf site
