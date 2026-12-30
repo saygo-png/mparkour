@@ -84,6 +84,8 @@ data PlayerState = PlayerState
   -- ^ Time left of the boost after a launch (s).
   , boostKept :: Bool
   -- ^ No air drain during the boost, as GA wasn't released (6.3).
+  , cancelled :: Maybe (Double, Double)
+  -- ^ The charge of a GA that was just let go, and how long it still launches (6.3).
   , bhopStored :: Bool
   , beam :: Maybe (Vec, Double)
   -- ^ The beamed crystal, and how long it has been out of sight or range.

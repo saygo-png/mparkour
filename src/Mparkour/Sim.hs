@@ -30,6 +30,7 @@ unplaced =
     , cooldown = 0
     , boost = 0
     , boostKept = False
+    , cancelled = Nothing
     , bhopStored = False
     , beam = Nothing
     , gaLeft = Unlimited
@@ -134,7 +135,7 @@ applyEvent level p0 e = case e.evKind of
   LetGoGa -> letGo
   where
     p = p0{yaw = e.evYaw, pitch = e.evPitch}
-    letGo = endGa p{held = Set.delete GA p.held}
+    letGo = (endGa p){held = Set.delete GA p.held, cancelled = (\g -> (chargeOf g.gaTime, cancelWindow)) <$> p.ga <|> p.cancelled}
 
 -- | The velocity of a launch (6.3) from its charge and look direction. A superjump looks
 -- straight up.
@@ -143,15 +144,23 @@ launchVelocity charge dir = (lerp slingMin slingMax charge * (1 + steepBonus * c
   where
     steep = min 1 (abs (atan2 dir.y (norm (horizontal dir))) / steepestPitch)
 
--- | Ends GA with a slingshot, or straight up with a superjump (6.3).
-launch :: Ga -> Vec -> PlayerState -> PlayerState
-launch g dir p =
-  p{vel = launchVelocity (chargeOf g.gaTime) dir, ga = Nothing, boost = boostTime, grounded = False, slipping = False}
+-- | Ends GA with a launch at some velocity (6.3).
+launch :: Vec -> PlayerState -> PlayerState
+launch vel p = p{vel, ga = Nothing, cancelled = Nothing, boost = boostTime, grounded = False, slipping = False}
+
+-- | The launch of a key: a slingshot, or straight up with a superjump (6.3).
+launchBy :: Action -> PlayerState -> Maybe (Double -> Vec)
+launchBy a p = case a of
+  Jump
+    | Set.member Back p.held && Set.notMember Forward p.held -> Just (\charge -> backwardsSling *^ launchVelocity charge (negate (lookDir p)))
+    | otherwise -> Just (`launchVelocity` lookDir p)
+  Crouch -> Just (`launchVelocity` up)
+  _other -> Nothing
 
 press :: Level -> Action -> PlayerState -> PlayerState
 press level a p
-  | Just g <- p.ga, a == Jump = launch g (lookDir p) p
-  | Just g <- p.ga, a == Crouch = launch g up p
+  | Just velocity <- launchBy a p, Just g <- p.ga = launch (velocity (chargeOf g.gaTime)) p
+  | Just velocity <- launchBy a p, Just (charge, _) <- p.cancelled = let v = velocity charge in launch (withY v.y (cancelKept *^ horizontal v)) p
   | a == Jump && p.grounded = p{vel = withY jumpVelocity (horizontal p.vel), grounded = False, bhopStored = False}
   | a == Beam = p{beam = (,0) <$> facingTarget level p beamRange}
   -- The rest is read from 'held'.
@@ -439,8 +448,8 @@ triggers level body onGround landing p
     next = p.checkpoint + 1
     required = orbsWhere (== RequiredFor next) level
     (have, need) = (length (Set.intersection required withOrbs.collected), length required)
-    -- Outside the circles the ground kills, but not during a GA or on a landing jump.
-    safe = any (inCircle p.pos) (drop p.checkpoint level.checkpoints) || isJust p.ga || landing && bhopReady p
+    -- Outside the circles the ground kills, but not while a GA can launch or on a landing jump.
+    safe = any (inCircle p.pos) (drop p.checkpoint level.checkpoints) || isJust p.ga || isJust p.cancelled || landing && bhopReady p
 
 -- | Picks up the orbs that the body touches.
 takeOrbs :: Level -> Capsule -> PlayerState -> PlayerState
@@ -495,6 +504,7 @@ timers p =
     { ticks = if isJust p.finishedAt || isJust p.skippedFrom then p.ticks else p.ticks + 1
     , cooldown = if isJust p.ga || p.boost > 0 then p.cooldown else max 0 (p.cooldown - tickDt)
     , boost = max 0 (p.boost - tickDt)
+    , cancelled = mfilter ((> 0) . snd) (fmap (subtract tickDt) <$> p.cancelled)
     , bhopStored = p.bhopStored || p.grounded
     , stillFor = if p.slipping && norm p.vel < stillSpeed then p.stillFor + tickDt else 0
     , orbNotice = mfilter ((> 0) . (.noticeLeft)) ((\n -> n{noticeLeft = n.noticeLeft - tickDt}) <$> p.orbNotice)
