@@ -165,4 +165,5 @@ topAt x z poly = do
   guard (x >= poly.polyMin.x && x <= poly.polyMax.x && z >= poly.polyMin.z && z <= poly.polyMax.z)
   let height f = (f.fOffset - f.fNormal.x * x - f.fNormal.z * z) / f.fNormal.y
   top <- listToMaybe (sortOn fst [(height f, f.fNormal) | f <- poly.pFaces, f.fNormal.y > 1e-6])
-  top <$ guard (and [height f <= fst top | f <- poly.pFaces, f.fNormal.y < -1e-6])
+  -- The sides count too: a turned solid doesn't fill its bounds.
+  top <$ guard (and [dot f.fNormal (V3 x (fst top) z) <= f.fOffset | f <- poly.pFaces, f.fNormal.y <= 1e-6])

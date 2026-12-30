@@ -17,7 +17,7 @@ import Mparkour.Procedural qualified as Procedural
 import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim hiding (pulling)
 import Mparkour.Steer
-import Mparkour.Track (Obstacle (..), Track (..), orbTo, outOfSight)
+import Mparkour.Track (Obstacle (..), Track (..), cuboid, orbTo, outOfSight)
 import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
 import System.Directory (listDirectory)
@@ -277,6 +277,8 @@ geometryTests course =
   , testCase "rain lands on top" $ do
       [fst <$> topAt x 1 (box (V3 0 1 0) (V3 2 1 2)) | x <- [-3, 0, 3]] @?= [Nothing, Just 2, Nothing]
       check "on the ramp" (any (\(height, facing) -> abs (height - 1.5) < 1e-6 && facing.y > 0 && facing.z < 0)) (topAt 0 1 (ramp (V3 0 1 0) (V3 2 1 2)))
+      -- A turned wall doesn't fill the corners of its bounds.
+      [fst <$> (topAt x x =<< cuboid (pi / 4) 0 (V3 3 1 0.2)) | x <- [-1, 0, 1]] @?= [Nothing, Just 1, Nothing]
   , testCase "camera_looks_where_the_sim_looks" . sequence_ $
       [ assertBool (show (yaw, pitch)) (near (rotate (look yaw pitch) (V3 0 0 (-1))) (lookDir (newPlayer course){yaw, pitch}))
       | yaw <- [-3, -1.2, 0, 0.4, 2.5]
