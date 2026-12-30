@@ -8,7 +8,11 @@ import Mparkour.Sim
 
 -- | For how many ticks the player eases down into a crouch before GA starts, and then up again.
 -- GA carries that motion along, which bends it.
-data Start = Start {downFor :: Int, upFor :: Int}
+data Start
+  = Start Int Int
+  | -- | Or the player jumps out of the checkpoint, which uses the bhop, and GA starts in the air: which way they
+    -- look, for how many ticks they run up, and how many later GA starts.
+    Leap Double Int Int
   deriving stock (Show, Eq, Ord)
 
 data Move
@@ -52,6 +56,11 @@ plain = Start 0 0
 crouchGa = Start 2 0
 reverseCrouchGa = Start settled 2
 
+leaps :: Start -> Bool
+leaps = \case
+  Leap{} -> True
+  _crouched -> False
+
 -- | A way that works.
 data Route = Route
   { way :: Way
@@ -66,17 +75,26 @@ standingAt level n = (respawn level (newPlayer level){checkpoint = n}){grounded 
 
 -- | How many ticks before GA the player starts to crouch.
 begins :: Start -> Int
-begins s = max 0 (s.downFor + s.upFor - 1)
+begins = \case
+  Start down up' -> max 0 (down + up' - 1)
+  Leap _ run air -> run + air
 
--- | The player after each tick of a GA, for as long as they could launch out of it.
+-- | The player after each tick before a GA, and after each of that, for as long as they could launch out of it.
+startedFrom :: Level -> PlayerState -> Start -> ([PlayerState], [PlayerState])
+startedFrom level p s = takeWhile (isJust . (.ga)) <$> splitAt (begins s) (runLog level p (gaKeys level p s) (begins s + ticksIn 8))
+
 gaFrom :: Level -> PlayerState -> Start -> [PlayerState]
-gaFrom level p s = takeWhile (isJust . (.ga)) (drop (begins s) (runLog level p (gaKeys level p s) (begins s + ticksIn 8)))
+gaFrom level p s = snd (startedFrom level p s)
 
 -- | The keys that start a GA to the crystal.
 gaKeys :: Level -> PlayerState -> Start -> [Event]
-gaKeys level p s = concat [keysAt (yawTo toCrystal) (asin (normalize toCrystal).y) keys | toCrystal <- map (subtract (eyePos p)) (take 1 (activeCrystals level p))]
+gaKeys level p s = case s of
+  Start down up' -> aimed p ([(0, Press Crouch) | down > 0] ++ [(begins s, Press GA)] ++ [(if up' == 0 then begins s + 1 else down, Release Crouch) | down > 0])
+  Leap side run _ -> leap ++ aimed (foldl' (\_ q -> q) p (runLog level p leap (begins s))) [(begins s, Release Forward), (begins s, Press GA)]
+    where
+      leap = keysAt side 0 [(0, Press Forward), (run, Press Jump), (run + 1, Release Jump)]
   where
-    keys = [(0, Press Crouch) | s.downFor > 0] ++ [(begins s, Press GA)] ++ [(if s.upFor == 0 then begins s + 1 else s.downFor, Release Crouch) | s.downFor > 0]
+    aimed q keys = concat [keysAt (yawTo toCrystal) (asin (normalize toCrystal).y) keys | toCrystal <- map (subtract (eyePos q)) (take 1 (activeCrystals level q))]
 
 -- | Keys by their ticks. They come in the middle of a tick, so that rounding can't move them to another.
 keysAt :: Double -> Double -> [(Int, EventKind)] -> [Event]
@@ -110,9 +128,9 @@ arrives states = case break ((> maybe 0 (.checkpoint) (listToMaybe states)) . (.
   (before, there : _) -> Just (before ++ [there])
   _never -> Nothing
 
--- | A way that works, from the player after each tick of its GA and of its flight.
-routeOf :: Way -> [PlayerState] -> [PlayerState] -> Route
-routeOf way pulled flight = Route{way, seconds = tickDt * fromIntegral (begins way.start + way.after + length flight), trail = map (map (.pos)) (take way.after pulled : if null later then [flight] else [before ++ take 1 later, later])}
+-- | A way that works, from the player after each tick before its GA, of that and of its flight.
+routeOf :: Way -> ([PlayerState], [PlayerState]) -> [PlayerState] -> Route
+routeOf way (started, pulled) flight = Route{way, seconds = tickDt * fromIntegral (begins way.start + way.after + length flight), trail = map (map (.pos)) (started <> take way.after pulled : if null later then [flight] else [before ++ take 1 later, later])}
   where
     (before, later) = case break (uncurry bhopped) (zip flight (drop 1 flight)) of
       (a, b) -> (map fst a, if null b then [] else map snd b)
@@ -124,6 +142,7 @@ describe w = begun <> " + " <> techOf w <> angle <> concat [" + bhop" | isJust w
     begun = case w.start of
       Start 0 _ -> "GA"
       Start _ 0 -> "crouch GA"
+      Leap{} -> "jump + orb + GA"
       _up -> "reverse crouch GA"
     angle = case w.move of
       Sling pitch -> " " <> show (round (pitch * 180 / pi) :: Int) <> "°"
@@ -152,10 +171,10 @@ waysThrough level n = map (sortOn (.seconds) . Map.elems) (scanl (\known -> mayb
     around = nearby level n
     faster a b = if a.seconds < b.seconds then a else b
     found =
-      [ ((start, kind),) <$> listToMaybe (mapMaybe (\end -> let w = way{end} in routeOf w pulled <$> arrives (flownOn around w q)) ends)
+      [ ((start, kind),) <$> listToMaybe (mapMaybe (\end -> let w = way{end} in routeOf w (started, pulled) <$> arrives (flownOn around w q)) ends)
       | Just goal <- [level.checkpoints !? (n + 1)]
       , start <- [plain, crouchGa, reverseCrouchGa]
-      , let pulled = gaFrom around p start
+      , let (started, pulled) = startedFrom around p start
       , (after, q) <- drop 2 (everyNth (ticksIn 0.08) (zip [1 ..] pulled))
       , (kind, move) <- [(0 :: Int, Sling (k * pi / 18)) | k <- [0 .. 5]] ++ [(1, Superjump (ticksIn 0.5)), (2, Cancel), (3, Sling (-(pi / 4)))]
       , let way = Way{start, after, heading = yawTo (goal.cpCentre - q.pos), move, bhop = Nothing, end = maxBound}

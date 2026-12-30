@@ -150,7 +150,7 @@ roof :: Pull -> Draw Plan
 roof pull@Pull{site} = do
   start <- if pull.target.y > standHeight then (+ away) <$> within 0.5 2.5 else within (0.6 * away) (1.1 * away)
   above <- (\r -> standHeight + 0.8 + 5 * r * r) <$> within 0 1
-  overRed <- if has site BunnyHop then chance 0.5 else pure True
+  overRed <- if has site BunnyHop then chance (if leaps pull.theme.opener then 0 else 0.5) else pure True
   let floorTo end = [poly | overRed, Just poly <- [slabAt pull (-0.5) 0.05 ((startOf site).cpRadius + 0.3) (end - 0.25)]]
       whole = maybeToList (obstacle <$> slabAt pull above (above + 25) start (start + 40))
       pulls = pulledPast pull (floorTo 50) whole

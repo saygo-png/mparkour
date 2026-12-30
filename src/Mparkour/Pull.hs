@@ -31,6 +31,7 @@ data Stage = Stage
   { kind :: Kind
   , from :: Checkpoint
   , crystal :: Vec
+  , orbs :: [Vec]
   , to :: Checkpoint
   , platform :: [Obstacle]
   -- ^ What its checkpoint stands on, if that isn't the ground.
@@ -77,12 +78,22 @@ data Pull = Pull
   -- ^ The player after each tick of it.
   }
 
+-- | Which orbs a section has that starts like this: one beside its checkpoint that is too high to walk into, and
+-- too far away to come back from. So the player has used the bhop, and only gets it back by touching the
+-- ground in GA.
+orbsOf :: Checkpoint -> Start -> [Vec]
+orbsOf from = \case
+  Leap side _ _ -> [from.cpCentre + (from.cpRadius + 2.8) *^ dirOf side 0 + V3 0 2.5 0]
+  _crouched -> []
+
 pullOf :: Site -> Kind -> Theme -> Draw Pull
 pullOf site kind theme = do
   yaw <- (site.recipe.turns *) <$> upTo (harder 0.4 1.1 1.3 h)
   aside <- upTo (if kind == Open then harder 0.3 1.1 1.4 h else 0.6)
   high <-
     if
+      -- Low enough for the end of GA to touch the ground.
+      | Leap{} <- theme.opener -> subtract from.y <$> within 0.9 1.3
       | kind == Roof -> subtract from.y <$> within 1 5
       | kind `elem` [Fence, Ledge] -> within 2 6
       | any steep theme.launches -> within 4 12
@@ -130,6 +141,7 @@ levelWith pull red solids to =
     { solids = map (Solid Ground . (.poly)) (solids <> pull.around)
     , killZones = red <> concatMap (.red) pull.site.before
     , crystals = [Crystal pull.target (Turn 0 0)]
+    , orbs = map (orbTo 1) (orbsOf (startOf pull.site) pull.theme.opener)
     , checkpoints = startOf pull.site : maybeToList to
     }
 

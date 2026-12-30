@@ -12,9 +12,10 @@ data Track = Track {level :: Level, paved :: Set (Int, Int)}
 begun :: Checkpoint -> Level -> Track
 begun start level = pave start.cpCentre Track{level = level{checkpoints = [start]}, paved = Set.empty}
 
--- | Adds a section: its solids, where its floor kills, its crystal and the checkpoint at its end.
-extended :: [Obstacle] -> [Poly] -> Vec -> Checkpoint -> Track -> Track
-extended obstacles red crystal to t = pave to.cpCentre t{level = longer}
+-- | Adds a section: its solids, where its floor kills, its crystal, where its orbs are, and the checkpoint at
+-- its end.
+extended :: [Obstacle] -> [Poly] -> Vec -> [Vec] -> Checkpoint -> Track -> Track
+extended obstacles red crystal orbs to t = pave to.cpCentre t{level = longer}
   where
     l = t.level
     longer =
@@ -22,8 +23,13 @@ extended obstacles red crystal to t = pave to.cpCentre t{level = longer}
         { solids = l.solids ++ map (Solid Ground . (.poly)) obstacles
         , killZones = l.killZones ++ red
         , crystals = l.crystals ++ [Crystal crystal (Turn (length l.checkpoints - 1) 0)]
+        , orbs = l.orbs ++ map (orbTo (length l.checkpoints)) orbs
         , checkpoints = l.checkpoints ++ [to]
         }
+
+-- | An orb that the player needs for a checkpoint.
+orbTo :: Int -> Vec -> Orb
+orbTo n centre = Orb{orbCentre = centre, orbRadius = 0.5, orbKind = RequiredFor n, orbSection = n - 1}
 
 -- | Makes ground around a point, further than the player can see. It is made of tiles,
 -- since the GPU is too imprecise for one that is large enough for a whole course.

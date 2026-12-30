@@ -344,13 +344,15 @@ Still open:
   - Obstacles around a flight under the open sky that ends on the ground or on a platform. They are walls, towers, V-shaped
     wings, deep blocks or beams on random sides of the flight.
   - A top as high as a launch gets.
-  - A checkpoint as far as a slingshot gets under a low roof, with a bhop or over a red floor that kills.
+  - A checkpoint as far as a slingshot gets under a low roof, with a bhop or over a red floor that kills. Hard maps
+    sometimes put an orb beside the checkpoint before it, too high to walk into. The player jumps off for it, which uses
+    the bhop, and only gets there by touching the ground in GA, which gives it back. [USER]
   - A wall that hangs down, and right behind it a red block as high as a slingshot from under the wall gets.
   - The same with a platform instead of the block.
 - The last four make an exact launch count without long flights, as they are at the end of what the player can reach.
   Under the open sky there is always an easier way, so hard sections only use the first kind if a map can't have the others.
 - Sections are over fast, so that maps are snappy and good to speedrun [USER]: a way takes at most about 2.7 s from
-  the start of its GA.
+  the start of its GA, and a jump for an orb about 0.7 s before that.
 - Difficulty is the margin of error: the smaller it is, the harder the section. [USER] The way that a section is made
   around works at about 17 ticks in a row at most at difficulty 1, at 7 at 10, and at 1 from 18 on. The aim, the
   checkpoints and the gaps shrink with it.
@@ -360,7 +362,9 @@ Still open:
   kind that work at too many ticks in a row: 24 at 10, and 8 from 14 on, with 2 degrees of aim. It leaves
   none out, whatever the timing of the crouch, the steering in the air, the glides and a bhop on the way. [USER] A
   launch counts if it leaves 5 cm of room beside solids and at the checkpoint's edge. It doesn't know that the edge of
-  an obstacle can push a player up, and leaves out backwards and cancelled slingshots, which are only slower ones. It is C with SIMD. [USER]
+  an obstacle can push a player up, and leaves out backwards and cancelled slingshots, which are only slower ones. It
+  takes a player who jumps for an orb to start GA up to 1 m from where the way does, at any speed they can run, and to
+  always have the bhop back. It is C with SIMD. [USER]
 - Some options leave an easier way nearly everywhere, so what is allowed grows with the tries for a section. Without
   slingshots and superjumps, or without heights, a map doesn't get harder than at about 5.
 - Long glides are no fun, so the ways only have short ones [USER]: at most a second at difficulty 1, and less in harder sections.
