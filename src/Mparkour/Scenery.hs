@@ -1,7 +1,8 @@
 -- | Random obstacles for procedural sections, around the flights that get through.
-module Mparkour.Scenery (Draw, within, oneOf, chance, splits, Look (..), gate, touches) where
+module Mparkour.Scenery (Draw, within, oneOf, chance, attempts, splits, Look (..), gate, touches) where
 
-import Control.Monad.State.Strict (StateT, lift, state)
+import Control.Monad.State.Strict (StateT, evalStateT, lift, state)
+import Data.Foldable (asum)
 import Data.Functor ((<&>))
 import Mparkour.Geometry
 import Mparkour.Player
@@ -24,6 +25,10 @@ oneOf xs = within 0 1 >>= \r -> lift (xs !? floor (r * fromIntegral (length xs))
 chance :: Double -> Draw Bool
 chance often = (< often) <$> within 0 1
 
+-- | What the first of so many tries gives that works.
+attempts :: Int -> Draw a -> Draw a
+attempts n draw = state splitGen >>= lift . asum . map (evalStateT draw) . take n . splits
+
 -- | As many independent generators as needed.
 splits :: StdGen -> [StdGen]
 splits = unfoldr (Just . splitGen)
@@ -45,10 +50,10 @@ data Look
 data Side = OnLeft | OnRight | Above | Below
 
 -- | What stands around one place of a flight, in the way of everything but these flights. It is on some
--- sides of them, more or less close. Nothing hangs over the player when the sky should stay open.
-gate :: Double -> Bool -> Look -> [[Vec]] -> PlayerState -> Draw [Poly]
-gate h open style flights p = do
-  sides <- oneOf ([[OnLeft], [OnRight], [Below, OnLeft], [Below, OnRight], [OnLeft, OnRight]] <> if open then [] else [[Above], [Below, Above]])
+-- sides of them, more or less close.
+gate :: Double -> Look -> [[Vec]] -> PlayerState -> Draw [Poly]
+gate h style flights p = do
+  sides <- oneOf [[OnLeft], [OnRight], [Below, OnLeft], [Below, OnRight], [OnLeft, OnRight], [Above], [Below, Above]]
   -- Straight across the flight, or at an angle to it.
   turned <- (\angle -> oneOf [0, angle]) =<< within (-0.8) 0.8
   size <- within 0 1

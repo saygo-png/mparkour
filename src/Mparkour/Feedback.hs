@@ -38,7 +38,7 @@ noTry = Try{crouch = Crouching Nothing Nothing, pulled = Nothing, launched = Not
 -- | A try after another tick, from the tick's number, its events, and the player before and after it.
 watch :: Int -> [Event] -> PlayerState -> PlayerState -> Try -> Try
 watch tick now before after t0
-  | isJust after.ga && (isNothing t.pulled || isJust t.landed) = noTry{crouch, pulled = Just (tick, before, crouch)}
+  | isJust after.ga && (isNothing t.pulled || isJust t.landed || isNothing before.ga) = noTry{crouch, pulled = Just (tick, before, crouch)}
   | isNothing t.pulled || isJust t.landed = t
   | otherwise = t{launched, landed = tick <$ guard (after.grounded && isNothing after.ga)}
   where
@@ -51,10 +51,14 @@ watch tick now before after t0
     launched = case t.launched of
       Just l -> Just l{later = foldl' (flip (:)) l.later now}
       Nothing -> left <$ guard (isJust before.ga && isNothing after.ga)
-    left = Launched{tick, place = before.pos, event, later = foldl' (flip (:)) [Event at after.yaw after.pitch (Press a) | a <- Set.toList before.held] rest}
-    (event, rest) = maybe (Nothing, now) (first Just) (uncons (dropWhile (not . leaves . (.evKind)) now))
+    left = Launched{tick, place = before.pos, event, later = foldl' (flip (:)) [Event at after.yaw after.pitch (Press a) | a <- Set.toList before.held] (sooner <> rest)}
+    (sooner, others) = break (leaves . (.evKind)) now
+    (event, rest) = maybe (Nothing, others) (first Just) (uncons others)
     at = maybe (fromIntegral tick * tickMs) (.evTime) event
-    leaves = (`elem` [Press Jump, Press Crouch, Release GA, LetGoGa])
+
+-- | Whether a key ends GA.
+leaves :: EventKind -> Bool
+leaves = (`elem` [Press Jump, Press Crouch, Release GA, LetGoGa])
 
 -- | A GA and what comes after it.
 data Flight = Flight
@@ -80,7 +84,8 @@ mistake whole n w now t = do
     bearing at = yawTo (goal.cpCentre - at)
     launchOf f = let pulls = take f.launchAt (gaFrom level f.from f.begin) in (length pulls == f.launchAt, foldl' (\_ p -> p) f.from pulls)
     -- If GA ends before the launch, there is none.
-    fly f = let (inTime, q) = launchOf f in q : playedKeys level (bearing q.pos + f.turned) f.tilt (if inTime then f.keys else drop 1 f.keys) q
+    fly f = let (inTime, q) = launchOf f in q : playedKeys level (bearing q.pos + f.turned) f.tilt (if inTime then f.keys else drop (launchKey + 1) f.keys) q
+    launchKey = length (takeWhile (not . leaves . snd) (keysOf w))
     straight = Flight{from = middle, begin = w.start, launchAt = w.after, turned = 0, tilt = pitchOf w.move, keys = keysOf w}
     aimed = straight{turned = w.heading - bearing (snd (launchOf straight)).pos}
     flown' = let states = fly aimed in fromMaybe states (arrives states)
@@ -97,14 +102,13 @@ mistake whole n w now t = do
         place = [(printf "GA from %.1f m off the middle" away, \f -> f{from = middle{pos = player.pos, vel = player.vel, grounded = player.grounded}}) | let away = norm (player.pos - middle.pos), away > 0.05]
         crouching = [(said, \f -> f{begin = begun}) | let begun = startOf gaTick player crouch, Just said <- [crouchOff gaTick crouch w.start begun]]
     -- From the launch key on.
-    differences l event = launching <> looking <> concat (zipWith (keyOff l) [1 ..] (drop 1 way.keys))
+    differences l event = launching <> looking <> concat [keyOff l i key | (i, key) <- zip [0 ..] way.keys, i /= launchKey]
       where
         launching = [(said, \f -> f{launchAt = l.tick - gaTick}) | Just said <- [timing (techOf w) (gaTick + w.after) event.evTime]]
         looking = case w.move of
-          Sling at ->
-            [(degrees up' "high" "low", \f -> f{tilt = event.evPitch}) | let { up' = event.evPitch - at }, off up'] <> sideways event
           Superjump _ -> sideways (fromMaybe event (find ((== Press Forward) . (.evKind)) (reverse l.later)))
           Cancel -> []
+          _sling -> [(degrees up' "high" "low", \f -> f{tilt = event.evPitch}) | let { up' = event.evPitch - pitchOf w.move }, off up'] <> sideways event
         sideways e = [(degrees left "far left" "far right", \f -> f{turned = way.turned + left}) | let left = wrapped (e.evYaw - bearing l.place - way.turned), off left]
         off angle = abs angle > 0.002
     degrees :: Double -> String -> String -> String
@@ -120,8 +124,10 @@ mistake whole n w now t = do
         moved to f = f{keys = [if j == i then (to, kind) else key | (j, key) <- zip [0 :: Int ..] f.keys]}
         name = case kind of
           Press Forward -> "forward"
+          Press Back -> "back"
           Press _ -> if Just k == (snd <$> w.bhop) then "bhop" else "glide"
           Release Jump -> "glide end"
+          Release Back -> "back release"
           _letGo -> "GA release"
     -- The worst of some differences.
     worst found = listToMaybe (sortOn (Down . fst) [(m, said) | (said, change) <- found, let m = missed (change way), snd m > 0.01])
@@ -130,9 +136,10 @@ mistake whole n w now t = do
         Just event -> Just (l, event)
         -- The key came after the end of GA.
         Nothing -> do
-          event <- find (\e -> Just e.evKind == (snd <$> listToMaybe way.keys) && e.evTime > fromIntegral l.tick * tickMs) (reverse l.later)
+          event <- find (\e -> Just e.evKind == (snd <$> way.keys !? launchKey) && e.evTime > fromIntegral l.tick * tickMs) (reverse l.later)
           Just (l{tick = floor (event.evTime / tickMs), later = filter (/= event) l.later}, event)
   capital <$> case launch of
+    _none | Relay{} <- w.start, player.grounded -> Just "no second GA"
     Nothing
       | Just ((True, _), said) <- worst beginning -> Just said
       | otherwise -> "no " <> techOf w <$ guard (over > gaTick + w.after)
@@ -149,6 +156,7 @@ mistake whole n w now t = do
     same a b = a == b || a == LetGoGa && b == Release GA
     otherTech kind = case (kind, w.move) of
       (Press Jump, Sling _) -> Nothing
+      (Press Jump, BackSling _) -> Nothing
       (Press Crouch, Superjump _) -> Nothing
       (Press Jump, _) -> Just "sling"
       (Press _, _) -> Just "SJ"

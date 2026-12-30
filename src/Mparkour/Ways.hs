@@ -13,11 +13,15 @@ data Start
   | -- | Or the player jumps out of the checkpoint, which uses the bhop, and GA starts in the air: which way they
     -- look, for how many ticks they run up, and how many later GA starts.
     Leap Double Int Int
+  | -- | Or a slingshot out of another GA, after so many ticks, where they look, and in which tick the GA starts.
+    Relay Int Double Double Int
   deriving stock (Show, Eq, Ord)
 
 data Move
   = -- | A slingshot with this pitch.
     Sling Double
+  | -- | One with the back key, which goes where this doesn't look: up when the pitch is down.
+    BackSling Double
   | -- | A superjump, with forward pressed so many ticks after it.
     Superjump Int
   | -- | Letting go of GA, and gliding once that no longer launches.
@@ -58,8 +62,8 @@ reverseCrouchGa = Start settled 2
 
 leaps :: Start -> Bool
 leaps = \case
-  Leap{} -> True
-  _crouched -> False
+  Start{} -> False
+  _inTheAir -> True
 
 -- | A way that works.
 data Route = Route
@@ -78,6 +82,7 @@ begins :: Start -> Int
 begins = \case
   Start down up' -> max 0 (down + up' - 1)
   Leap _ run air -> run + air
+  Relay _ _ _ again -> again
 
 -- | The player after each tick before a GA, and after each of that, for as long as they could launch out of it.
 startedFrom :: Level -> PlayerState -> Start -> ([PlayerState], [PlayerState])
@@ -90,10 +95,10 @@ gaFrom level p s = snd (startedFrom level p s)
 gaKeys :: Level -> PlayerState -> Start -> [Event]
 gaKeys level p s = case s of
   Start down up' -> aimed p ([(0, Press Crouch) | down > 0] ++ [(begins s, Press GA)] ++ [(if up' == 0 then begins s + 1 else down, Release Crouch) | down > 0])
-  Leap side run _ -> leap ++ aimed (foldl' (\_ q -> q) p (runLog level p leap (begins s))) [(begins s, Release Forward), (begins s, Press GA)]
-    where
-      leap = keysAt side 0 [(0, Press Forward), (run, Press Jump), (run + 1, Release Jump)]
+  Leap side run _ -> andThen (keysAt side 0 [(0, Press Forward), (run, Press Jump), (run + 1, Release Jump)]) [Release Forward]
+  Relay launch yaw pitch _ -> andThen (aimed p [(0, Press GA)] ++ keysAt yaw pitch [(launch, Press Jump), (launch + 1, Release Jump)]) [Release GA]
   where
+    andThen keys done = keys ++ aimed (foldl' (\_ q -> q) p (runLog level p keys (begins s))) [(begins s, key) | key <- done ++ [Press GA]]
     aimed q keys = concat [keysAt (yawTo toCrystal) (asin (normalize toCrystal).y) keys | toCrystal <- map (subtract (eyePos q)) (take 1 (activeCrystals level q))]
 
 -- | Keys by their ticks. They come in the middle of a tick, so that rounding can't move them to another.
@@ -103,6 +108,7 @@ keysAt yaw pitch keys = sortOn (.evTime) [Event ((fromIntegral k + 0.5) * tickMs
 launchKeys :: Move -> [(Int, EventKind)]
 launchKeys = \case
   Sling _ -> [(0, Press Jump)]
+  BackSling _ -> [(0, Press Back), (0, Press Jump), (1, Release Back)]
   Superjump forward -> [(0, Press Crouch), (1, Press Jump), (forward, Press Forward)]
   Cancel -> [(0, Release GA), (ceiling (cancelWindow / tickDt), Press Jump)]
 
@@ -113,6 +119,7 @@ playedKeys level yaw pitch keys p = takeWhile ((== p.deaths) . (.deaths)) (runLo
 pitchOf :: Move -> Double
 pitchOf = \case
   Sling at -> at
+  BackSling at -> at
   _other -> 0
 
 -- | The keys of a way from its launch on, which is the first of them.
@@ -143,15 +150,18 @@ describe w = begun <> " + " <> techOf w <> angle <> concat [" + bhop" | isJust w
       Start 0 _ -> "GA"
       Start _ 0 -> "crouch GA"
       Leap{} -> "jump + orb + GA"
+      Relay{} -> "GA + sling + orb + GA"
       _up -> "reverse crouch GA"
     angle = case w.move of
-      Sling pitch -> " " <> show (round (pitch * 180 / pi) :: Int) <> "°"
-      _other -> ""
+      Superjump _ -> ""
+      Cancel -> ""
+      _sling -> " " <> show (round (pitchOf w.move * 180 / pi) :: Int) <> "°"
 
 -- | The name of a way's launch.
 techOf :: Way -> String
 techOf w = case w.move of
   Sling pitch -> if w.end <= 1 && pitch < 0 then "slingdown" else "sling"
+  BackSling _ -> "backwards sling"
   Superjump _ -> "SJ"
   Cancel -> "cancel"
 

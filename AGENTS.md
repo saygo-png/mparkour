@@ -381,18 +381,19 @@ Still open:
   are made, with a bar that moves smoothly. It stays until the map is drawn. The mouse stays free, and the work goes on
   in the background. A Cancel button goes back to the options, and Escape does nothing. [USER] Then a click starts the run.
 - It plays like any other map: a reset or a restart keeps it. [USER]
-- Sections are varied and need different techs. A map goes up and down, and not every section has a tight roof. [USER]
-  There are several kinds, and sections in a row are of different ones if they can be:
-  - Obstacles around a flight under the open sky that ends on the ground or on a platform. They are walls, towers, V-shaped
-    wings, deep blocks or beams on random sides of the flight.
-  - A top as high as a launch gets.
-  - A checkpoint as far as a slingshot gets under a low roof, with a bhop or over a red floor that kills. Hard maps
-    sometimes put an orb beside the checkpoint before it, too high to walk into. The player jumps off for it, which uses
-    the bhop, and only gets there by touching the ground in GA, which gives it back. [USER]
-  - A wall that hangs down, and right behind it a red block as high as a slingshot from under the wall gets.
-  - The same with a platform instead of the block.
-- The last four make an exact launch count without long flights, as they are at the end of what the player can reach.
-  Under the open sky there is always an easier way, so hard sections only use the first kind if a map can't have the others.
+- Difficulty is only about precise inputs, and about finding out how to get from one checkpoint to the next. It is
+  never about how far something is. [USER]
+- Sections need different techs of 7.1. [USER] The generator picks how a section starts, how the player leaves GA,
+  and whether there is a bhop, and builds the section around that. It picks what is the least like the sections before.
+  - Starts: GA, crouch GA, reverse crouch GA, a slingshot through a refresh orb into a second GA, or a jump off the
+    checkpoint for an orb. That jump uses the bhop, and touching the ground in GA gives it back. [USER]
+  - Ways out of GA: slingshot, backwards slingshot, slingdown, superjump, or a cancel.
+  - No section needs a cancelled slingshot, since its numbers aren't measured in Overwatch yet. [USER]
+- Gates make inputs count. A gate is a red bar to go over or under, with an orb in it that the player needs. The orb
+  sticks out only as far as the height may be off, down to about 20 cm. One is across the flight. Another one is across
+  GA, where only one kind of GA gets through. At the lowest difficulties there are nearly none.
+- Around the flights are random walls, towers, V-shaped wings, deep blocks or beams. A map goes up and down, and not
+  every section has a tight roof. [USER]
 - Sections are over fast, so that maps are snappy and good to speedrun [USER]: a way takes at most about 2.7 s from
   the start of its GA, and a jump for an orb about 0.7 s before that.
 - Difficulty is the margin of error: the smaller it is, the harder the section. [USER] The way that a section is made
@@ -400,18 +401,12 @@ Still open:
   checkpoints and the gaps shrink with it.
 - The difficulty sliders say what their number means: how many milliseconds too early or too late a launch may be, and
   how wide the checkpoint is. [USER]
-- A player who does something else has it no easier. [USER] From difficulty 8 on a search looks for launches of any
-  kind that work at too many ticks in a row: 24 at 10, and 8 from 14 on, with 2 degrees of aim. It leaves
-  none out, whatever the timing of the crouch, the steering in the air, the glides and a bhop on the way. [USER] A
-  launch counts if it leaves 5 cm of room beside solids and at the checkpoint's edge. It doesn't know that the edge of
-  an obstacle can push a player up, and leaves out backwards and cancelled slingshots, which are only slower ones. It
-  takes a player who jumps for an orb to start GA up to 1 m from where the way does, at any speed they can run, and to
-  always have the bhop back. It is C with SIMD. [USER]
-- Some options leave an easier way nearly everywhere, so what is allowed grows with the tries for a section. Without
-  slingshots and superjumps, or without heights, a map doesn't get harder than at about 5.
+- A player who does something else has it no easier. [USER] Every section is tried with other kinds of GA and launches
+  that aim at the last orb. It is thrown away if one of them works for much longer than the way should, with room to aim.
+- Some options leave little that works, so the time for a launch grows with the tries for a section.
 - Long glides are no fun, so the ways only have short ones [USER]: at most a second at difficulty 1, and less in harder sections.
-- The generator and the search have no rules or constants of their own: ways are played in the sim, and the search gets its
-  numbers from it, so a change of a constant (3) changes both. [USER] The tests compare the search with random play.
+- The generator has no rules or constants of its own: everything is played in the sim, so a change of a constant (3)
+  changes the maps too. [USER]
 
 ### 10.3 The ways through a section
 
@@ -552,7 +547,7 @@ players as GA targets (a gameplay change that needs its own design).
 The game is a web wasm based game written in Haskell using the miso library.
 When writing it, look for opportunities where you can use existing libraries to write less code.
 
-Every line of code is a liability. `app`, `src` and `cbits` have at most 5600 lines, as `tokei` counts them
+Every line of code is a liability. `app` and `src` have at most 5600 lines, as `tokei` counts them
 (without comments and blank lines). The `size` check fails past that. The point is code that is easy to understand
 and maintain: reuse and abstractions make room, not dense lines. [USER]
 

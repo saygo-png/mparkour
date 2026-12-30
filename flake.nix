@@ -55,7 +55,7 @@
       mparkour = self.callCabal2nix "mparkour" (lib.fileset.toSource {
         root = ./.;
         # web/maps for the tests, which check that the game's maps load.
-        fileset = lib.fileset.unions [./mparkour.cabal ./src ./cbits ./app ./test ./web/maps];
+        fileset = lib.fileset.unions [./mparkour.cabal ./src ./app ./test ./web/maps];
       }) {};
     };
     wasmHaskellPackagesWith = pkgs: overrides:
@@ -159,7 +159,7 @@
       size = pkgs.runCommand "mparkour-size" {nativeBuildInputs = [pkgs.tokei pkgs.jq];} ''
         cd ${lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [./app ./src ./cbits];
+          fileset = lib.fileset.unions [./app ./src];
         }}
         tokei
         lines=$(tokei --output json | jq .Total.code)

@@ -36,6 +36,7 @@ library
     Mparkour.Bindings
     Mparkour.Config
     Mparkour.Feedback
+    Mparkour.Gate
     Mparkour.Geometry
     Mparkour.Ghosts
     Mparkour.Level
@@ -51,7 +52,6 @@ library
     Mparkour.Scheme
     Mparkour.Section
     Mparkour.Sim
-    Mparkour.Steer
     Mparkour.Track
     Mparkour.Ways
 
@@ -63,20 +63,6 @@ library
 
   -- The generator of procedural maps plays a lot in the sim, so this is fast in every build.
   ghc-options: -O2
-  c-sources: cbits/steer.c
-  cc-options:
-    -O3
-    -Wno-psabi
-    -fno-math-errno
-
-  -- With AVX2, the tests take half as long. FP contraction would round differently than wasm does.
-  if arch(wasm32)
-    cc-options: -msimd128
-
-  if arch(x86_64)
-    cc-options:
-      -march=x86-64-v3
-      -ffp-contract=off
 
 -- The browser game: a miso app around the sim, rendering with three.js.
 executable mparkour
