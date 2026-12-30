@@ -23,6 +23,9 @@ runs:
     - uses: nixbuild/nix-quick-install-action@v35
       with:
         nix_conf: max-jobs = auto
+        # Unpacking the cache onto the disk takes three times as long. Up to 11 of the 16 GB are used, when the
+        # toolchain has to be built.
+        nix_on_tmpfs: true
 
     # The wasm toolchain isn't on cache.nixos.org (Nix unpacks ghc-wasm-meta's
     # tarballs), so the Nix store is cached. It only holds the `wasm` dev shell:

@@ -131,26 +131,16 @@ async function bindGa(page) {
   return keys.join() === "L Shift,R Shift,G";
 }
 
-/* Turns off the rain. It takes software WebGL too long to draw it in every frame. */
-async function stopRain(page) {
-  await page.click("button:text-is('Settings')", { timeout: 30_000 });
-  await page.locator(".row", { hasText: /^Rain/ }).locator("input").uncheck();
-}
-
 /* Stops the page's clock, which then only moves when the test moves it. */
 async function pauseClock(page) {
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
   await page.clock.runFor(500);
 }
 
-/* Lets a page whose clock runs draw only 20 frames a second: software WebGL would
-keep all cores busy, which the rest of the test needs. The browser still says when to
-draw, so that frames it can't keep up with don't pile up. */
-async function drawLess(page) {
-  await page.addInitScript(() => {
-    const nextFrame = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = (draw) => setTimeout(() => nextFrame(draw), 40);
-  });
+/* WebGL draws nothing: in software that would keep all cores busy, which the rest of the test needs.
+web/link-preview.mjs has the game draw. Runs in the page. */
+function drawNothing() {
+  for (const draw of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) WebGL2RenderingContext.prototype[draw] = () => {};
 }
 
 const checkpointShown = (page) =>
@@ -302,18 +292,24 @@ async function startMade(page, wait) {
   return true;
 }
 
+/* Has the game make a procedural map. */
+async function makeMap(page, checkpoints, wait) {
+  await page.click("button:text-is('Procedural')");
+  await wait(100);
+  await page.locator(".row", { hasText: /^Checkpoints/ }).locator("input").fill(checkpoints);
+  await page.locator("button:text-is('Play'):visible").last().click();
+}
+
 /* Makes a procedural map, plays it and walks out of the checkpoint; true if the
 mouse is free until a click starts it, the clock only runs from then on, the way to the next checkpoint is there at once, and walking out only
 resets the player, on the same map. */
 async function proceduralMap(page) {
-  await page.click("button:text-is('Procedural')");
-  await page.clock.runFor(100);
-  await page.locator("button:text-is('Play'):visible").last().click();
+  await makeMap(page, "4", (ms) => page.clock.runFor(ms));
   for (let i = 0; i < 100 && (await page.locator(".loading").count()) === 0; i++) await page.clock.runFor(20);
-  if (!/Making the map: \d \/ 9/.test(await page.locator(".loading").textContent())) return false;
+  if (!/Making the map: \d \/ 4/.test(await page.locator(".loading").textContent())) return false;
   if (!(await startMade(page, (ms) => page.clock.runFor(ms)))) return false;
   const status = () => page.locator(".status").textContent();
-  if (!/Checkpoint 1 \/ 9.*0:00\..*Deaths 0/.test(await status())) return false;
+  if (!/Checkpoint 1 \/ 4.*0:00\..*Deaths 0/.test(await status())) return false;
   const pressT = () => page.evaluate(() => ["keydown", "keyup"].forEach((e) => window.dispatchEvent(new KeyboardEvent(e, { code: "KeyT" }))));
   await pressT();
   await page.clock.runFor(100);
@@ -322,7 +318,7 @@ async function proceduralMap(page) {
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" })));
   await page.clock.runFor(1500);
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyW" })));
-  return /Checkpoint 1 \/ 9.*Deaths [1-9]/.test(await status());
+  return /Checkpoint 1 \/ 4.*Deaths [1-9]/.test(await status());
 }
 
 /* Starts infinite mode from the menu and walks out of the checkpoint; true if that
@@ -342,7 +338,7 @@ async function infiniteRun(page) {
 without the menu. */
 async function linkedMap(browser, url, phone) {
   const page = await browser.newPage({ viewport: { width: 480, height: 270 }, hasTouch: phone, isMobile: phone });
-  await drawLess(page);
+  await page.addInitScript(drawNothing);
   await page.goto(`${url}?play=test-course.map`);
   await page.locator(".invitation")[phone ? "tap" : "click"]({ timeout: 30_000 });
   const started = await page
@@ -368,7 +364,7 @@ async function* rooms(browser, url) {
     // The browsers here connect directly, without the service's servers.
     await context.route(/metered\.live/, (route) => route.fulfill({ json: [] }));
     const page = await context.newPage();
-    await drawLess(page);
+    await page.addInitScript(drawNothing);
     await page.goto(address);
     await page.click("button:text-is('Multiplayer')", { timeout: 30_000 });
     await page.locator("input[type=text]").fill(name);
@@ -391,13 +387,12 @@ async function* rooms(browser, url) {
   }, secret);
   yield [(await shows(anna, "Ben: In the menu")) && (await shows(ben, "Anna: In the menu")), "a friend with the link joins a room"];
   const strangerTries = stranger.waitForTimeout(5000);
-  await anna.click("button:text-is('Procedural')");
-  await anna.locator(".row", { hasText: "Infinite mode" }).locator("button").click();
+  await makeMap(anna, "2", (ms) => anna.waitForTimeout(ms));
   await startMade(anna, (ms) => anna.waitForTimeout(ms));
-  yield [await shows(ben, "Anna: Infinite mode"), "a friend sees that the other one plays"];
+  yield [await shows(ben, "Anna: Procedural map"), "a friend sees that the other one plays"];
   await ben.click("button:text-is('Join')");
   await startMade(ben, (ms) => ben.waitForTimeout(ms));
-  yield [(await shows(anna, "Ben: Checkpoint 1")) && (await shows(ben, "Anna: Checkpoint 1")), "joining a friend starts the same infinite course"];
+  yield [(await shows(anna, "Ben: Checkpoint 1")) && (await shows(ben, "Anna: Checkpoint 1")), "joining a friend starts the same procedural map"];
   await strangerTries;
   yield [!(await stranger.evaluate(() => window.met)), "nobody joins a room without the link"];
   yield [seen.length > 0 && !new RegExp(`${secret}|typ (host|srflx)|a=ice`).test(seen.join()), "the relay sees neither the secret nor addresses"];
@@ -410,7 +405,8 @@ async function openGame(browser, url, errors, paused) {
   const page = await browser.newPage({ viewport: { width: 480, height: 270 } });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  await (paused ? page.clock.install() : drawLess(page));
+  if (paused) await page.clock.install();
+  await page.addInitScript(drawNothing);
   await page.goto(url);
   await page.locator(".map").first().waitFor({ timeout: 30_000 });
   return page;
@@ -419,7 +415,6 @@ async function openGame(browser, url, errors, paused) {
 async function* course(browser, url, errors) {
   const page = await openGame(browser, url, errors, true);
   yield [true, "the menu opens on the map selection"];
-  await stopRain(page);
   yield [await bindGa(page), "the controls bind a key and remember it"];
   await page.click("button:text-is('Play')", { timeout: 30_000 });
   const card = page.locator(".map").first();
@@ -449,14 +444,12 @@ async function* course(browser, url, errors) {
 
 async function* procedural(browser, url, errors) {
   const page = await openGame(browser, url, errors, true);
-  await stopRain(page);
   await pauseClock(page);
   yield [await proceduralMap(page), "a procedural map starts once it is loaded, knows its ways, and a reset keeps it"];
 }
 
 async function* infinite(browser, url, errors) {
   const page = await openGame(browser, url, errors, false);
-  await stopRain(page);
   yield [await infiniteRun(page), "infinite mode starts, and leaving the checkpoint on foot ends the run"];
 }
 

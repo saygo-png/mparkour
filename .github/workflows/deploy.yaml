@@ -59,10 +59,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           .github/find-results.sh site \
-            --without '*.md' --without editor \
-            --without .hlint.yaml --without .stan.toml \
-            --without test/Acceptance.hs \
-            --without .github/workflows/test.yaml --without .github/nix-local-builds.sh \
+            ':!*.md' ':!editor' ':!.hlint.yaml' ':!.stan.toml' ':!test/Acceptance.hs' \
+            ':!.github/workflows/test.yaml' ':!.github/nix-local-builds.sh' \
             --caches ${{ steps.keys.outputs.nix }} ${{ steps.keys.outputs.cabal }} ${{ steps.keys.outputs.hackage }}
 
       - name: Build and test the site

@@ -5,6 +5,11 @@ build-type: Simple
 author: saygo-png
 maintainer: saygo-png <saygo.mail@proton.me>
 
+-- Turned off for CI's tests, which need neither it nor miso.
+flag game
+  description: Build the browser game
+  manual: True
+
 common common-options
   default-language: GHC2024
   ghc-options:
@@ -64,12 +69,21 @@ library
     -Wno-psabi
     -fno-math-errno
 
+  -- With AVX2, the tests take half as long. FP contraction would round differently than wasm does.
   if arch(wasm32)
     cc-options: -msimd128
+
+  if arch(x86_64)
+    cc-options:
+      -march=x86-64-v3
+      -ffp-contract=off
 
 -- The browser game: a miso app around the sim, rendering with three.js.
 executable mparkour
   import: common-options
+
+  if !flag(game)
+    buildable: False
   hs-source-dirs: app
   main-is: Main.hs
   default-extensions:

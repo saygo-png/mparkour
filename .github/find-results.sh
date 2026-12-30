@@ -3,11 +3,11 @@
 # so that a run on `main` after a merge, or on a pull request whose files didn't
 # change, needn't get them again.
 #
-#   .github/find-results.sh NAME [--without PATHSPEC]... [--caches KEY...]
+#   .github/find-results.sh NAME [PATHSPEC]... [--caches KEY...]
 #
 # Writes to $GITHUB_OUTPUT:
-#   artifact  NAME and a hash of the repository's files but those --without: the
-#             name for a pull request's run to upload its results under
+#   artifact  NAME and a hash of the files the git PATHSPECs match: the name for
+#             a pull request's run to upload its results under
 #   run       the id of a run that uploaded that artifact, or nothing. A run
 #             started by hand finds nothing.
 #   id        the id of the artifact
@@ -19,12 +19,12 @@ set -euo pipefail
 
 name=$1
 shift
-pathspecs=(.)
-while [ "${1-}" = --without ]; do
-  pathspecs+=(":!$2")
-  shift 2
+pathspecs=()
+while [ $# -gt 0 ] && [ "$1" != --caches ]; do
+  pathspecs+=("$1")
+  shift
 done
-if [ "${1-}" = --caches ]; then shift; fi
+if [ $# -gt 0 ]; then shift; fi
 
 artifact=$name-$(git ls-files --stage -- "${pathspecs[@]}" | sha256sum | cut -c1-40)
 echo "artifact=$artifact" >> "$GITHUB_OUTPUT"

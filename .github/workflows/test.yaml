@@ -16,13 +16,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The native flake checks: the acceptance tests (test/Acceptance.hs), hlint,
-  # stan, the formatting and the size of the code. Their dependencies come from cache.nixos.org, but for miso,
-  # which is cached here (~1 min). The end-to-end test runs in
-  # deploy.yaml, on the site it builds. Files that already passed in a pull
-  # request's run aren't checked again (.github/find-results.sh).
+  # The native flake checks: the acceptance tests (test/Acceptance.hs), and beside them hlint, stan, the
+  # formatting and the size of the code. Their dependencies come from cache.nixos.org, but for stan's miso,
+  # which is cached here (~1 min). The end-to-end test runs in deploy.yaml, on the site it builds. Files that
+  # already passed in a pull request's run aren't checked again (.github/find-results.sh).
   checks:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tests
+            checks: acceptance
+            files: flake.* nix mparkour.cabal src cbits test/*.hs web/maps .github/workflows/test.yaml
+          - name: linters
+            checks: hlint stan formatting size
     outputs:
       stale: ${{ steps.earlier.outputs.stale }}
       miso: ${{ steps.key.outputs.miso }}
@@ -40,15 +49,18 @@ jobs:
         id: earlier
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .github/find-results.sh checks-passed --caches ${{ steps.key.outputs.miso }}
+        run: |
+          set -f # git expands the patterns.
+          .github/find-results.sh ${{ matrix.name }}-passed ${{ matrix.files }} --caches ${{ steps.key.outputs.miso }}
 
       - uses: nixbuild/nix-quick-install-action@v35
         if: steps.earlier.outputs.run == ''
         with:
           nix_conf: max-jobs = auto
+          nix_on_tmpfs: true # Faster than the disk.
 
       - name: Restore miso
-        if: steps.earlier.outputs.run == ''
+        if: matrix.name == 'linters' && steps.earlier.outputs.run == ''
         uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/local-builds
@@ -56,18 +68,14 @@ jobs:
           restore-keys: nix-local-builds-${{ runner.os }}-
 
       - name: Import miso
-        if: steps.earlier.outputs.run == ''
+        if: matrix.name == 'linters' && steps.earlier.outputs.run == ''
         run: .github/nix-local-builds.sh restore "$RUNNER_TEMP/local-builds"
 
-      - name: Acceptance tests, hlint, stan, formatting and size
+      - name: Check
         if: steps.earlier.outputs.run == ''
         run: |
-          nix build --no-link --print-build-logs \
-            .#checks.x86_64-linux.acceptance \
-            .#checks.x86_64-linux.hlint \
-            .#checks.x86_64-linux.stan \
-            .#checks.x86_64-linux.formatting \
-            .#checks.x86_64-linux.size
+          checks=(${{ matrix.checks }})
+          nix build --no-link --print-build-logs "${checks[@]/#/.#checks.x86_64-linux.}"
 
       # An artifact needs a file; only its name is ever looked at.
       - name: Record that these files passed
@@ -95,6 +103,7 @@ jobs:
       - uses: nixbuild/nix-quick-install-action@v35
         with:
           nix_conf: max-jobs = auto
+          nix_on_tmpfs: true # Faster than the disk.
 
       - name: Restore an older miso
         uses: actions/cache/restore@v5
@@ -107,7 +116,7 @@ jobs:
         run: .github/nix-local-builds.sh restore "$RUNNER_TEMP/local-builds"
 
       - name: Export miso
-        run: .github/nix-local-builds.sh save "$RUNNER_TEMP/local-builds" acceptance hlint stan
+        run: .github/nix-local-builds.sh save "$RUNNER_TEMP/local-builds" stan
 
       - name: Save miso
         uses: actions/cache/save@v5
