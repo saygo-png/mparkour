@@ -139,8 +139,18 @@ async function stopRain(page) {
 
 /* Stops the page's clock, which then only moves when the test moves it. */
 async function pauseClock(page) {
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
   await page.clock.runFor(500);
+}
+
+/* Lets a page whose clock runs draw only 20 frames a second: software WebGL would
+keep all cores busy, which the rest of the test needs. The browser still says when to
+draw, so that frames it can't keep up with don't pile up. */
+async function drawLess(page) {
+  await page.addInitScript(() => {
+    const nextFrame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (draw) => setTimeout(() => nextFrame(draw), 40);
+  });
 }
 
 const checkpointShown = (page) =>
@@ -281,10 +291,12 @@ async function runRemembered(page) {
 /* Waits until a map is made, which leaves the mouse free, and starts it with a click. Returns whether that is so.
 Infinite mode starts by itself if its course is there already. */
 async function startMade(page, wait) {
-  await wait(500);
-  if ((await page.locator(".loading, .invitation").count()) === 0) return page.evaluate(() => document.pointerLockElement !== null);
+  const locked = () => page.evaluate(() => document.pointerLockElement !== null);
+  const making = async () => (await page.locator(".loading, .invitation").count()) > 0;
+  for (let i = 0; i < 200 && !(await making()) && !(await locked()); i++) await wait(100);
+  if (!(await making())) return locked();
   for (let i = 0; i < 600 && (await page.locator(".loading").count()) > 0; i++) await wait(100);
-  if (await page.evaluate(() => document.pointerLockElement)) return false;
+  if (await locked()) return false;
   await page.click(".invitation");
   await wait(500);
   return true;
@@ -330,15 +342,18 @@ async function infiniteRun(page) {
 without the menu. */
 async function linkedMap(browser, url, phone) {
   const page = await browser.newPage({ viewport: { width: 480, height: 270 }, hasTouch: phone, isMobile: phone });
+  await drawLess(page);
   await page.goto(`${url}?play=test-course.map`);
   await page.locator(".invitation")[phone ? "tap" : "click"]({ timeout: 30_000 });
-  return page
+  const started = await page
     .waitForFunction(() => !document.querySelector(".invitation") && !document.querySelector(".menu").checkVisibility() && /[1-9]/.test(document.querySelector("#time").textContent), null, { timeout: 10_000 })
     .then(() => true, () => false);
+  await page.close();
+  return started;
 }
 
-/* Plays with others in a room, with a relay in here in place of the public ones. Returns what to check. */
-async function rooms(browser, url) {
+/* Plays with others in a room, with a relay in here in place of the public ones. Gives what to check. */
+async function* rooms(browser, url) {
   const [asked, seen] = [[], []];
   const relay = (socket) =>
     socket.onMessage((message) => {
@@ -350,7 +365,10 @@ async function rooms(browser, url) {
   const visit = async (address, name) => {
     const context = await browser.newContext({ viewport: { width: 320, height: 180 } });
     await context.routeWebSocket(/^wss:/, relay);
+    // The browsers here connect directly, without the service's servers.
+    await context.route(/metered\.live/, (route) => route.fulfill({ json: [] }));
     const page = await context.newPage();
+    await drawLess(page);
     await page.goto(address);
     await page.click("button:text-is('Multiplayer')", { timeout: 30_000 });
     await page.locator("input[type=text]").fill(name);
@@ -365,28 +383,24 @@ async function rooms(browser, url) {
   await anna.click("button:text-is('Copy the link')");
   await anna.locator("button:text-is('Copied')").waitFor();
   const secret = anna.url().split("#room=")[1];
-  const ben = await visit(anna.url(), "Ben");
-  const stranger = await visit(url, "Mallory");
+  const [ben, stranger] = await Promise.all([visit(anna.url(), "Ben"), visit(url, "Mallory")]);
   // This one even knows what the room's topic is made of, but not the password.
   await stranger.evaluate(async (room) => {
     const { joinRoom } = await import("./vendor/trystero.js");
     joinRoom({ appId: "saygo-png/mparkour", password: "wrong", identity: "none" }, room).onPeerJoin(() => (window.met = true));
   }, secret);
-  const joined = (await shows(anna, "Ben: In the menu")) && (await shows(ben, "Anna: In the menu"));
+  yield [(await shows(anna, "Ben: In the menu")) && (await shows(ben, "Anna: In the menu")), "a friend with the link joins a room"];
+  const strangerTries = stranger.waitForTimeout(5000);
   await anna.click("button:text-is('Procedural')");
   await anna.locator(".row", { hasText: "Infinite mode" }).locator("button").click();
   await startMade(anna, (ms) => anna.waitForTimeout(ms));
-  await shows(ben, "Anna: Infinite mode");
+  yield [await shows(ben, "Anna: Infinite mode"), "a friend sees that the other one plays"];
   await ben.click("button:text-is('Join')");
   await startMade(ben, (ms) => ben.waitForTimeout(ms));
-  const together = (await shows(anna, "Ben: Checkpoint 1")) && (await shows(ben, "Anna: Checkpoint 1"));
-  await stranger.waitForTimeout(5000);
-  return [
-    [joined, "a friend with the link joins a room"],
-    [together, "joining a friend starts the same infinite course"],
-    [!(await stranger.evaluate(() => window.met)), "nobody joins a room without the link"],
-    [seen.length > 0 && !new RegExp(`${secret}|typ (host|srflx)|a=ice`).test(seen.join()), "the relay sees neither the secret nor addresses"],
-  ];
+  yield [(await shows(anna, "Ben: Checkpoint 1")) && (await shows(ben, "Anna: Checkpoint 1")), "joining a friend starts the same infinite course"];
+  await strangerTries;
+  yield [!(await stranger.evaluate(() => window.met)), "nobody joins a room without the link"];
+  yield [seen.length > 0 && !new RegExp(`${secret}|typ (host|srflx)|a=ice`).test(seen.join()), "the relay sees neither the secret nor addresses"];
 }
 
 // * The parts of the test, each in a browser of its own. They give what to check: whether it is so, and what.
@@ -396,7 +410,7 @@ async function openGame(browser, url, errors, paused) {
   const page = await browser.newPage({ viewport: { width: 480, height: 270 } });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  if (paused) await page.clock.install();
+  await (paused ? page.clock.install() : drawLess(page));
   await page.goto(url);
   await page.locator(".map").first().waitFor({ timeout: 30_000 });
   return page;
@@ -405,8 +419,8 @@ async function openGame(browser, url, errors, paused) {
 async function* course(browser, url, errors) {
   const page = await openGame(browser, url, errors, true);
   yield [true, "the menu opens on the map selection"];
-  yield [await bindGa(page), "the controls bind a key and remember it"];
   await stopRain(page);
+  yield [await bindGa(page), "the controls bind a key and remember it"];
   await page.click("button:text-is('Play')", { timeout: 30_000 });
   const card = page.locator(".map").first();
   yield [/^TutorialEasy/.test(await card.textContent()), "the map selection shows the tutorial first, as easy and not completed"];
@@ -453,7 +467,7 @@ async function* links(browser, url) {
 async function* multiplayer(browser, url) {
   // The browsers can't connect to each other in Nix's sandbox.
   const network = Object.values(networkInterfaces()).some((addresses) => addresses.some((a) => !a.internal));
-  if (network) yield* await rooms(browser, url);
+  if (network) yield* rooms(browser, url);
 }
 
 async function main() {
