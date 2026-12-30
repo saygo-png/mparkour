@@ -163,7 +163,7 @@
         }}
         tokei
         lines=$(tokei --output json | jq .Total.code)
-        [ "$lines" -le 5600 ] || { echo "The game has $lines lines of code, and may have 5600."; exit 1; }
+        [ "$lines" -le 5000 ] || { echo "The game has $lines lines of code, and may have 5000."; exit 1; }
         touch $out
       '';
 
