@@ -3,7 +3,8 @@
 // test/CourseRuns.hs with synthetic input on the test map they were recorded on
 // (web/maps/test-course.map), one
 // section after another. It fails on any page error, if a section doesn't reach
-// its next checkpoint, or if the wand doesn't point at a crystal.
+// its next checkpoint, or if the wand doesn't point at a crystal. Its parts run
+// at the same time.
 //
 // Usage: node test/e2e/play.mjs SITE_DIR
 // SITE_DIR is what web/build-site.sh made (`nix build`'s site, or CI's
@@ -127,11 +128,19 @@ async function bindGa(page) {
   await page.click("button:text-is('Controls')", { timeout: 30_000 });
   await row.locator(".key").first().waitFor();
   const keys = await row.locator(".key").allTextContents();
-  // The rain has been drawn behind the menu until here. It takes software WebGL too long
-  // to draw it in every frame of the runs.
-  await page.click("button:text-is('Settings')");
-  await page.locator(".row", { hasText: /^Rain/ }).locator("input").uncheck();
   return keys.join() === "L Shift,R Shift,G";
+}
+
+/* Turns off the rain. It takes software WebGL too long to draw it in every frame. */
+async function stopRain(page) {
+  await page.click("button:text-is('Settings')", { timeout: 30_000 });
+  await page.locator(".row", { hasText: /^Rain/ }).locator("input").uncheck();
+}
+
+/* Stops the page's clock, which then only moves when the test moves it. */
+async function pauseClock(page) {
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.clock.runFor(500);
 }
 
 const checkpointShown = (page) =>
@@ -301,25 +310,20 @@ async function proceduralMap(page) {
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" })));
   await page.clock.runFor(1500);
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyW" })));
-  const reset = /Checkpoint 1 \/ 9.*Deaths [1-9]/.test(await status());
-  await page.evaluate(() => document.exitPointerLock());
-  await menuShown(page, true);
-  return reset;
+  return /Checkpoint 1 \/ 9.*Deaths [1-9]/.test(await status());
 }
 
 /* Starts infinite mode from the menu and walks out of the checkpoint; true if that
-ends the run and starts another. */
+ends the run and starts another. The page's clock runs: the game makes the rest of the
+course for so many ms of each frame, which don't pass on a paused one. */
 async function infiniteRun(page) {
   await page.click("button:text-is('Procedural')");
-  await page.clock.runFor(100);
-  await page.clock.runFor(100);
   await page.locator(".row", { hasText: "Infinite mode" }).locator("button").click();
-  if (!(await startMade(page, (ms) => page.clock.runFor(ms)))) return false;
+  if (!(await startMade(page, (ms) => page.waitForTimeout(ms)))) return false;
   const hint = page.locator(".hint");
   if ((await page.locator(".score").textContent()) !== "0" || /You reached/.test(await hint.textContent())) return false;
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" })));
-  await page.clock.runFor(1500);
-  return /You reached 0 checkpoints/.test(await hint.textContent());
+  return hint.filter({ hasText: "You reached 0 checkpoints" }).waitFor({ timeout: 20_000 }).then(() => true, () => false);
 }
 
 /* Opens a link to the tutorial on a PC or a phone; true if a click or a tap starts it,
@@ -385,90 +389,98 @@ async function rooms(browser, url) {
   ];
 }
 
+// * The parts of the test, each in a browser of its own. They give what to check: whether it is so, and what.
+
+/* Opens the game, and notes the page's errors. */
+async function openGame(browser, url, errors, paused) {
+  const page = await browser.newPage({ viewport: { width: 480, height: 270 } });
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  if (paused) await page.clock.install();
+  await page.goto(url);
+  await page.locator(".map").first().waitFor({ timeout: 30_000 });
+  return page;
+}
+
+async function* course(browser, url, errors) {
+  const page = await openGame(browser, url, errors, true);
+  yield [true, "the menu opens on the map selection"];
+  yield [await bindGa(page), "the controls bind a key and remember it"];
+  await stopRain(page);
+  await page.click("button:text-is('Play')", { timeout: 30_000 });
+  const card = page.locator(".map").first();
+  yield [/^TutorialEasy/.test(await card.textContent()), "the map selection shows the tutorial first, as easy and not completed"];
+  await card.locator(".start").click();
+  const started = await page
+    .waitForFunction(() => document.pointerLockElement && ![...document.querySelectorAll(".menu")].some((m) => m.checkVisibility()), null, { timeout: 10_000 })
+    .then(() => true, () => false);
+  yield [started, "picking a map starts the game"];
+  if (!started) return;
+  await pauseClock(page);
+  yield [await everyFrameShows(page), "every frame shows the game moving on"];
+  yield [await fpsReadable(page), "the fps show, and stay long enough to read"];
+  // The run starts with the first crystal targeted.
+  yield [await tipHitsCrystal(page), "the wand's tip points at the targeted crystal"];
+  let { look, told } = await mistakeTold(page);
+  yield [told, "a failed try at a way says what was off"];
+  for (const { section, events } of await courseRuns()) {
+    if (errors.length > 0) return;
+    const played = await playSection(page, section, events, look);
+    look = played.look;
+    yield [played.reached, `section ${section} reaches checkpoint ${section + 2} (the game shows ${await checkpointShown(page)})`];
+  }
+  yield [await page.locator(".hint", { hasText: "Finished in" }).isVisible(), "the course is finished"];
+  yield [await runRemembered(page), "the map selection shows the finished run"];
+}
+
+async function* procedural(browser, url, errors) {
+  const page = await openGame(browser, url, errors, true);
+  await stopRain(page);
+  await pauseClock(page);
+  yield [await proceduralMap(page), "a procedural map starts once it is loaded, knows its ways, and a reset keeps it"];
+}
+
+async function* infinite(browser, url, errors) {
+  const page = await openGame(browser, url, errors, false);
+  await stopRain(page);
+  yield [await infiniteRun(page), "infinite mode starts, and leaving the checkpoint on foot ends the run"];
+}
+
+async function* links(browser, url) {
+  for (const phone of [false, true]) yield [await linkedMap(browser, url, phone), `a link to a map starts it on a ${phone ? "phone" : "PC"}`];
+}
+
+async function* multiplayer(browser, url) {
+  // The browsers can't connect to each other in Nix's sandbox.
+  const network = Object.values(networkInterfaces()).some((addresses) => addresses.some((a) => !a.internal));
+  if (network) yield* await rooms(browser, url);
+}
+
 async function main() {
-  const runs = await courseRuns();
   const server = await serve(site);
   const url = `http://127.0.0.1:${server.address().port}/`;
-  // Full Chromium in its new headless mode (Nix has no headless shell), with
-  // SwiftShader for WebGL without a GPU.
-  const browser = await chromium.launch({ channel: "chromium", args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
-  const errors = [];
   let failed = false;
-  const fail = (message) => {
-    console.error(`FAIL: ${message}`);
-    failed = true;
+  const check = ([ok, what]) => {
+    if (ok) console.log(`ok: ${what}`);
+    else console.error(`FAIL, not so: ${what}`);
+    failed ||= !ok;
   };
-  try {
-    const page = await browser.newPage({ viewport: { width: 480, height: 270 } });
-    page.on("pageerror", (e) => errors.push(e.message));
-    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-
-    await page.clock.install();
-    await page.goto(url);
-    await page.locator(".map").first().waitFor({ timeout: 30_000 });
-    console.log("ok: the menu opens on the map selection");
-    if (await bindGa(page)) console.log("ok: the controls bind a key and remember it");
-    else fail("binding a key in the controls doesn't stick");
-    await page.click("button:text-is('Play')", { timeout: 30_000 });
-    const card = page.locator(".map").first();
-    if (/^TutorialEasy/.test(await card.textContent())) console.log("ok: the map selection shows the tutorial first");
-    else fail("the map selection doesn't show the tutorial first, as easy and not completed");
-    await card.locator(".start").click();
-    const started = await page
-      .waitForFunction(() => document.pointerLockElement && ![...document.querySelectorAll(".menu")].some((m) => m.checkVisibility()), null, { timeout: 10_000 })
-      .then(() => true, () => false);
-    if (!started) {
-      fail("picking a map doesn't start the game");
-      return failed;
+  const run = async (part) => {
+    // Full Chromium in its new headless mode (Nix has no headless shell), with
+    // SwiftShader for WebGL without a GPU.
+    const browser = await chromium.launch({ channel: "chromium", args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+    const errors = [];
+    try {
+      for await (const checked of part(browser, url, errors)) check(checked);
+    } catch (e) {
+      check([false, `${part.name} runs through: ${e.stack}`]);
+    } finally {
+      await browser.close();
     }
-    console.log("ok: picking a map starts the game");
-    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
-    await page.clock.runFor(500);
-    if (await everyFrameShows(page)) console.log("ok: every frame shows the game moving on");
-    else fail("some frames don't show the game moving on");
-    if (await fpsReadable(page)) console.log("ok: the fps stay long enough to read");
-    else fail("the fps change too often to read, or show nothing");
-
-    // The run starts with the first crystal targeted.
-    if (await tipHitsCrystal(page)) console.log("ok: the wand's tip points at the targeted crystal");
-    else fail("the wand's tip doesn't point at the targeted crystal");
-
-    let { look, told } = await mistakeTold(page);
-    if (told) console.log("ok: a failed try at a way says what was off");
-    else fail("a failed try at a way doesn't say what was off");
-    for (const { section, events } of runs) {
-      if (errors.length > 0) break;
-      const played = await playSection(page, section, events, look);
-      look = played.look;
-      if (played.reached) {
-        console.log(`ok: section ${section} reaches checkpoint ${section + 2}`);
-      } else {
-        fail(`section ${section} didn't reach the next checkpoint (the game shows checkpoint ${await checkpointShown(page)})`);
-      }
-    }
-    if (!failed && errors.length === 0) {
-      if (await page.locator(".hint", { hasText: "Finished in" }).isVisible()) console.log("ok: the course is finished");
-      else fail("all sections cleared, but the game doesn't show the course as finished");
-    }
-    if (await runRemembered(page)) console.log("ok: the map selection shows the finished run");
-    else fail("the map selection doesn't show the finished run");
-    if (await proceduralMap(page)) console.log("ok: a procedural map starts once it is loaded, knows its ways, and a reset keeps it");
-    else fail("a procedural map doesn't start in time, doesn't know its ways, or doesn't survive a reset");
-    if (await infiniteRun(page)) console.log("ok: infinite mode starts, and leaving the checkpoint on foot ends the run");
-    else fail("infinite mode doesn't start, or doesn't end the run at a reset");
-    for (const phone of [false, true]) {
-      const device = phone ? "phone" : "PC";
-      if (await linkedMap(browser, url, phone)) console.log(`ok: a link to a map starts it on a ${device}`);
-      else fail(`a link to a map doesn't start it on a ${device}`);
-    }
-    // The browsers can't connect to each other in Nix's sandbox.
-    const network = Object.values(networkInterfaces()).some((addresses) => addresses.some((a) => !a.internal));
-    for (const [ok, what] of network ? await rooms(browser, url) : []) ok ? console.log(`ok: ${what}`) : fail(`not so: ${what}`);
-  } finally {
-    await browser.close();
-    server.close();
-    for (const e of errors) fail(`page error: ${e}`);
-  }
+    for (const e of errors) check([false, `${part.name} has no page error: ${e}`]);
+  };
+  await Promise.all([course, procedural, infinite, links, multiplayer].map(run));
+  server.close();
   return failed;
 }
 
