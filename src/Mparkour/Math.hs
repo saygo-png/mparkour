@@ -6,6 +6,9 @@ import GHC.Records (HasField (..))
 lerp :: Double -> Double -> Double -> Double
 lerp a b t = a + (b - a) * t
 
+clampTo :: Double -> Double -> Double
+clampTo m = max (-m) . min m
+
 clamp01 :: Double -> Double
 clamp01 = max 0 . min 1
 
@@ -42,6 +45,12 @@ horizontal (V3 x _ z) = V3 x 0 z
 vmin, vmax :: Vec -> Vec -> Vec
 vmin (V3 a b c) (V3 x y z) = V3 (min a x) (min b y) (min c z)
 vmax (V3 a b c) (V3 x y z) = V3 (max a x) (max b y) (max c z)
+
+-- | The corners of the box around some points.
+boxOf :: [Vec] -> (Vec, Vec)
+boxOf points = (foldl' vmin infinite points, foldl' vmax (-infinite) points)
+  where
+    infinite = V3 (1 / 0) (1 / 0) (1 / 0)
 
 dot :: Vec -> Vec -> Double
 dot (V3 a b c) (V3 x y z) = a * x + b * y + c * z

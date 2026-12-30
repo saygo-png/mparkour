@@ -49,10 +49,10 @@ copyOf o = Obj <$> (o # "clone" $ ())
 keep :: Obj kind -> IO ()
 keep o = setField o "kept" True
 
--- | Frees the GPU's memory of everything in a group (three.js doesn't), but not of what
--- there is to 'keep'.
+-- | Takes a group out of its scene, and frees the GPU's memory of everything in it (three.js doesn't), but not
+-- of what there is to 'keep'.
 dispose :: Object -> IO ()
-dispose o = void (o # "traverse" $ [eval ("(o => [o.geometry, o.material].forEach(x => x?.kept || x?.dispose()))" :: MisoString)])
+dispose o = void (o # "removeFromParent" $ ()) >> void (o # "traverse" $ [eval ("(o => [o.geometry, o.material].forEach(x => x?.kept || x?.dispose()))" :: MisoString)])
 
 -- | Where an object is, seen from what it was added to.
 data Pose = Pose {at :: Vec, turn :: Quaternion, size :: Vec}

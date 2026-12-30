@@ -7,6 +7,7 @@ module Main (main) where
 import Control.Concurrent (MVar, ThreadId, killThread, newEmptyMVar, putMVar, takeMVar, tryTakeMVar)
 import Control.Exception (AllocationLimitExceeded (..), finally, handle)
 import Data.Map qualified as Map
+import FrameStats (FrameStats (drawMs))
 import Input (Input)
 import Input qualified
 import Miso (Component, Effect, Phase (BUBBLE), Sub, Topic, View, component, defaultEvents, getContext, modifyContext, publish, put, startAppWithContext, subscribe, sync, sync_, topic, (+>))
@@ -26,6 +27,7 @@ import Mparkour.Scheme (colourOf, toHex)
 import Mparkour.Sim
 import Net qualified
 import Render qualified
+import Shading (installShaders)
 import Sound qualified
 import Storage (Options (..), same, schemeOf)
 import Storage qualified
@@ -84,7 +86,7 @@ update devices name pick = \case
       if w.now.lastFrame == Just t then Drawn t <$> draw devices w else pure Tell
   Drawn t drawMs -> do
     w <- getContext
-    modifyContext (\w' -> w'{now = w'.now{drawMs, sounds = []}})
+    modifyContext (\w' -> w'{now = w'.now{frames = w'.now.frames{drawMs}, sounds = []}})
     when (w.now.lastFrame == Just t) (refresh w)
   Tell -> getContext >>= refresh
   NewCanvas scheme dom -> do
@@ -225,27 +227,28 @@ frame m =
     , player = m.cur
     , options = m.options
     , -- Respawns jump; the rest is interpolated.
-      eye = partWay (eyePos m.prev) (eyePos m.cur) m.alpha
+      eye = partWay (eyePos m.prev) (eyePos m.cur) alpha
     , view = if m.playing then uncurry look m.camera else look m.cur.yaw m.cur.pitch
     , crystals = activeCrystals (levelOf m) m.cur
     , target = maybe (gaTarget (levelOf m) m.cur) (Just . (.gaGoal)) m.cur.ga
-    , bhop = (\(ground, at) -> (ground, (fromIntegral (m.simTick - at) - 1 + m.alpha) * tickDt)) <$> m.bhop
+    , bhop = (\(ground, at) -> (ground, (fromIntegral (m.simTick - at) - 1 + alpha) * tickDt)) <$> m.bhop
     , -- Each of them sees what they would as the player here.
       others =
-        [ Render.Ghost{name = ms g.name, feet = partWay g.before.pos g.now.pos alpha, sees = frame m{room = Nothing, guide = Nothing, playing = False, prev = g.before, cur = g.now, alpha, simTick = g.played, bhop = g.bhop}}
+        [ Render.Ghost{name = ms g.name, feet = partWay g.before.pos g.now.pos (g.time - fromIntegral g.played + 1), sees = frame m{room = Nothing, guide = Nothing, playing = False, prev = g.before, cur = g.now, simClock = (g.time + 1) * tickMs, simTick = g.played, bhop = g.bhop}}
         | Just r <- [m.room]
         , g <- Map.elems r.others
         , isHere m g
-        , let alpha = g.time - fromIntegral g.played + 1
         ]
     , way = snd <$> (pickedWay =<< m.guide)
     }
   where
+    -- How far the time is from the last tick to the next one.
+    alpha = m.simClock / tickMs - fromIntegral m.simTick
     partWay a b t = if norm (b - a) > 3 then b else a + t *^ (b - a)
 
 main :: IO ()
 main = do
-  Render.installShaders
+  installShaders
   params <- newJS "URLSearchParams" [jsg "location" ! ("search" :: MisoString)]
   let param name = fromJSValUnchecked =<< call params "get" [name :: MisoString]
   maybe (play =<< param "play") preview =<< param "preview"

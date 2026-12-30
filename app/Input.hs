@@ -102,8 +102,7 @@ turn :: Double -> Double -> Double -> State -> State
 turn t dx dy s = push t Looked s{looking = turned, queue = earlier}
   where
     (yaw, pitch) = s.looking
-    turned = (wrapped (yaw - dx * s.sensitivity), max (-limit) (min limit (pitch - dy * s.sensitivity)))
-    limit = 89 * pi / 180
+    turned = (wrapped (yaw - dx * s.sensitivity), clampTo steepestPitch (pitch - dy * s.sensitivity))
     -- Of consecutive look changes only the last one counts.
     earlier = case s.queue of
       Raw{rawKind = Looked} : rest -> rest

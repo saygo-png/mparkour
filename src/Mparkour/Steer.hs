@@ -25,7 +25,7 @@ foreign import ccall unsafe "&steer_free"
   steerFree :: FinalizerPtr Map
 
 foreign import ccall unsafe "steer_search"
-  steerSearch :: Ptr Map -> Floats -> Floats -> CInt -> CInt -> CInt -> CInt -> IO CInt
+  steerSearch :: Ptr Map -> Floats -> Floats -> CInt -> CInt -> CInt -> IO CInt
 
 -- | A section in cbits/steer.c.
 data Map
@@ -90,22 +90,22 @@ floats xs = unsafePerformIO $ do
 -- | A section with a start of GA: the player after each tick of it, as numbers.
 data Begun = Begun {ticks :: Int, pulls :: ForeignPtr Float}
 
-begun :: Level -> Vec -> [Double] -> Start -> Begun
-begun level crystal bends s = Begun{ticks = length states, pulls = floats (concat (zipWith3 pull states (bends ++ repeat 0) [0 ..]))}
+begun :: Level -> [Double] -> Start -> Begun
+begun level bends s = Begun{ticks = length states, pulls = floats (concat (zipWith3 pull states (bends ++ repeat 0) [0 ..]))}
   where
-    states = gaFrom level (standingAt level 0) crystal s
-    arrival = length (takeWhile (maybe False ((<= 0) . (.gaCoast)) . (.ga)) states)
+    states = gaFrom level (standingAt level 0) s
+    arrival = length (takeWhile (any pulling . (.ga)) states)
     -- With how far from there one can be who was running as the GA started, or steers after its end.
     pull p bend k = [p.pos.x, p.pos.y, p.pos.z, p.vel.x, p.vel.y, p.vel.z, bend + airAccel * (tickDt * fromIntegral (max 0 (k - arrival))) ^ (2 :: Int) / 2]
 
 -- | How far a GA bends at each tick at most when the player is running as it starts.
-bendsOf :: Level -> Vec -> [Double]
-bendsOf level crystal = map (foldl' max 0) (transpose [zipWith (\p q -> norm (horizontal (p.pos - q.pos))) (from (runSpeed *^ dirOf (pi / 4 * k) 0)) (from 0) | k <- [0 .. 7]])
+bendsOf :: Level -> [Double]
+bendsOf level = map (foldl' max 0) (transpose [zipWith (\p q -> norm (horizontal (p.pos - q.pos))) (from (runSpeed *^ dirOf (pi / 4 * k) 0)) (from 0) | k <- [0 .. 7]])
   where
-    from vel = gaFrom level (standingAt level 0){vel} crystal (Start 0 0)
+    from vel = gaFrom level (standingAt level 0){vel} (Start 0 0)
 
-mapOf :: Level -> [Obstacle] -> Vec -> Launches -> ForeignPtr Map
-mapOf level solids crystal l = unsafePerformIO $ withForeignPtr tables $ \t -> withForeignPtr (floats world) $ \w -> withForeignPtr (floats blocks) $ \b -> withForeignPtr (floats heights) $ steerMap t w b >=> newForeignPtr steerFree
+mapOf :: Level -> Launches -> ForeignPtr Map
+mapOf level l = unsafePerformIO $ withForeignPtr tables $ \t -> withForeignPtr (floats world) $ \w -> withForeignPtr (floats blocks) $ \b -> withForeignPtr (floats heights) $ steerMap t w b >=> newForeignPtr steerFree
   where
     world =
       [gravity, tickDt, jumpVelocity - gravity * tickDt / 2, runSpeed, airAccel, boostTime, playerRadius]
@@ -119,28 +119,28 @@ mapOf level solids crystal l = unsafePerformIO $ withForeignPtr tables $ \t -> w
     glided n = sum (take 1 (drop n (depths (falling [Jump]))))
     half = known `div` 2
     sinking = (glided known - glided half) / (tickDt * fromIntegral (known - half))
-    places = crystal : map (.cpCentre) level.checkpoints
-    near = foldl' vmin crystal places - V3 8 0 8
-    far = foldl' vmax crystal places + V3 8 0 8
-    heights = nubOrd [y | o <- solids, let y = o.block.top, y < highest, all ((> 0.1) . abs . subtract y . (.poly.polyMax.y)) level.killZones]
+    solids = map (obstacle . (.poly)) level.solids
+    places = map (.crystalPos) level.crystals <> map (.cpCentre) level.checkpoints
+    (near, far) = boxOf (concat [[p - V3 8 0 8, p + V3 8 0 8] | p <- places])
+    heights = nubOrd [y | o <- solids, let y = o.top, y < highest, all ((> 0.1) . abs . subtract y . (.polyMax.y)) level.killZones]
     -- Nobody gets onto what is higher, also with a bhop at the peak, or bhops where the floor kills.
     highest = foldl' max 0 (map (.y) places) + standHeight + ((slingMax * (1 + steepBonus)) ^ (2 :: Int) + jumpVelocity * jumpVelocity) / (2 * gravity)
-    blocks = concat [[o.block.top, o.block.bottom + margin, fromIntegral (length o.faces)] <> concat [[out.x, out.z, offset - margin] | (out, offset) <- o.faces] | o <- solids <> kills]
+    blocks = concat [[o.top, o.bottom, fromIntegral (length o.faces)] <> concat [[out.x, out.z, offset] | (out, offset) <- o.faces] | o <- solids <> kills]
     -- Nobody gets lifted onto what kills.
-    kills = [o{block = o.block{top = o.block.top + lift}} | k <- level.killZones, let o = obstacle k.poly]
+    kills = [o{top = o.top + lift} | k <- level.killZones, let o = obstacle k]
 
 -- | Every step of the search for launches with that much room, from a level with only this section. Says whether
 -- there could be one. An easier way is mostly much like the section's own, so it begins with those.
-easily :: Way -> Launches -> Level -> [Obstacle] -> Vec -> [Bool]
-easily way l level solids crystal =
-  [ unsafePerformIO (searching l maps b (\m s p n -> steerSearch m s p n kind (fromIntegral after) (-1)))
+easily :: Way -> Launches -> Level -> [Bool]
+easily way l level =
+  [ search l maps b kind after
   | kind <- own : filter (/= own) [1, 2, 0]
   , (b, after) <- concat (take 1 looks) <> concat (transpose (drop 1 looks))
   ]
   where
-    looks = [[(b, after) | after <- reverse (takeWhile (<= b.ticks) [l.room.window, 2 * l.room.window ..])] | s <- starts, let b = begun level crystal bends s]
-    maps = mapOf level solids crystal l
-    bends = bendsOf level crystal
+    looks = [[(b, after) | after <- reverse (takeWhile (<= b.ticks) [l.room.window, 2 * l.room.window ..])] | s <- starts, let b = begun level bends s]
+    maps = mapOf level l
+    bends = bendsOf level
     -- Neighbours are much alike, so they aren't looked at in a row.
     apart = max 3 l.room.window
     downs = takeWhile (< settled) [apart, 2 * apart ..] <> [settled]
@@ -151,8 +151,9 @@ easily way l level solids crystal =
     starts = nubOrd ([way.start, plain, crouchGa, reverseCrouchGa] <> [Start d u | d <- downs, u <- 0 : takeWhile (< settled - 1) [apart, 2 * apart ..]])
 
 -- | Whether a player who steers could get through with a superjump after so many ticks of a GA.
-superjumpWorks :: Launches -> Level -> [Obstacle] -> Vec -> Start -> Int -> Bool
-superjumpWorks l level solids crystal s after = unsafePerformIO (searching l (mapOf level solids crystal l) (begun level crystal (bendsOf level crystal) s) (\m v p n -> steerSearch m v p n 1 (fromIntegral after) 0))
+superjumpWorks :: Launches -> Level -> Start -> Int -> Bool
+superjumpWorks l level s = search l (mapOf level l) (begun level (bendsOf level) s) 1
 
-searching :: Launches -> ForeignPtr Map -> Begun -> (Ptr Map -> Floats -> Floats -> CInt -> IO CInt) -> IO Bool
-searching l maps b f = withForeignPtr maps $ \m -> withForeignPtr l.speeds $ \s -> withForeignPtr b.pulls $ \p -> (/= 0) <$> f m s p (fromIntegral b.ticks)
+-- | Whether launches of a kind could work around a tick of a GA.
+search :: Launches -> ForeignPtr Map -> Begun -> CInt -> Int -> Bool
+search l maps b kind after = unsafePerformIO $ withForeignPtr maps $ \m -> withForeignPtr l.speeds $ \s -> withForeignPtr b.pulls $ \p -> (/= 0) <$> steerSearch m s p (fromIntegral b.ticks) kind (fromIntegral after)

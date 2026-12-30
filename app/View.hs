@@ -288,12 +288,12 @@ recipeRows r =
     ]
   where
     change f = setOption (\o -> o{recipe = f o.recipe})
-    knob name range value set = sliderRow name range 1 value (\x o -> o{recipe = set x o.recipe})
+    knob name range value set = sliderRow name range 1 value (change . set)
     -- With what the number means: how far off the timing may be, and how wide the checkpoint is.
-    difficultyRow name value set = sliderRowWith (ms (printf "%.0f: ±%.0f ms error margin, checkpoint %.1f m wide" value (window / 2) width :: String)) name (1, 25) 1 value (\x o -> o{recipe = set x o.recipe})
+    difficultyRow name value set = sliderRowWith (ms (printf "%.0f: ±%.0f ms error margin, checkpoint %.1f m wide" value (window / 2) width :: String)) name (1, 25) 1 value (change . set)
       where
         (window, width) = marginsOf r value
-    percent name value set = sliderRow name (0, 200) 10 (100 * value) (\x o -> o{recipe = set (x / 100) o.recipe})
+    percent name value set = sliderRow name (0, 200) 10 (100 * value) (change . set . (/ 100))
 
 -- | The others in the room: their names, where they are, and their course if it is another one.
 friendsOf :: Model -> [(MisoString, MisoString, Maybe Origin)]
@@ -409,7 +409,7 @@ optionsPage :: Put c -> MisoString -> Page -> [Option] -> [View c () m Msg] -> V
 optionsPage put name page own others = div_ [] (mapMaybe optionRow own ++ others ++ [put ("reset " <> name) ((== ConfirmReset page) . (.page)) foot])
   where
     optionRow (Option key now set control) = case control of
-      Slider label range increment -> Just (put key (now . (.options)) (\value -> sliderRow label range increment value set))
+      Slider label range increment -> Just (put key (now . (.options)) (\value -> sliderRow label range increment value (setOption . set)))
       Switch label -> Just (put key (now . (.options)) (\on -> row label [input_ [type_ "checkbox", checked_ (on /= 0), onChecked (\(Miso.Checked new) -> setOption (set (fromEnum new)))]]))
       Special -> Nothing
     foot confirming =
@@ -431,7 +431,7 @@ schemeRows (chosen, own) =
   div_ [] $
     row
       "Colorscheme"
-      ( [button (if name == chosen then "picked" else "pick") (setSchemes name own) (ms name) | (name, _) <- builtIn ++ own]
+      ( [button (if name == chosen then "picked" else "") (setSchemes name own) (ms name) | (name, _) <- builtIn ++ own]
           ++ [button "add" (setOption (\o -> o{scheme = newName, ownSchemes = own ++ [(newName, schemeOf o)]})) "+"]
       )
       : [ row (ms chosen) $
@@ -494,17 +494,17 @@ curveRows curve =
     , knob "Release speed (m/s)" (0, 15) 0.1 (.gcRelease) (\v c -> c{gcRelease = v})
     ]
   where
-    knob name range increment value set = sliderRow name range increment (value curve) (\x o -> o{curve = set x o.curve})
+    knob name range increment value set = sliderRow name range increment (value curve) (\x -> setOption (\o -> o{curve = set x o.curve}))
 
--- | A slider over a range in steps, with its value now and what it sets.
-sliderRow :: MisoString -> (Double, Double) -> Double -> Double -> (Double -> Options -> Options) -> View c () m Msg
+-- | A slider over a range in steps, with its value now and what a move does.
+sliderRow :: MisoString -> (Double, Double) -> Double -> Double -> (Double -> Msg) -> View c () m Msg
 sliderRow name range increment value = sliderRowWith (ms value) name range increment value
 
 -- | The same with another text for the value.
-sliderRowWith :: MisoString -> MisoString -> (Double, Double) -> Double -> Double -> (Double -> Options -> Options) -> View c () m Msg
-sliderRowWith shown name (lo, hi) increment value set =
+sliderRowWith :: MisoString -> MisoString -> (Double, Double) -> Double -> Double -> (Double -> Msg) -> View c () m Msg
+sliderRowWith shown name (lo, hi) increment value moved =
   row
     name
-    [ input_ [type_ "range", min_ (ms lo), max_ (ms hi), step_ (ms increment), value_ (ms value), onInput (setOption . set . fromMisoString)]
+    [ input_ [type_ "range", min_ (ms lo), max_ (ms hi), step_ (ms increment), value_ (ms value), onInput (moved . fromMisoString)]
     , span_ [] [text shown]
     ]

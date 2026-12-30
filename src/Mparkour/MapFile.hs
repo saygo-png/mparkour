@@ -87,12 +87,13 @@ toLevel es = do
 
   difficulty <- optional world "difficulty" $ \s -> find ((== map toLower s) . map toLower . difficultyName) every
   solids <- traverse solid (concatMap (.blocks) (named groups))
-  killZones <- traverse solid (concatMap (.blocks) (named ["trigger_kill"]))
+  killZones <- map (.poly) <$> traverse solid (concatMap (.blocks) (named ["trigger_kill"]))
 
   -- A section is a layer with a checkpoint in it, and the order of the layers is the course's.
-  placed <- forM (named ["checkpoint"]) $ \e -> case layerOf e of
-    Nothing -> Left (at e.line "a checkpoint must be in a layer of its own, not in the default one. Each section is a layer")
-    Just layer -> (\i -> ((i :: Maybe Int, layer.line), e)) <$> optional layer "_tb_layer_sort_index" readMaybe
+  placed <- forM (named ["checkpoint"]) $ \e -> do
+    layer <- needed e "a checkpoint must be in a layer of its own, not in the default one. Each section is a layer" (layerOf e)
+    place <- optional layer "_tb_layer_sort_index" (readMaybe @Int)
+    pure ((place, layer.line), e)
   let ordered = sortOn fst placed
       sections = map (snd . fst) ordered
   distinct placed $ \other -> "the checkpoint on line " <> show other <> " is in the same layer. Each section needs its own"
@@ -100,9 +101,7 @@ toLevel es = do
     (centre, radius, lowest) <- extent e
     ga <- optional e "ga" $ \s -> if map toLower s == "unlimited" then Just Unlimited else Uses <$> readMaybe s
     pure (Checkpoint (withY lowest centre) radius (fromMaybe (Uses 1) ga) (textOf "hint" e))
-  let sectionOf e = maybe (Left (at e.line ("this " <> textOf "classname" e <> " must be in a layer with a checkpoint"))) Right $ do
-        layer <- layerOf e
-        elemIndex layer.line sections
+  let sectionOf e = needed e ("this " <> textOf "classname" e <> " must be in a layer with a checkpoint") (layerOf e >>= (`elemIndex` sections) . (.line))
 
   orbs <- forM (named ["orb_refresh", "orb_required"]) $ \e -> do
     (centre, radius, _) <- extent e
@@ -111,7 +110,7 @@ toLevel es = do
     check e (not required || section + 1 < length checkpoints) "this orb_required is in the last section, so there is no checkpoint for it to open"
     pure (Orb centre radius (if required then RequiredFor (section + 1) else Refresh) section)
   crystalsBy <- forM (named ["crystal"]) $ \e -> do
-    pos <- maybe (Left (at e.line "this crystal needs an origin")) Right =<< optional e "origin" (position . words)
+    pos <- needed e "this crystal needs an origin" =<< optional e "origin" (position . words)
     turn <- Turn <$> sectionOf e <*> (fromMaybe 0 <$> optional e "orbs" readMaybe)
     check e (turn.turnOrbs >= 0) "crystal's orbs can't be negative"
     pure (Crystal pos turn, e)
@@ -132,6 +131,10 @@ toLevel es = do
       n <- lookup kind e.keys
       find (\g -> textOf "_tb_type" g == kind && textOf "_tb_id" g == n) es
 
+-- | What there must be, or else an error about a block.
+needed :: Block -> String -> Maybe a -> Either String a
+needed b msg = maybe (Left (at b.line msg)) Right
+
 -- | Checks that no two blocks have the same key. The message is given the line of the first.
 distinct :: (Ord k) => [(k, Block)] -> (Int -> String) -> Either String ()
 distinct keyed msg =
@@ -140,7 +143,7 @@ distinct keyed msg =
     sorted = sortOn fst keyed
 
 check :: Block -> Bool -> String -> Either String ()
-check b ok msg = if ok then Right () else Left (at b.line msg)
+check b ok msg = needed b msg (guard ok)
 
 textOf :: String -> Block -> String
 textOf k = fromMaybe "" . lookup k . (.keys)
@@ -149,12 +152,12 @@ textOf k = fromMaybe "" . lookup k . (.keys)
 optional :: Block -> String -> (String -> Maybe a) -> Either String (Maybe a)
 optional e k rd
   | all isSpace v = Right Nothing
-  | otherwise = maybe (Left (at e.line ("can't read " <> k <> " " <> show v))) (Right . Just) (rd v)
+  | otherwise = Just <$> needed e ("can't read " <> k <> " " <> show v) (rd v)
   where
     v = textOf k e
 
 solid :: Block -> Either String Solid
-solid b = maybe (Left (at b.line "this brush doesn't close a solid")) (Right . Solid material) (brushPoly (map fst b.faces))
+solid b = Solid material <$> needed b "this brush doesn't close a solid" (brushPoly (map fst b.faces))
   where
     material = if any (("slippery" `isSuffixOf`) . map toLower . snd) b.faces then Slippery else Ground
 

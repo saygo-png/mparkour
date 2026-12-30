@@ -17,7 +17,7 @@ import Mparkour.Procedural qualified as Procedural
 import Mparkour.Scheme (builtIn, roles)
 import Mparkour.Sim hiding (pulling)
 import Mparkour.Steer
-import Mparkour.Track (Obstacle (..), Track (..), obstacle, outOfSight)
+import Mparkour.Track (Obstacle (..), Track (..), outOfSight)
 import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
 import System.Directory (listDirectory)
@@ -68,16 +68,10 @@ sectionClears course i events = assertBool "reached the next checkpoint" (any (\
 -- next at every refresh orb), and the centres of the checkpoint circles.
 scene :: [(Material, Poly)] -> [Vec] -> [Vec] -> Level
 scene solids places cps =
-  Level
-    { levelName = "test"
-    , description = ""
-    , difficulty = Nothing
-    , solids = map (uncurry Solid) solids
+  emptyLevel
+    { solids = map (uncurry Solid) solids
     , crystals = [Crystal c (Turn 0 i) | (i, c) <- zip [0 ..] places]
     , checkpoints = map (circle 3.5 Unlimited) cps
-    , orbs = []
-    , killZones = []
-    , gaCurve = defaultGaCurve
     }
 
 -- | A scene on the ground, all of it in one checkpoint circle, so it is safe everywhere.
@@ -771,8 +765,8 @@ proceduralTests =
            [ (describe stage.route.way, tick)
            | (level, stage) <- concatMap (\n -> sectionsFrom 3 n n) [8, 13, 20]
            , (tick, p) <- drop 40 (pulledBy level 0 stage)
-           , not (superjumpWorks (launchesFor Room{window = 1, aim = 1}) level (map (obstacle . (.poly)) level.solids) stage.crystal stage.route.way.start tick)
-           , any (maybe False (unlifted stage) . arrives . (\(yaw, forward, end) -> flown level yaw (Superjump forward) [(end, Release Jump)] p)) (steering stage tick)
+           , not (superjumpWorks (launchesFor Room{window = 1, aim = 1}) level stage.route.way.start tick)
+           , any (maybe False (unlifted stage) . arrives . (\(yaw, forward, end) -> playedKeys level yaw 0 (launchKeys (Superjump forward) <> [(end, Release Jump)]) p)) (steering stage tick)
            ]
              @?= []
        , testCase "maps are varied, with short sections that go up and down, and few under a roof" $
@@ -803,7 +797,7 @@ proceduralTests =
     launches level n stage = [tick | (tick, p) <- pulledBy level n stage, isJust (arrives (flownOn level stage.route.way p))]
     -- The search doesn't know that the edge of an obstacle can push a player up, only that of the checkpoint.
     unlifted stage flight = and [q.vel.y <= p.vel.y + 0.1 | (p, q) <- zip (drop 2 flight) (drop 3 flight), norm (horizontal (q.pos - stage.to.cpCentre)) > stage.to.cpRadius + 1]
-    pulledBy level n stage = zip [1 :: Int ..] (gaFrom level (standingAt level n) stage.crystal stage.route.way.start)
+    pulledBy level n stage = zip [1 :: Int ..] (gaFrom level (standingAt level n) stage.route.way.start)
     steering stage tick = take 40 [(atan2 (-to.x) (-to.z) + turn, 1 + floor (60 * forward), floor (200 * end)) | (turn, forward, end) <- zip3 (numbers (-0.5, 0.5) 1) (numbers (0, 1 :: Double) 2) (numbers (0, 1 :: Double) 3)]
       where
         to = stage.to.cpCentre - stage.from.cpCentre
@@ -871,12 +865,7 @@ feedbackTests =
             next = tickPlayer level now p
             now' = watch tick now p next try
     -- The keys of a way, in the middle of their ticks.
-    keysFor level w = crouching <> [key (begins w.start) toCrystal (Press GA)] <> [key (begins w.start + 1) toCrystal (Release Crouch) | w.start == crouchGa] <> [key (begins w.start + w.after + k) (w.heading, pitchOf w.move) kind | (k, kind) <- keysOf w, k < ticksIn 16]
-      where
-        crouching = [key 0 toCrystal (Press Crouch) | w.start == crouchGa]
-        toCrystal = let d = normalize ((head level.crystals).crystalPos - eyePos (standingAt level 0)) in (yawTo d, asin d.y)
-        key :: Int -> (Double, Double) -> EventKind -> Event
-        key tick (yaw, pitch) = Event ((fromIntegral tick + 0.5) * tickMs) yaw pitch
+    keysFor level w = gaKeys level (standingAt level 0) w.start <> keysAt w.heading (pitchOf w.move) [(begins w.start + w.after + k, kind) | (k, kind) <- keysOf w, k < ticksIn 16]
 
 -- | A run of 300 ticks, heard in parts of so many ticks.
 ghostFollows :: Level -> Assertion

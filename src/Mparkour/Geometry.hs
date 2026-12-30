@@ -18,7 +18,7 @@ polyFaces = map (.fVerts) . (.pFaces)
 -- | The polyhedron inside the planes, if they close a solid. Redundant planes are dropped.
 brushPoly :: [Plane] -> Maybe Poly
 brushPoly planes
-  | length faces >= 4 = Just Poly{pFaces = faces, polyMin = foldl' vmin infinite corners, polyMax = foldl' vmax (-infinite) corners}
+  | length faces >= 4 = Just Poly{pFaces = faces, polyMin, polyMax}
   | otherwise = Nothing
   where
     faces =
@@ -27,7 +27,7 @@ brushPoly planes
       , let vs = around n [v | v <- corners, abs (dot n v - d) < eps]
       , length vs >= 3
       ]
-    infinite = V3 (1 / 0) (1 / 0) (1 / 0)
+    (polyMin, polyMax) = boxOf corners
     -- Map files store rounded numbers, so near corners are merged.
     eps = 1e-4
     corners =
@@ -136,6 +136,10 @@ aabbOverlap :: Vec -> Vec -> Vec -> Vec -> Bool
 aabbOverlap aMin aMax bMin bMax = below aMin bMax && below bMin aMax
   where
     below (V3 a b c) (V3 x y z) = a <= x && b <= y && c <= z
+
+-- | Whether a polyhedron is this close to the box around some places, seen from above.
+isBeside :: Double -> [Vec] -> Poly -> Bool
+isBeside room places poly = and [any ((> axis poly.polyMin - room) . axis) places && any ((< axis poly.polyMax + room) . axis) places | axis <- [(.x), (.z)]]
 
 capsuleOverlapsSphere :: Capsule -> Vec -> Double -> Bool
 capsuleOverlapsSphere (Capsule a b r) centre radius = norm (centre - closestOnSegment a b centre) <= r + radius

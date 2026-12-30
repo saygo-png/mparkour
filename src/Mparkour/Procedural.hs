@@ -96,7 +96,7 @@ sectionsOf curve recipe = go gen [] 1
       | launches.room.window > 34 = [Just b.stage]
       | otherwise = map (const Nothing) hard ++ [Just b.stage | null easy]
       where
-        (hard, easy) = break id (easily b.stage.route.way launches b.alone b.near b.stage.crystal)
+        (hard, easy) = break id (easily b.stage.route.way launches b.alone)
 
 -- | For how many tries a section keeps its theme.
 patient :: Int

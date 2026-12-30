@@ -47,15 +47,13 @@ data FrameStats = FrameStats
 noFrames :: FrameStats
 noFrames = FrameStats{gaps = [], missed = [], missedTotal = 0, drawMs = 0}
 
--- | A frame that started at this time (the animation frame's timestamp, ms),
--- and how long the one before took to draw.
-recordFrame :: Double -> Double -> FrameStats -> FrameStats
-recordFrame t draw s =
-  FrameStats
+-- | A frame that started at this time (the animation frame's timestamp, ms).
+recordFrame :: Double -> FrameStats -> FrameStats
+recordFrame t s =
+  s
     { gaps = takeWhile ((> t - 2000) . fst) ((t, gap) : s.gaps)
     , missed = takeWhile (> t - 10000) (if miss then t : s.missed else s.missed)
     , missedTotal = s.missedTotal + fromEnum miss
-    , drawMs = draw
     }
   where
     -- The first frame has none before it: call it one refresh, as 0 would be the budget.

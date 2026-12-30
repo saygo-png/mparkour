@@ -36,11 +36,8 @@ data Model = Model
   , lastFrame :: Maybe Double
   , camera :: (Double, Double)
   -- ^ The yaw and pitch of the look now.
-  , alpha :: Double
   , fps :: Fps
   , frames :: FrameStats
-  , drawMs :: Double
-  -- ^ How long the last frame took to draw.
   , options :: Options
   , phone :: Bool
   , page :: Page
@@ -162,10 +159,8 @@ initialModel phone options seed bestScore =
     , pending = []
     , lastFrame = Nothing
     , camera = (0, 0)
-    , alpha = 0
     , fps = noFps
     , frames = noFrames
-    , drawMs = 0
     , options
     , phone
     , page = Maps Nothing
@@ -318,7 +313,7 @@ nextFrame t raws camera made m0 = case m0.planned of
   [] | isJust m0.making -> maybe id (worked t) made (takeInput t raws m0)
   [] ->
     seekWays . moveGhosts frameMs . runTicks maxTicksPerFrame $
-      m1{lastFrame = Just t, camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.drawMs m0.frames else noFrames}
+      m1{lastFrame = Just t, camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
   where
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = maybe id grown made $ takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
@@ -404,8 +399,8 @@ takeRaw t m r = case r.rawKind of
 -- | The ticks up to the clock, but no more than so many.
 runTicks :: Int -> Model -> Model
 runTicks n m
-  | tickEnd m > m.simClock = m{alpha = m.simClock / tickMs - fromIntegral m.simTick}
-  | n == 0 = m{simClock = fromIntegral m.simTick * tickMs, alpha = 0}
+  | tickEnd m > m.simClock = m
+  | n == 0 = m{simClock = fromIntegral m.simTick * tickMs}
   | otherwise = runTicks (n - 1) (runTick m)
 
 tickEnd :: Model -> Double

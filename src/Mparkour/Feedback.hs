@@ -75,11 +75,10 @@ data Flight = Flight
 mistake :: Level -> Int -> Way -> Int -> Try -> Maybe String
 mistake whole n w now t = do
   (gaTick, player, crouch) <- t.pulled
-  crystal <- listToMaybe (activeCrystals whole middle)
   goal <- level.checkpoints !? (n + 1)
   let
     bearing at = yawTo (goal.cpCentre - at)
-    launchOf f = let pulls = take f.launchAt (gaFrom level f.from crystal f.begin) in (length pulls == f.launchAt, foldl' (\_ p -> p) f.from pulls)
+    launchOf f = let pulls = take f.launchAt (gaFrom level f.from f.begin) in (length pulls == f.launchAt, foldl' (\_ p -> p) f.from pulls)
     -- If GA ends before the launch, there is none.
     fly f = let (inTime, q) = launchOf f in q : playedKeys level (bearing q.pos + f.turned) f.tilt (if inTime then f.keys else drop 1 f.keys) q
     straight = Flight{from = middle, begin = w.start, launchAt = w.after, turned = 0, tilt = pitchOf w.move, keys = keysOf w}
