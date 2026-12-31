@@ -256,7 +256,7 @@ procedural pane =
             about = "Random sections that get harder and never end. One reset ends the run."
          in div_ [] [row "Infinite mode" [button "" start "Play", span_ [] [text ("Best " <> ms best)]], line about]
     , pane "recipe" (.options.recipe) recipeRows
-    , row "" [button "" (Change (\m -> make m.options.recipe m)) "Play"]
+    , row "" [button "" (Change (\m -> make m.options.recipe [] m)) "Play"]
     ]
 
 recipeRows :: Recipe -> View c () m Msg
@@ -291,11 +291,11 @@ recipeRows r =
         (window, width) = marginsOf r value
     percent name value set = sliderRow name (0, 200) 10 (fromIntegral (round (100 * value) :: Int)) (change . set . (/ 100))
 
--- | The others in the room: their names, where they are, and their course if it is another one.
-friendsOf :: Model -> [(MisoString, MisoString, Maybe Origin)]
+-- | The others in the room: their names, where they are, and how to start their course if it is another one.
+friendsOf :: Model -> [(MisoString, MisoString, Maybe (Origin, [Int]))]
 friendsOf m = [(ms g.name, place g, elsewhere g) | Just r <- [m.room], g <- Map.elems r.others]
   where
-    elsewhere g = mfilter (\origin -> not (isHere m g) && origin /= FromFile "") (Just g.heard.start.origin)
+    elsewhere g = (g.heard.start.origin, g.tries) <$ guard (not (isHere m g) && g.heard.start.origin /= FromFile "")
     place g = case g.heard.start.origin of
       _ | isHere m g -> "Checkpoint " <> ms (g.body.now.checkpoint + 1)
       FromFile "" -> "In the menu"
@@ -315,13 +315,13 @@ multiplayer pane =
           div_ [] $
             row "Room" [button "" (CopyLink link) (if copied then "Copied" else "Copy the link"), button "" (EnterRoom False) "Leave"]
               : map line ["Send this link to your friends. Nobody can join without it.", link]
-              ++ [row name (text place : [button "" (enter origin) "Join" | Just origin <- [elsewhere]]) | (name, place, elsewhere) <- friends]
+              ++ [row name (text place : [button "" (enter origin tries) "Join" | Just (origin, tries) <- [elsewhere]]) | (name, place, elsewhere) <- friends]
     ]
   where
     rename new = setOption (\o -> o{playerName = if isBlank new then "Player" else new})
-    enter origin = case origin of
-      Made _ -> Change (goTo origin)
-      FromFile _ -> Play (goTo origin)
+    enter origin tries = case origin of
+      Made _ -> Change (goTo origin tries)
+      FromFile _ -> Play (goTo origin tries)
 
 -- | The maps to choose from, and beside them the details of one. An upright phone has no room
 -- beside them: there the details the player asks for cover the map's picture.

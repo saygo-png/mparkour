@@ -151,7 +151,7 @@ makeMaps devices = go []
     -- With the steps of work left on the maps that there were jobs for.
     go before = do
       (time, wanted) <- readIORef devices.jobs
-      let steps job = fromMaybe (buildMap job.plan) (find (any ((== job.plan) . (.plan)) . take 1) before)
+      let steps job = fromMaybe (buildMap job.plan job.tries) (find (any ((== job.plan) . (.plan)) . take 1) before)
           maps = map steps wanted
           made = concatMap (take 1) maps
       mapM_ evaluateWHNF_ made
@@ -292,7 +292,7 @@ overview :: Double -> Level -> Render.Frame
 overview seconds level = (seenBy options course (bodyOf (newPlayer level)) 1){Render.eye, Render.view = look (yawTo d) (asin d.y), Render.target = Nothing}
   where
     options = (defaultOptions False){fov = 73, rain = False}
-    course = Course{number = 1, level, routes = [], origin = FromFile ""}
+    course = Course{number = 1, level, routes = [], origin = FromFile "", tries = []}
     eye = to + rotate (axisAngle up (0.15 * sin (0.4 * seconds))) (from - to)
     d = normalize (to - eye)
     (from, to) = fromMaybe (start + 1.6 *^ up, start + 20 *^ along + up) (find clear [beside (-1), beside 1])
