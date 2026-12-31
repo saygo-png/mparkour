@@ -157,6 +157,15 @@
     </style>
   </head>
   <body>
+    <script>
+      // Without the game, the page would stay empty.
+      const failed = () => {
+        if (!document.querySelector(".menu")) document.body.innerHTML = '<div class="loading problem">The game didn\'t load. Report an issue including a screenshot of the console in devtools on https://github.com/saygo-png/mparkour/issues</div>';
+      };
+      addEventListener("unhandledrejection", failed);
+      // Errors of the module below, and of its imports.
+      addEventListener("error", ({ target }) => (target === window || target.type === "module") && failed(), true);
+    </script>
     <script type="module">
       // app/Three.hs (the game's three.js types) uses the global THREE.
       import * as THREE from "three";
@@ -203,7 +212,8 @@
       // undefined instead, and the game goes on.
       const calls = jsffi(exports);
       for (const [name, call] of Object.entries(calls)) {
-        // No rest parameter: it would make garbage in every call. No call has more parameters.
+        // No rest parameter: it would make garbage in every call.
+        if (call.length > 11) throw new Error(`Pass on more than 11 arguments, for: ${call}`);
         calls[name] = (a, b, c, d, e, f, g, h, i, j, k) => {
           try {
             return call(a, b, c, d, e, f, g, h, i, j, k);

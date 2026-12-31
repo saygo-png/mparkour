@@ -96,16 +96,13 @@ data PlayerState = PlayerState
   , finishedAt :: Maybe Int
   , deaths :: Int
   , orbNotice :: Maybe OrbNotice
-  , skippedFrom :: Maybe PlayerState
-  -- ^ The player when they skipped. The run stands still until they are back at that checkpoint.
+  , skippedFrom :: Maybe (Int, Int)
+  -- ^ The checkpoint and the deaths when they skipped. The run stands still until they are back at that checkpoint.
   }
   deriving stock (Show, Eq)
 
 -- | Landed in the next checkpoint with too few orbs.
 data OrbNotice = OrbNotice {orbsHave :: Int, orbsNeed :: Int, noticeLeft :: Double}
-  deriving stock (Show, Eq)
-
-data GameState = GameState {tick :: Int, players :: [PlayerState]}
   deriving stock (Show, Eq)
 
 -- * Queries

@@ -40,6 +40,8 @@ Every push to `main` is deployed to GitHub Pages by `.github/workflows/deploy.ya
 
 ## Credits
 
+The code is under the [GPL 3](LICENSE.txt). The sounds, the font and what else is listed here have licenses of their own:
+
 - [Google Sans](https://github.com/googlefonts/googlesans) by The Google Sans Project Authors
   ([OFL 1.1](web/fonts/OFL.txt)), the font: `web/fonts/google-sans.woff2`. Changed: only the
   characters and weights the game needs.
