@@ -151,7 +151,7 @@ lineOfSight level from to = not (any (segmentHitsPoly from to . (.poly)) level.s
 -- | The active crystal nearest the crosshair in the facing cone, in range and in sight.
 facingTarget :: Level -> PlayerState -> Double -> Maybe Vec
 facingTarget level p range =
-  fmap snd . listToMaybe . sortOn (Down . fst) $
+  fmap snd . listToMaybe . sortWith (Down . fst) $
     [ (dot (lookDir p) (normOr 0 (crystal - eye)), crystal)
     | crystal <- activeCrystals level p
     , inRange p range crystal

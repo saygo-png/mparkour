@@ -19,13 +19,24 @@ common common-options
     -Wincomplete-uni-patterns
     -Wincomplete-record-updates
     -Wredundant-constraints
-    -Wno-x-partial
 
   default-extensions:
     LambdaCase
     MultiWayIf
     OverloadedRecordDot
+    OverloadedStrings
     StrictData
+
+  build-depends:
+    base >=4.18 && <5,
+    containers >=0.6 && <0.9,
+    relude ^>=1.2,
+    text,
+
+  mixins:
+    base hiding (Prelude),
+    relude,
+    relude (Relude as Prelude),
 
 -- The game's rules: the pure sim, geometry and levels. No miso or JS here, so
 -- it builds natively for the tests as well as for wasm.
@@ -56,10 +67,7 @@ library
     Mparkour.Ways
 
   build-depends:
-    base >=4.18 && <5,
-    containers >=0.6 && <0.9,
-    mtl,
-    random,
+    random
 
   -- The generator of procedural maps plays a lot in the sim, so this is fast in every build.
   ghc-options: -O2
@@ -74,7 +82,6 @@ executable mparkour
   main-is: Main.hs
   default-extensions:
     DuplicateRecordFields
-    OverloadedStrings
     RecordWildCards
 
   other-modules:
@@ -91,11 +98,8 @@ executable mparkour
     Web
 
   build-depends:
-    base,
-    containers,
     miso ^>=1.14,
     mparkour,
-    mtl,
     random,
 
   -- In the browser it's a wasm module whose exported `start` (Main.main)
@@ -121,8 +125,6 @@ test-suite acceptance
     "-with-rtsopts=-N -A64m"
 
   build-depends:
-    base,
-    containers,
     directory,
     mparkour,
     random,

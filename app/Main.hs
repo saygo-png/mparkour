@@ -4,14 +4,13 @@
 -- moves the "Model" on to the frame's time and draws it.
 module Main (main) where
 
-import Control.Concurrent (MVar, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (AllocationLimitExceeded (..), finally, handle)
-import Data.Either (fromRight)
 import Data.Map qualified as Map
+import Data.Text qualified as T
 import FrameStats (FrameStats (drawMs))
 import Input (Input)
 import Input qualified
-import Miso (Component, Effect, Phase (BUBBLE), Sub, Topic, View, component, defaultEvents, getContext, modifyContext, publish, put, startAppWithContext, subscribe, sync, sync_, topic, (+>))
+import Miso (Component, Effect, Phase (BUBBLE), Sub, Topic, View, component, defaultEvents, getContext, modifyContext, publish, startAppWithContext, subscribe, sync, sync_, topic, (+>))
 import Miso qualified
 import Miso.DSL (asyncCallback1, requestAnimationFrame)
 import Miso.FFI (addEventListener)
@@ -70,7 +69,7 @@ data Devices = Devices
 update :: Devices -> MisoString -> (Model -> a) -> Msg -> Effect World () a Msg
 update devices name pick = \case
   Mounted -> subscribe (if name `elem` ["page", "hud"] then inGame else inMenu) (\() -> Refresh) (const Refresh)
-  Refresh -> getContext >>= put . pick . (.now)
+  Refresh -> getContext >>= Miso.put . pick . (.now)
   Frame t raws camera made -> do
     modifyContext (\w -> w{now = nextFrame t raws camera made w.now})
     sync (pure (Draw t))
@@ -105,7 +104,7 @@ update devices name pick = \case
   CopyLink link -> sync $ do
     clipboard <- jsg "navigator" ! ("clipboard" :: MisoString)
     -- 'await' is lazy.
-    (Heard (inRoom (\r -> r{copied = True})) <$ (evaluate =<< await =<< call clipboard "writeText" [link])) `orElse` pure Tell
+    (Heard (inRoom (\r -> r{copied = True})) <$ (evaluateWHNF =<< await =<< call clipboard "writeText" [link])) `orElse` pure Tell
   Changed t raws f -> modifyContext (\w -> w{now = respond t raws f w.now}) >> sync (pure Tell)
   where
     refresh w = do
@@ -153,13 +152,13 @@ makeMaps devices = go []
       let steps job = fromMaybe (buildMap job.plan) (find (any ((== job.plan) . (.plan)) . take 1) before)
           maps = map steps wanted
           made = concatMap (take 1) maps
-      evaluate (foldl' (flip seq) () made)
+      mapM_ evaluateWHNF_ made
       writeIORef devices.made made
       case break (\(job, now, _) -> not (job.done now)) (zip3 wanted made maps) of
         (_, []) -> threadDelay 50000 >> go maps
         (enough, (_, _, rest) : later) -> do
           next <- workOn time rest
-          hidden <- get (jsg "document") "hidden"
+          hidden <- prop (jsg "document") "hidden"
           unless hidden $ threadDelay 4000
           go (next : [others | (_, _, others) <- enough <> later])
 
@@ -178,7 +177,7 @@ workOn time steps = do
     portion rest = do
       setAllocationCounter 300000
       enableAllocationLimit
-      evaluate (case drop 1 rest of [] -> rest; later -> later)
+      evaluateWHNF (case drop 1 rest of [] -> rest; later -> later)
     -- For a clock that stands still, as in the browser test.
     most = 200 :: Int
 
@@ -229,7 +228,7 @@ applyOptions :: Input -> Options -> IO ()
 applyOptions input o = do
   Input.configure input (o.sensitivity / 1000) o.bindings
   style <- jsg "document" ! ("documentElement" :: MisoString) ! ("style" :: MisoString)
-  forM_ (schemeOf o) $ \(role, colour) -> call_ style "setProperty" (ms ("--" <> map toLower (show role)), ms (toHex colour))
+  forM_ (schemeOf o) $ \(role, colour) -> call_ style "setProperty" (ms ("--" <> T.toLower (show role)), ms (toHex colour))
 
 part :: Devices -> Model -> MisoString -> (Model -> a) -> (a -> View World () a Msg) -> Component World () a Msg
 part devices start name pick view = (component (pick start) (update devices name pick) view){Miso.mount = Just Mounted}
@@ -270,7 +269,7 @@ main = do
 preview :: MisoString -> IO ()
 preview file = do
   source <- maybe "" fst <$> fetchMap file
-  forM_ (parseMap (fromMisoString source)) $ \mapLevel -> do
+  forM_ (parseMap source) $ \mapLevel -> do
     let shown = overview 0 file mapLevel
     made <- Render.setup (colourOf (schemeOf shown.options)) =<< body
     forM_ made $ \scene -> do
@@ -302,7 +301,7 @@ overview seconds file level = (frame m){Render.eye, Render.view = look (yawTo d)
 play :: Maybe MisoString -> IO ()
 play linked = do
   audio <- Sound.new
-  phone <- flip get "matches" =<< call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
+  phone <- flip prop "matches" =<< call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
   input <- Input.install phone
   options <- Storage.loadOptions (Storage.defaultOptions phone)
   applyOptions input options
@@ -311,7 +310,7 @@ play linked = do
   jobs <- newIORef (0, [])
   made <- newIORef []
   sent <- newIORef Nothing
-  link <- get (jsg "location") "href"
+  link <- prop (jsg "location") "href"
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< call (jsg "Date") "now" () :: IO Double)
   canSave <- Storage.works
   (maps, readings) <- unzip <$> (mapM loadMap . filter (".map" `Miso.String.isSuffixOf`) =<< filesIn "maps")
@@ -326,7 +325,7 @@ play linked = do
   startAppWithContext
     (Map.insert "input" BUBBLE defaultEvents)
     World{now = start, told = start, scene = Nothing}
-    page{Miso.subs = [browserSub devices, \sink _ -> mapM_ ($ sink) readings >> sink (Change (\m -> m{menuPages = 1}))] <> [\sink _ -> Net.join sent (sink . Heard) s | Just s <- [secret]]}
+    page{Miso.subs = [browserSub devices, \sink _ -> mapM_ ($ sink) readings >> sink (Change (\m -> m{menuPages = 1}))] <> [\sink _ -> Net.enter sent (sink . Heard) s | Just s <- [secret]]}
 
 -- | A map with its saved runs, and what is left to do with it once the menu is there: to read its level, and to watch it
 -- in development.
@@ -338,30 +337,29 @@ loadMap file = do
   times <- Storage.load ("runs." <> file)
   best <- Storage.load ("best." <> file)
   bestRun <- (traverse decompressed =<< Storage.loadText ("best-run." <> file)) `orElse` pure Nothing
-  let source = fromMisoString text
-      about = fromRight emptyLevel (parseAbout source)
-      level = parseMap source
+  let about = fromRight emptyLevel (parseAbout text)
+      level = parseMap text
   -- Now, as a call to JS can't be stopped and then go on.
-  void (evaluate (length source))
+  evaluateWHNF_ text
   pure
     ( GameMap{file, about, mapLevel = fromRight about level, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = Storage.runFromText =<< bestRun}
     , \sink -> do
-        either (sink . Change . mapProblem file . ms) (const (pure ())) =<< gradually level
+        whenLeftM_ (gradually level) (sink . Change . mapProblem file . ms)
         when dev (background (watchMap file text sink))
     )
 
 -- | A map's text, and whether the server marked it as served for development.
-fetchMap :: MisoString -> IO (Maybe (MisoString, Bool))
+fetchMap :: MisoString -> IO (Maybe (Text, Bool))
 fetchMap file = (`orElse` pure Nothing) $ do
   response <- fetch ("maps/" <> file) ["cache" := ("no-store" :: MisoString)]
-  ok <- get response "ok"
+  ok <- prop response "ok"
   headers <- response ! ("headers" :: MisoString)
   dev <- fromJSValUnchecked =<< call headers "has" ["X-Mparkour-Dev" :: MisoString]
   source <- fromJSValUnchecked =<< contents response "text"
   pure (if ok then Just (source, dev) else Nothing)
 
 -- | In development, polls a map, whose text is this now, and sends its changes.
-watchMap :: MisoString -> MisoString -> (Msg -> IO ()) -> IO ()
+watchMap :: MisoString -> Text -> (Msg -> IO ()) -> IO ()
 watchMap file old sink = do
   threadDelay 250000
   fetchMap file >>= \case

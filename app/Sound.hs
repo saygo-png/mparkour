@@ -1,9 +1,7 @@
 -- | Sound effects with WebAudio, mostly from samples.
 module Sound (Sound (..), Audio, new, resume, play, setGa, setGlide, setVolume) where
 
-import Control.Monad (join)
 import Data.Fixed (mod')
-import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Miso.FFI (addEventListener)
 import System.Random (randomRIO)
@@ -79,7 +77,7 @@ makeSynth ctx = do
   -- A hidden tab has no frames, which would end a sound that loops.
   document <- jsg "document"
   Function onVisibility <- addEventListener document "visibilitychange" $ \_ -> do
-    hidden <- get document "hidden"
+    hidden <- prop document "hidden"
     forget =<< call ctx (if hidden then "suspend" else "resume") ()
   keepForever onVisibility
   master <- gainNode ctx 0
@@ -88,8 +86,8 @@ makeSynth ctx = do
   files <- filesIn "sounds"
   forM_ files $ \file -> background $ do
     bytes <- (`contents` "arrayBuffer") =<< fetch ("sounds/" <> file) []
-    -- 'await' is lazy: without 'evaluate', playing a sound too early would wait for it.
-    loaded <- evaluate =<< await =<< call ctx "decodeAudioData" [bytes]
+    -- 'await' is lazy: without 'evaluateWHNF', playing a sound too early would wait for it.
+    loaded <- evaluateWHNF =<< await =<< call ctx "decodeAudioData" [bytes]
     modifyIORef' samples (Map.insert file loaded)
   Synth ctx master samples <$> newIORef Nothing <*> newIORef (Silent 0)
 
@@ -185,28 +183,28 @@ gaFillRate = gaFillLength / chargeTime
 -- goes on from where the last one faded out, or swells back up if it is still fading.
 -- Call it every frame: it also stops the sound once that has faded out.
 setGlide :: Audio -> Bool -> IO ()
-setGlide audio on = with audio go
+setGlide audio gliding = with audio go
   where
     go s = do
       t <- currentTime s.ctx
       readIORef s.glide >>= \case
-        Silent at -> when on . void . withSample s "glide.mp3" $ \buf -> do
+        Silent at -> when gliding . void . withSample s "glide.mp3" $ \buf -> do
           (source, volume) <- loopSource s buf glideLoopStart glideLoopLength
           call_ source "start" (t, glideLoopStart + at)
           fadeIn volume t
           writeIORef s.glide Gliding{volume, source, began = t - at, silentAt = Nothing}
         g@Gliding{volume, source, began, silentAt} -> case silentAt of
-          Nothing -> unless on $ do
+          Nothing -> unless gliding $ do
             fade volume t 0 fadeOut
             writeIORef s.glide g{silentAt = Just (t + fadeOut)}
           Just end
             | t >= end -> do
                 call_ source "stop" ()
                 writeIORef s.glide (Silent ((end - began) `mod'` glideLoopLength))
-            | on -> do
+            | gliding -> do
                 fadeIn volume t
                 writeIORef s.glide g{silentAt = Nothing}
-            | otherwise -> pure ()
+            | otherwise -> pass
     fadeIn volume t = fade volume t 1.5 0.35
     fadeOut = 0.6
 
@@ -285,6 +283,6 @@ fade volume t to seconds = do
 -- | Keeps a volume at what it is now, whatever was planned for it.
 hold :: JSVal -> Double -> IO ()
 hold volume t = do
-  current <- get volume "value"
+  current <- prop volume "value"
   call_ volume "cancelScheduledValues" [t]
   call_ volume "setValueAtTime" (current :: Double, t)

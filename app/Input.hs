@@ -2,9 +2,8 @@
 -- from @event.timeStamp@, not from when the game reads them.
 module Input (Input, Raw (..), RawKind (..), install, drain, currentLook, configure, captureKeys, requestLock) where
 
-import Data.List (isInfixOf)
-import Data.Map (Map)
 import Data.Map qualified as Map
+import Data.Text qualified as T
 import Miso.DSL (syncCallback1)
 import Miso.FFI (now)
 import Mparkour.Bindings
@@ -26,9 +25,9 @@ data Raw = Raw {rawTime :: Double, rawKind :: RawKind, rawYaw :: Double, rawPitc
   deriving stock (Eq, Show)
 
 -- | The browser's listeners put each event in here, with the pure functions below.
-newtype Input = Input (IORef State)
+newtype Input = Input (IORef Inputs)
 
-data State = State
+data Inputs = Inputs
   { queue :: [Raw]
   -- ^ Newest first.
   , looking :: (Double, Double)
@@ -57,25 +56,25 @@ data Mode
 
 -- * What events do
 
-push :: Double -> RawKind -> State -> State
+push :: Double -> RawKind -> Inputs -> Inputs
 push t kind s = s{queue = Raw t kind yaw pitch : s.queue}
   where
     (yaw, pitch) = s.looking
 
 -- | A command's binding or touch button goes down or up. A jump that is held already can't be tapped.
-command :: Double -> Bool -> Command -> State -> State
+command :: Double -> Bool -> Command -> Inputs -> Inputs
 command t pressed c s
   | c == TapJump && Act Jump `elem` heldCommands s.bindings s.down = s
   | otherwise = push t (Commanded c pressed) s
 
-commandsGo :: Double -> Bool -> [Command] -> State -> State
-commandsGo t pressed cs s = foldl' (flip (command t pressed)) s cs
+commandsGo :: Double -> Bool -> [Command] -> Inputs -> Inputs
+commandsGo t pressed cs s = flipfoldl' (command t pressed) s cs
 
-setPlaying :: Double -> Bool -> State -> State
-setPlaying t on s = push t (LockChanged on) s{mode = if on then Playing else InMenu, down = [], steering = []}
+setPlaying :: Double -> Bool -> Inputs -> Inputs
+setPlaying t starts s = push t (LockChanged starts) s{mode = if starts then Playing else InMenu, down = [], steering = []}
 
 -- | A key or mouse button went down (or repeats) or up.
-keyChanged :: Double -> Bool -> Bool -> Key -> State -> State
+keyChanged :: Double -> Bool -> Bool -> Key -> Inputs -> Inputs
 keyChanged t pressed isRepeat key s = case s.mode of
   InMenu -> s
   Capturing
@@ -94,11 +93,11 @@ keyChanged t pressed isRepeat key s = case s.mode of
 
 -- | Whether the game uses a key now, so that the browser shouldn't: Space scrolls,
 -- mouse 4 goes back.
-claims :: State -> Key -> Bool
+claims :: Inputs -> Key -> Bool
 claims s key = s.mode == Capturing || s.mode == Playing && any (elem key . snd) s.bindings
 
 -- | The mouse or a finger moved by so many pixels.
-turn :: Double -> Double -> Double -> State -> State
+turn :: Double -> Double -> Double -> Inputs -> Inputs
 turn t dx dy s = push t Looked s{looking = turned, queue = earlier}
   where
     (yaw, pitch) = s.looking
@@ -109,17 +108,17 @@ turn t dx dy s = push t Looked s{looking = turned, queue = earlier}
       queue -> queue
 
 -- | A finger moved. A thumb has less room than a mouse.
-drag :: Double -> Int -> (Double, Double) -> State -> State
+drag :: Double -> Int -> (Double, Double) -> Inputs -> Inputs
 drag t finger at@(x, y) s = case Map.lookup finger s.fingers of
   Just (x0, y0) -> (turn t (3 * (x - x0)) (3 * (y - y0)) s){fingers = Map.insert finger at s.fingers}
   Nothing -> s
 
 -- | The joystick goes in these directions.
-steer :: Double -> [Action] -> State -> State
+steer :: Double -> [Action] -> Inputs -> Inputs
 steer t going s = commandsGo t True (map Act (going \\ s.steering)) (commandsGo t False (map Act (s.steering \\ going)) s){steering = going}
 
 -- | Playing by touch. A touch sends mouse events too, which don't count then.
-byTouch :: State -> Bool
+byTouch :: Inputs -> Bool
 byTouch s = s.mode == Playing && s.touch
 
 -- * The browser's side
@@ -127,7 +126,7 @@ byTouch s = s.mode == Playing && s.touch
 -- | On a phone or not. A PC with a touchscreen has no touch buttons, so a tap there is like a click.
 install :: Bool -> IO Input
 install phone = do
-  ref <- newIORef State{queue = [], looking = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, down = [], touch = False, fingers = Map.empty, steering = []}
+  ref <- newIORef Inputs{queue = [], looking = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, down = [], touch = False, fingers = Map.empty, steering = []}
   window <- jsg "window"
   document <- jsg "document"
   let
@@ -139,56 +138,56 @@ install phone = do
         writeIORef ref $! s
       keepForever cb
       forM_ names $ \name -> call_ target "addEventListener" (name :: MisoString, cb, capture :: Bool)
-    on = listen window False . pure
+    onWindow = listen window False . pure
     pressing pressed isRepeat code t e s = do
       when (claims s code) $ call_ e "preventDefault" ()
       pure (keyChanged t pressed isRepeat code s)
     key pressed t e s = do
-      code <- fromMisoString <$> get e "code"
-      isRepeat <- get e "repeat"
+      code <- prop e "code"
+      isRepeat <- prop e "repeat"
       pressing pressed isRepeat code t e s
     button pressed t e s
       | byTouch s = pure s
       | otherwise = do
-          number <- get e "button"
+          number <- prop e "button"
           pressing pressed False ("Mouse" <> show (number + 1 :: Int)) t e s
     -- The touch buttons (View) have their command as id.
     touchButton pressed t e s = do
       name <- targetId e
-      case readMaybe name of
+      case readText name of
         Just c -> pure (command t pressed c s)
         Nothing | name == "joystick" -> do
           going <- if pressed then directions e else pure []
           pure (steer t going s)
         Nothing -> pure s
-    position e = (,) <$> get e "clientX" <*> get e "clientY"
-  on "keydown" (key True)
-  on "keyup" (key False)
-  on "mousedown" (button True)
-  on "mouseup" (button False)
+    position e = (,) <$> prop e "clientX" <*> prop e "clientY"
+  onWindow "keydown" (key True)
+  onWindow "keyup" (key False)
+  onWindow "mousedown" (button True)
+  onWindow "mouseup" (button False)
   -- The right button can be bound.
-  on "contextmenu" $ \_ e s -> s <$ call_ e "preventDefault" ()
+  onWindow "contextmenu" $ \_ e s -> s <$ call_ e "preventDefault" ()
   -- Keys released in another window are never seen.
-  on "blur" $ \_ _ s -> pure s{down = []}
-  on "mousemove" $ \t e s -> do
+  onWindow "blur" $ \_ _ s -> pure s{down = []}
+  onWindow "mousemove" $ \t e s -> do
     (dx, dy) <- movement e
     pure (if s.mode == Playing && not s.touch then turn t dx dy s else s)
-  on "pointerdown" $ \t e s -> do
-    device <- get e "pointerType"
-    finger <- get e "pointerId"
+  onWindow "pointerdown" $ \t e s -> do
+    device <- prop e "pointerType"
+    finger <- prop e "pointerId"
     at <- position e
     (width, _) <- windowSize
     -- Fingers that start on the right half look around, also from a button.
     let fingers = if fst at > fromIntegral width / 2 then Map.insert finger at s.fingers else s.fingers
     touchButton True t e s{touch = phone && device == ("touch" :: MisoString), fingers}
-  on "pointermove" $ \t e s ->
+  onWindow "pointermove" $ \t e s ->
     if not (byTouch s)
       then pure s
       else do
         name <- targetId e
-        if name == "joystick" then touchButton True t e s else drag t <$> get e "pointerId" <*> position e <*> pure s
+        if name == "joystick" then touchButton True t e s else drag t <$> prop e "pointerId" <*> position e <*> pure s
   listen window False ["pointerup", "pointercancel"] $ \t e s -> do
-    finger <- get e "pointerId"
+    finger <- prop e "pointerId"
     touchButton False t e s{fingers = Map.delete finger s.fingers}
   -- Before miso handles the click, so that the menu opens in the same frame.
   listen window True ["click"] $ \t e s -> do
@@ -199,14 +198,14 @@ install phone = do
     pure (setPlaying t isLocked s)
   pure (Input ref)
 
-targetId :: JSVal -> IO String
-targetId e = fromMisoString <$> get (e ! "target") "id"
+targetId :: JSVal -> IO Text
+targetId e = prop (e ! "target") "id"
 
 -- | The way from the joystick's centre to the finger, in eight directions like the keys.
 directions :: JSVal -> IO [Action]
 directions e = do
   box <- call (e ! "target") "getBoundingClientRect" ()
-  let fromCentre at start size = (\x x0 w -> x - x0 - w / 2 :: Double) <$> get e at <*> get box start <*> get box size
+  let fromCentre at start size = (\x x0 w -> x - x0 - w / 2 :: Double) <$> prop e at <*> prop box start <*> prop box size
   x <- fromCentre "clientX" "left" "width"
   y <- fromCentre "clientY" "top" "height"
   -- Two directions overlap on the diagonals. Near the centre it rests.
@@ -252,8 +251,9 @@ requestLock (Input ref) = do
       modifyIORef' ref (setPlaying t True)
       root <- jsg "document" ! "documentElement"
       canFullscreen <- not <$> isUndefined (root ! "requestFullscreen")
-      when canFullscreen $
-        (forget =<< call root "requestFullscreen" . (: []) =<< object ["navigationUI" := ("hide" :: MisoString)]) `orElse` pure ()
+      when canFullscreen . (`orElse` pass) $ do
+        options <- object ["navigationUI" := ("hide" :: MisoString)]
+        forget =<< call root "requestFullscreen" [options]
 
 -- | Asks for raw movement where available. Linux browsers turn
 -- @unadjustedMovement@ down, and a retry comes too late, so Linux asks without it.
@@ -263,11 +263,11 @@ lockPointer :: Input -> IO ()
 lockPointer (Input ref) = do
   page <- body
   linux <- onLinux
-  let request options = void . evaluate =<< await =<< call page "requestPointerLock" options
+  let request options = evaluateWHNF_ =<< await =<< call page "requestPointerLock" options
       raw = request . pure =<< object ["unadjustedMovement" := True]
       attempt = if linux then request [] else raw `orElse` request []
   void . forkIO $ do
-    (attempt `orElse` (threadDelay 1300000 >> attempt)) `orElse` pure ()
+    (attempt `orElse` (threadDelay 1300000 >> attempt)) `orElse` pass
     threadDelay 200000
     isLocked <- pointerLocked
     t <- now
@@ -275,5 +275,5 @@ lockPointer (Input ref) = do
 
 onLinux :: IO Bool
 onLinux = do
-  let has key name = isInfixOf name . fromMisoString <$> get (jsg "navigator") key
+  let has key name = T.isInfixOf name <$> prop (jsg "navigator") key
   (&&) <$> has "platform" "Linux" <*> (not <$> has "userAgent" "Android")

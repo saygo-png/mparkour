@@ -3,8 +3,6 @@
 -- | Draws the level with three.js, from the polygons the physics collides with.
 module Render (Scene3D, Frame (..), Ghost (..), Preview (..), setup, close, draw, previewSize, picture) where
 
-import Control.Monad (filterM, mplus)
-import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Set qualified as Set
 import Miso.CSS.Color (rgba, white)
@@ -35,7 +33,7 @@ data Scene3D = Scene3D
 -- | What there is with every map.
 data Props = Props
   { newHeld :: Object -> IO Held
-  -- ^ What one more player holds, in a scene or a group.
+  -- ^ What one more player holds, in a scene or a branch.
   , tip :: Tip
   , held :: Held
   , halo :: Object
@@ -107,8 +105,8 @@ setupWith colour parent renderer = do
 once :: IO a -> IO (IO a)
 once make = do
   made <- newIORef Nothing
-  let first = make >>= \new' -> new' <$ writeIORef made (Just new')
-  pure (maybe first pure =<< readIORef made)
+  let make' = make >>= \new' -> new' <$ writeIORef made (Just new')
+  pure (maybe make' pure =<< readIORef made)
 
 -- | An empty scene and its camera.
 foggy :: (Role -> Colour) -> IO (Object, Object)
@@ -225,14 +223,14 @@ wayFor s f (was, old)
   | was == f.way = pure (was, old)
   | otherwise = do
       dispose old
-      group <- new "Group" ()
+      branch <- new "Group" ()
       forM_ (zip3 [Yellow, Orange, Green] [0 :: Int ..] (maybe [] (.trail) f.way)) $ \(role, i, points) -> do
         paint <- merging (s.colour role) ["opacity" := (0.8 :: Double), "side" := doubleSide]
         setField paint "defines" =<< object ["FADES_NEAR" := True]
         let joints = thinned points
-        addMerged group 2 paint =<< polygons (concat (zipWith (rod 0.03) joints (drop 1 joints)) ++ concat [gem 0.2 p | i > 0, p <- take 1 points])
-      add s.scene group
-      pure (f.way, group)
+        addMerged branch 2 paint =<< polygons (concat (zipWith (rod 0.03) joints (drop 1 joints)) ++ concat [gem 0.2 p | i > 0, p <- take 1 points])
+      add s.scene branch
+      pure (f.way, branch)
   where
     -- No joints closer together than this.
     thinned = \case
@@ -251,14 +249,14 @@ rod wide a b = [[a + p, b + p, b + q, a + q] | (p, q) <- zip corners (drop 1 cor
 gem :: Double -> Vec -> [[Vec]]
 gem size p = [[p + size *^ V3 x 0 0, p + size *^ V3 0 0 z, p + size *^ V3 0 y 0] | x <- [-1, 1], y <- [-1.6, 1.6], z <- [-1, 1]]
 
--- | Adds the meshes to a group of what a level has more than it had before, and gives those that come and go.
+-- | Adds the meshes to a branch of what a level has more than it had before, and gives those that come and go.
 buildLevel :: Paints -> Object -> Level -> Level -> IO [Dissolve]
-buildLevel paints group before level = do
+buildLevel paints branch before level = do
   forM_ paints.surfaces $ \(material, has, paint) ->
-    shapes [face | s <- added (.solids), s.material == material, face <- s.poly.pFaces, has face] $ \geo -> add group =<< newMesh geo paint
+    shapes [face | s <- added (.solids), s.material == material, face <- s.poly.pFaces, has face] $ \geo -> add branch =<< newMesh geo paint
   -- After the ways, which would be hidden behind them.
-  shapes (concatMap (.pFaces) (added (.killZones))) (addMerged group 4 paints.killZone)
-  mapM (dissolving paints group) $
+  shapes (concatMap (.pFaces) (added (.killZones))) (addMerged branch 4 paints.killZone)
+  mapM (dissolving paints branch) $
     zipWith (orbLook paints) [length before.orbs ..] (added (.orbs))
       ++ concatMap (crystalLooks paints) (added (.crystals))
       ++ concat (zipWith (checkpointLooks paints) [length before.checkpoints ..] (added (.checkpoints)))
@@ -341,13 +339,13 @@ data Presence = Presence {here :: Double, leaving :: Bool, spin :: Quaternion}
 checkpointSpeed :: Double
 checkpointSpeed = 1.5
 
--- | Adds a mesh to a group, that isn't there yet.
+-- | Adds a mesh to a branch, that isn't there yet.
 dissolving :: Paints -> Object -> Look -> IO Dissolve
-dissolving paints group l = do
+dissolving paints branch l = do
   mesh <- newMesh l.geometry =<< scattering (paints.colour l.role) l.fields
   setOrder mesh l.order
   place mesh Nothing
-  add group mesh
+  add branch mesh
   pure Dissolve{mesh, look = l, presence = Presence 0 True mempty}
 
 -- | Moves a level's dissolves on to a time, by some seconds.
@@ -414,7 +412,7 @@ merging colour fields =
 -- | Adds a see-through mesh that never adds up with others of the same order, nor with itself:
 -- where they overlap, only the nearest shows. It hides what is behind it and drawn later.
 addMerged :: Object -> Int -> Paint -> Geometry -> IO ()
-addMerged group order paint geo = do
+addMerged branch order paint geo = do
   -- First the depth of all of them, but not where they fade: what is behind has to show there. As a
   -- copy it has the same shader, and so exactly the same depth.
   depth <- copyOf paint
@@ -427,7 +425,7 @@ addMerged group order paint geo = do
   forM_ [(depth, order), (paint, order + 1)] $ \(m, turn) -> do
     mesh <- newMesh geo m
     setOrder mesh turn
-    add group mesh
+    add branch mesh
 
 setAttribute :: Geometry -> MisoString -> Int -> [Double] -> IO ()
 setAttribute geo name itemSize xs = do
@@ -529,7 +527,7 @@ makeRain colour = do
   surfaces <- perDrop "surface"
   clock <- new "Uniform" [0 :: Double]
   uniforms <- object ["time" := clock]
-  defines <- object ["COLOUR" := glslColour colour, "SPEED" := show dropSpeed]
+  defines <- object ["COLOUR" := glslColour colour, "SPEED" := show @MisoString dropSpeed]
   drops <-
     newMesh geo
       =<< new "ShaderMaterial"
@@ -719,17 +717,17 @@ wandRest :: Quaternion
 wandRest = fromUnitVectors up (normalize (V3 (-0.52) 0.35 (-0.3)))
 
 -- | The model that web/index.html loads (web/models/README.md), painted and scaled to
--- 'wandLength', with a beam that starts at its @Tip@ and a leaf: for one more player, in a scene or a group.
+-- 'wandLength', with a beam that starts at its @Tip@ and a leaf: for one more player, in a scene or a branch.
 makeWand :: (Role -> Colour) -> IO (Object -> IO Held, Tip)
 makeWand colour = do
   -- 'await' is lazy.
-  model <- evaluate =<< await =<< jsg "wand"
+  model <- evaluateWHNF =<< await =<< jsg "wand"
   call_ model "removeFromParent" ()
   call_ model "updateMatrixWorld" [True]
   marked <- call model "getObjectByName" ["Tip" :: MisoString]
   let ofTip (V3 x y z) = do
         p <- call marked "localToWorld" [new "Vector3" (x, y, z) :: IO Object]
-        V3 <$> get p "x" <*> get p "y" <*> get p "z"
+        V3 <$> prop p "x" <*> prop p "y" <*> prop p "z"
   top <- ofTip 0
   ahead <- ofTip up
   modelScale <- model ! "scale"

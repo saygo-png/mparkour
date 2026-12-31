@@ -1,11 +1,10 @@
 -- | Rooms: sends the run here to the others in the room, and hears of theirs. The connection is made
 -- in web/index.html, with trystero.
-module Net (Sent, join, tell) where
+module Net (Sent, enter, tell) where
 
-import Control.Monad ((>=>))
-import Data.Foldable (toList)
 import Data.Map.Strict qualified as Map
 import Data.Sequence qualified as Seq
+import Data.Text qualified as T
 import Miso.DSL (asyncCallback, asyncCallback1, asyncCallback2)
 import Miso.JSON (decode, encode)
 import Model
@@ -17,21 +16,21 @@ import Web
 type Sent = IORef (Maybe Progress)
 
 -- | How far a run is: the player's name, the number of the run, and how many ticks it has.
-data Progress = Progress {name :: String, number :: Int, ticks :: Int}
+data Progress = Progress {name :: Text, number :: Int, ticks :: Int}
 
 -- | The player's name, the 'Start' of the run if it is new to the others, and its new ticks as 'tickToText' writes them.
-type Message = (String, Maybe String, [String])
+type Message = (Text, Maybe Text, [Text])
 
 -- | Joins the room of a link's secret.
-join :: Sent -> ((Model -> Model) -> IO ()) -> MisoString -> IO ()
-join sent change secret = do
+enter :: Sent -> ((Model -> Model) -> IO ()) -> MisoString -> IO ()
+enter sent change secret = do
   -- Whoever joins needs all of the run, so everyone gets it again.
   onJoin <- asyncCallback (writeIORef sent Nothing)
   onHeard <- asyncCallback2 $ \peer text -> do
     from <- fromJSValUnchecked peer
     message <- decode <$> fromJSValUnchecked text
     forM_ (message :: Maybe Message) $ \(name, start, ticks) ->
-      others (Map.alter (hear (take maxNameLength name) (readMaybe =<< start) (Seq.fromList (map tickFromText ticks))) from)
+      others (Map.alter (hear (T.take maxNameLength name) (readText =<< start) (Seq.fromList (map tickFromText ticks))) from)
   onLeave <- asyncCallback1 (fromJSValUnchecked >=> others . Map.delete)
   onTrouble <- asyncCallback1 (fromJSValUnchecked >=> \text -> change (\m -> m{problem = Just text}))
   mapM_ keepForever [onJoin, onHeard, onLeave, onTrouble]

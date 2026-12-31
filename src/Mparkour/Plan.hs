@@ -3,8 +3,6 @@
 -- | A way out of a GA, and gates around it that only let precise inputs through.
 module Mparkour.Plan (Plan (..), planOf, levelOf, flightsOf, longest) where
 
-import Control.Monad ((<=<))
-import Control.Monad.State.Strict (lift)
 import Data.Set qualified as Set
 import Mparkour.Gate
 import Mparkour.Geometry

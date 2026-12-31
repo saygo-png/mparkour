@@ -75,12 +75,25 @@
         "type": "github"
       }
     },
+    "relude-hints": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-zVVMNV5U3hmm5Ubbnyl35XhI8q1rrT2sL/nwE9SKxNQ=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/kowainik/relude/v1.2.2.2/.hlint.yaml"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/kowainik/relude/v1.2.2.2/.hlint.yaml"
+      }
+    },
     "root": {
       "inputs": {
         "browser-wasi-shim": "browser-wasi-shim",
         "ghc-wasm-meta": "ghc-wasm-meta",
         "miso": "miso",
         "nixpkgs": "nixpkgs",
+        "relude-hints": "relude-hints",
         "systems": "systems",
         "three": "three",
         "treefmt-nix": "treefmt-nix",

@@ -44,11 +44,11 @@ wasm-opt -O3 --enable-bulk-memory --enable-reference-types --enable-simd --enabl
 # code changes, the build fails, so that none can silently go missing.
 jsffi=$(<"$out/ghc_wasm_jsffi.js")
 replace() {
-  if [ "$(grep -oF -- "$1" <<<"$jsffi" | wc -l)" != 1 ]; then
-    echo "ghc_wasm_jsffi.js: expected exactly one: $1" >&2
+  if ! grep -qF -- "$1" <<<"$jsffi"; then
+    echo "ghc_wasm_jsffi.js: expected: $1" >&2
     exit 1
   fi
-  jsffi=${jsffi/"$1"/"$2"}
+  jsffi=${jsffi//"$1"/"$2"}
 }
 # Only objects can be registered. Unregistering any other JSVal (most are strings
 # and numbers) throws a TypeError, with a stack trace.

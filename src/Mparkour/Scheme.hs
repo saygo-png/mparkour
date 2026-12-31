@@ -2,7 +2,9 @@
 module Mparkour.Scheme where
 
 import Data.Bits (shiftR, (.&.))
+import Data.Text qualified as T
 import Mparkour.Prelude
+import Numeric (showHex)
 
 type Scheme = [(Role, Colour)]
 
@@ -14,14 +16,14 @@ data Role = Wall | Bg | Bg1 | Bg2 | Bg3 | Gray | Fg4 | Fg | Red | Orange | Yello
   deriving stock (Show, Read, Eq, Ord, Bounded, Ix)
 
 -- | Every role, and what the settings call it.
-roles :: [(Role, String)]
+roles :: [(Role, Text)]
 roles =
   zip
     every
     ["Walls", "Background", "Grid, buttons", "Grid, wide", "Borders", "Inactive", "Faint text", "Text, stars", "Kill zones", "GA charge", "Crystal, beam", "Next checkpoint", "Checkpoint after next", "Refresh orb", "Required orb", "Slippery sides", "Slippery tops", "Wand"]
 
 -- | The schemes that come with the game, by name.
-builtIn :: [(String, Scheme)]
+builtIn :: [(Text, Scheme)]
 builtIn =
   [ (defaultScheme, scheme [0x232a2e, 0x2d353b, 0x343f44, 0x3d484d, 0x4f585e, 0x859289, 0x9da9a0, 0xd3c6aa, 0xe67e80, 0xe69875, 0xdbbc7f, 0xa7c080, 0x83c092, 0x7fbbb3, 0xd699b6, 0x3a515d, 0x7fbbb3, 0xe69875])
   , ("Gruvbox dark", scheme [0x1d2021, 0x282828, 0x3c3836, 0x504945, 0x665c54, 0x928374, 0xa89984, 0xebdbb2, 0xfb4934, 0xfe8019, 0xfabd2f, 0xb8bb26, 0x8ec07c, 0x83a598, 0xd3869b, 0x458588, 0x83a598, 0xfe8019])
@@ -31,7 +33,7 @@ builtIn =
   where
     scheme = zip every
 
-defaultScheme :: String
+defaultScheme :: Text
 defaultScheme = "Everforest"
 
 -- | Players' older schemes have no colour for walls and slippery tops.
@@ -57,5 +59,5 @@ channels c = V3 (channel 16) (channel 8) (channel 0)
     channel s = fromIntegral (c `shiftR` s .&. 255)
 
 -- | @#rrggbb@.
-toHex :: Colour -> String
-toHex = printf "#%06x"
+toHex :: Colour -> Text
+toHex colour = "#" <> T.justifyRight 6 '0' (toText (showHex colour ""))

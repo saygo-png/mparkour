@@ -3,15 +3,14 @@
 -- | The options, and what the game remembers between visits.
 module Storage where
 
-import Control.Monad (foldM)
-import Data.Foldable (toList)
-import Data.List (scanl')
 import Data.Sequence qualified as Seq
+import Data.Text qualified as T
 import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
 import Mparkour.Bindings (Bindings, defaultBindings, fromSaved, toSave)
 import Mparkour.Ghosts (Log (..), tickFromText, tickToText)
 import Mparkour.Procedural (Recipe, defaultRecipe)
 import Mparkour.Scheme (Scheme, builtIn, defaultScheme)
+import Text.Read (readsPrec)
 import Web
 
 data Options = Options
@@ -29,13 +28,13 @@ data Options = Options
   , toggleGa :: Bool
   -- ^ A GA press starts it and the next one cancels it, instead of holding.
   , bindings :: Bindings
-  , playerName :: String
+  , playerName :: Text
   -- ^ For the others in a room, at most 'maxNameLength' long.
   , recipe :: Recipe
   -- ^ For procedural maps.
-  , scheme :: String
+  , scheme :: Text
   -- ^ By name, from the ones that come with the game and the player's own.
-  , ownSchemes :: [(String, Scheme)]
+  , ownSchemes :: [(Text, Scheme)]
   }
   deriving stock (Eq)
 
@@ -100,7 +99,7 @@ controlsOptions =
 allOptions =
   settingsOptions
     ++ controlsOptions
-    ++ [ Option "ways" (fromEnum . (.showWays)) (\on o -> o{showWays = on /= 0}) Special
+    ++ [ Option "ways" (fromEnum . (.showWays)) (\ways o -> o{showWays = ways /= 0}) Special
        , Option "own-schemes" (.ownSchemes) (\ownSchemes o -> o{ownSchemes}) Special
        , Option "recipe" (.recipe) (\recipe o -> o{recipe}) Special
        , Option "name" (.playerName) (\playerName o -> o{playerName}) Special
@@ -115,7 +114,7 @@ reset these defaults now = foldl' (\o (Option _ value set _) -> set (value defau
 
 -- | The saved options, and the defaults for those that aren't.
 loadOptions :: Options -> IO Options
-loadOptions defaults = foldM (\o (Option k _ set _) -> maybe o (`set` o) <$> load k) defaults (older ++ allOptions)
+loadOptions defaults = foldlM (\o (Option k _ set _) -> maybe o (`set` o) <$> load k) defaults (older ++ allOptions)
   where
     -- What saves can have instead.
     older =
@@ -128,7 +127,7 @@ newtype Settings = Settings Double
   deriving stock (Eq, Show)
 
 instance Read Settings where
-  readsPrec _ s = [(Settings x, "") | Just rest <- [stripPrefix "Settings {sensitivity = " s], (x, _) <- reads rest]
+  readsPrec _ s = [(Settings x, "") | Just rest <- [T.stripPrefix "Settings {sensitivity = " (toText s)], (x, _) <- reads (toString rest)]
 
 saveOptions :: Options -> IO ()
 saveOptions o = forM_ allOptions $ \(Option k value _ _) -> save k (value o)
@@ -136,26 +135,26 @@ saveOptions o = forM_ allOptions $ \(Option k value _ _) -> save k (value o)
 -- | What 'save' saved under a name, if it is there and readable. Local storage can be
 -- unavailable (private windows, files): then nothing is remembered.
 load :: (Read a) => MisoString -> IO (Maybe a)
-load k = (readMaybe . fromMisoString =<<) <$> loadText k
+load k = (readText =<<) <$> loadText k
 
 save :: (Show a) => MisoString -> a -> IO ()
-save k = saveText k . ms . show
+save k = saveText k . show
 
-loadText :: MisoString -> IO (Maybe MisoString)
+loadText :: MisoString -> IO (Maybe Text)
 loadText k = (fromJSValUnchecked =<< call (jsg "localStorage") "getItem" ["mparkour." <> k]) `orElse` pure Nothing
 
 saveText :: MisoString -> MisoString -> IO ()
-saveText k text = call_ (jsg "localStorage") "setItem" ("mparkour." <> k, text) `orElse` pure ()
+saveText k text = call_ (jsg "localStorage") "setItem" ("mparkour." <> k, text) `orElse` pass
 
 -- | A run to save: its start, and a line for each tick. Each step of the work adds a line, and the last one has all.
 runToText :: Log -> [MisoString]
-runToText run = scanl' (\text inputs -> text <> "\n" <> ms (tickToText inputs)) (ms (show run.start)) (toList run.inputs)
+runToText run = scanl' (\text inputs -> text <> "\n" <> ms (tickToText inputs)) (show run.start) (toList run.inputs)
 
 -- | A saved run. Its ticks are only read when they are played, as all of them take long.
-runFromText :: MisoString -> Maybe Log
+runFromText :: Text -> Maybe Log
 runFromText text = do
-  (start, ticks) <- uncons (lines (fromMisoString text))
-  (`Log` Seq.fromList (map tickFromText ticks)) <$> readMaybe start
+  (start, ticks) <- uncons (lines text)
+  (`Log` Seq.fromList (map tickFromText ticks)) <$> readText start
 
 -- | Whether what is saved is there afterwards.
 works :: IO Bool

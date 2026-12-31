@@ -6,9 +6,7 @@ module Web (module Web, module X) where
 
 import Control.Concurrent as X (forkIO, threadDelay)
 import Control.Exception (try)
-import Control.Exception as X (evaluate)
-import Control.Monad.Reader (ask, liftIO, runReaderT)
-import Data.IORef as X
+import Data.Text qualified as T
 import Foreign.StablePtr (newStablePtr)
 import Miso.Canvas (Canvas, Gradient)
 import Miso.DSL hiding (call, new, (!!))
@@ -46,8 +44,10 @@ contents :: JSVal -> MisoString -> IO JSVal
 contents response kind = await =<< call response kind ()
 
 -- | A text as gzip in base64, and back. Ours come out about a third as long.
-compressed, decompressed :: MisoString -> IO MisoString
+compressed :: MisoString -> IO MisoString
 compressed text = fromJSValUnchecked =<< (\bytes -> call bytes "toBase64" ()) =<< streamed "CompressionStream" "bytes" =<< toJSVal text
+
+decompressed :: Text -> IO Text
 decompressed text = fromJSValUnchecked =<< streamed "DecompressionStream" "text" =<< call (jsg "Uint8Array") "fromBase64" [text]
 
 -- | What one of the browser's compression streams makes of a text or bytes, as one of the 'contents'.
@@ -76,8 +76,8 @@ call o name = o # name
 call_ :: (ToObject o, ToArgs args) => o -> MisoString -> args -> IO ()
 call_ o name args = void (call o name args)
 
-get :: (ToObject o, FromJSVal a) => o -> MisoString -> IO a
-get o k = fromJSValUnchecked =<< o ! k
+prop :: (ToObject o, FromJSVal a) => o -> MisoString -> IO a
+prop o k = fromJSValUnchecked =<< o ! k
 
 -- | Keeps a callback handle alive for the page's lifetime (event listeners):
 -- a garbage-collected handle would run something else when the browser calls it.
@@ -90,7 +90,7 @@ orElse a b = either (\(_ :: JSException) -> b) pure =<< try a
 
 -- | Runs an action in its own thread, ignoring JS exceptions (for 'await' chains).
 background :: IO () -> IO ()
-background act = void (forkIO (act `orElse` pure ()))
+background act = void (forkIO (act `orElse` pass))
 
 -- | Waits for a promise in the background and ignores how it ends (avoids
 -- unhandled rejections from pointer lock and fullscreen).
@@ -107,11 +107,11 @@ canvasTexture w h draw = do
   Three.new "CanvasTexture" [canvas]
 
 -- | The date and time here, like 2026-12-31 23:59.
-dateNow :: IO String
+dateNow :: IO Text
 dateNow = do
   date <- newJS "Date" ()
   -- Swedish dates are written like that, with the seconds after it.
-  take 16 <$> (fromJSValUnchecked =<< call date "toLocaleString" ["sv" :: MisoString])
+  T.take 16 <$> (fromJSValUnchecked =<< call date "toLocaleString" ["sv" :: MisoString])
 
 newCanvas :: IO JSVal
 newCanvas = call (jsg "document") "createElement" ("canvas" :: MisoString)

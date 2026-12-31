@@ -547,6 +547,7 @@ players as GA targets (a gameplay change that needs its own design).
 
 The game is a web wasm based game written in Haskell using the miso library.
 When writing it, look for opportunities where you can use existing libraries to write less code.
+Its Prelude is relude, used the way relude means it: `Text`, not `String`, and no partial functions (no `Relude.Unsafe`). [USER]
 
 Every line of code is a liability. `app` and `src` have at most 5000 lines, as `tokei` counts them
 (without comments and blank lines). The `size` check fails past that. The point is code that is easy to understand

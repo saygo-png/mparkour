@@ -3,8 +3,6 @@
 -- in the way of others.
 module Mparkour.Section (Trick (..), Opening (..), Exit (..), tricksAt, Stage (..), Site (..), startOf, sectionAt) where
 
-import Control.Monad (replicateM, (<=<))
-import Control.Monad.State.Strict (lift)
 import Mparkour.Gate
 import Mparkour.Geometry
 import Mparkour.Level
@@ -31,7 +29,7 @@ sectionAt :: Site -> Trick -> Draw (Stage, [Bool])
 sectionAt site trick = do
   pull <- pullOf site trick
   -- A GA that ends on the ground leaves no time to see why a late launch failed. But only that regains a bhop.
-  guard (if trick.opening == Regained then any (.grounded) pull.states else any ((> 0.3) . (.pos.y)) (take 1 (reverse pull.states)))
+  guard (if trick.opening == Regained then any (.grounded) pull.states else maybe False ((> 0.3) . (.pos.y)) (viaNonEmpty last pull.states))
   plan <- attempts 6 (planOf pull)
   let to = circleAt site.h plan.ring
       gates = pull.gates <> plan.across
@@ -73,7 +71,7 @@ easierWays :: Pull -> Plan -> Level -> [Bool]
 easierWays pull plan level =
   [ any (\(moves, end) -> and [works after move end | after <- [middle, middle - much, middle + much], move <- moves]) launches
   | gate <- take 1 plan.across
-  , start <- nubOrd (plan.way.start : if leaps plan.way.start then [] else [plain, crouchGa, reverseCrouchGa])
+  , start <- ordNub (plan.way.start : if leaps plan.way.start then [] else [plain, crouchGa, reverseCrouchGa])
   , let states = gaFrom level (standingAt level 0) start
         works after move end = fromMaybe False $ do
           p <- states !? (after - 1)

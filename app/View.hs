@@ -1,9 +1,9 @@
 -- | The page around the canvas: the HUD, the menu with its settings, and the touch buttons.
 module View (Put, Msg (..), shownPage, viewPage, showLive, previewId) where
 
-import Data.List.NonEmpty (NonEmpty, nonEmpty, toList)
 import Data.Map qualified as Map
 import Data.Set qualified as Set
+import Data.Text qualified as T
 import FrameStats
 import Input (Raw)
 import Miso (DOMRef, View, text)
@@ -23,6 +23,7 @@ import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, endless, ma
 import Mparkour.Scheme
 import Mparkour.Sim
 import Mparkour.Ways (Route (..), describe)
+import Relude.Extra.Foldable1 (maximum1, minimum1)
 import Render (Scene3D, previewSize)
 import Storage hiding (Settings (..))
 import Web
@@ -78,31 +79,31 @@ shownPage m =
 
 -- | Everything. The menu's pages stay, hidden, so that opening one is fast. This many of them are filled, and the one that shows.
 viewPage :: Put c -> (Maybe (Page, Bool), Int) -> View c () m Msg
-viewPage put (shown, made) =
+viewPage pane (shown, made) =
   box
     "game"
     [ div_ [class_ (if any snd shown then "menu" else "menu rainy"), hidden_ (isNothing shown)] $
-        navigation put shown : [div_ [class_ "page", hidden_ (fmap fst shown /= Just page)] [content | i <= made || fmap fst shown == Just page] | (i, (page, content)) <- zip [1 :: Int ..] pages]
+        navigation pane shown : [div_ [class_ "page", hidden_ (fmap fst shown /= Just page)] [content | i <= made || fmap fst shown == Just page] | (i, (page, content)) <- zip [1 :: Int ..] pages]
     , -- With a key, so that another scheme gets a new canvas with a new scene.
-      put "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [div_ [id_ "view", Miso.key_ (ms (show scheme)), Miso.onCreatedWith (NewCanvas scheme)] []])
-    , put "hud" hudOf hud
+      pane "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [div_ [id_ "view", Miso.key_ (show @MisoString scheme), Miso.onCreatedWith (NewCanvas scheme)] []])
+    , pane "hud" hudOf hud
     ]
   where
     pages =
-      [ (Maps Nothing, mapSelection put)
-      , (Procedural, procedural put)
-      , (Multiplayer, multiplayer put)
-      , (Settings, settings put)
-      , (Controls, controls put)
+      [ (Maps Nothing, mapSelection pane)
+      , (Procedural, procedural pane)
+      , (Multiplayer, multiplayer pane)
+      , (Settings, settings pane)
+      , (Controls, controls pane)
       ]
 
 -- | The menu's buttons, beside each of its pages.
 navigation :: Put c -> Maybe (Page, Bool) -> View c () m Msg
-navigation put shown =
+navigation pane shown =
   box "nav" $
     (if any snd shown then [button "" (Play id) "Resume", to (Maps Nothing) "Maps"] else [to (Maps Nothing) "Play"])
       ++ [to Procedural "Procedural", to Multiplayer "Multiplayer", to Controls "Controls", to Settings "Settings"]
-      ++ [put "problems" problems (div_ [] . map (box "problem" . pure . text))]
+      ++ [pane "problems" problems (div_ [] . map (box "problem" . pure . text))]
   where
     to page = button (if fmap fst shown == Just page then "picked" else "") (open page)
 
@@ -135,7 +136,7 @@ touchButtons =
     "touch"
     ( button_ [id_ "pause", onClick (open Settings)] [text "☰"]
         : button_ [id_ "joystick"] [text "Move"]
-        : [ button_ [id_ (ms (show c))] [text label]
+        : [ button_ [id_ (show c)] [text label]
           | (c, label) <- [(BackToCheckpoint, "Reset"), (Act Beam, "Beam"), (Act Crouch, "Crouch"), (Act GA, "GA"), (Act Jump, "Jump")]
           ]
     )
@@ -148,11 +149,11 @@ data Hud = Hud
   -- ^ What is above the time, with its class, and what is below it.
   , notices :: [(MisoString, MisoString)]
   -- ^ Boxes, each with its class.
-  , hint :: Maybe (String, Bindings)
+  , hint :: Maybe (Text, Bindings)
   -- ^ With the keys to put in it.
   , ways :: Maybe ([(MisoString, Bool)], [MisoString])
   -- ^ The ways to the next checkpoint, with the one the player looks at, and more about them.
-  , wrong :: Maybe String
+  , wrong :: Maybe Text
   -- ^ What was the most off in the last try at one.
   , friends :: [MisoString]
   -- ^ The others in the room, and where they are.
@@ -205,7 +206,7 @@ hudOf m =
 waysOf :: Bindings -> Guide -> ([(MisoString, Bool)], [MisoString])
 waysOf bindings g = case pickedWay g of
   Just (i, _) ->
-    ( [(ms (printf "%.2f s  %s" r.seconds (describe r.way) :: String), i == k) | (k, r) <- zip [0 ..] found]
+    ( [(ms (decimals 2 r.seconds <> " s  " <> describe r.way), i == k) | (k, r) <- zip [0 ..] found]
     , [mconcat [keysFor NextWay bindings <> " for another way, " | length found > 1] <> keysFor ShowWays bindings <> " to hide"]
     )
   Nothing -> ([], [if null (drop 1 g.ways) then "Found no way with one GA." else "Looking for ways..."])
@@ -220,13 +221,13 @@ hud h =
     , div_ [id_ "gameter"] [div_ [id_ "gafill"] []]
     ]
       ++ map notice h.notices
-      ++ [notice ("hint", ms (unwords (map (onKeys bindings) (words hint)))) | Just (hint@(_ : _), bindings) <- [h.hint]]
+      ++ [notice ("hint", ms (unwords (map (onKeys bindings) (words hint)))) | Just (hint, bindings) <- [h.hint], hint /= ""]
       ++ [ box "ways" ([div_ [class_ (if chosen then "picked" else "")] [text way] | (way, chosen) <- ways] ++ [box "wrong" [text ("Last try: " <> ms wrong)] | Just wrong <- [h.wrong]] ++ map (box "more" . pure . text) more)
          | Just (ways, more) <- [h.ways]
          ]
       ++ [touchButtons | h.touch]
       ++ [button "invitation" (Play id) "Click to play" | h.invited]
-      ++ [ box "loading" [div_ [] [text ("Making the map: " <> made <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> ms (show done) <> ")")]] []], button "" (Change (\m -> m{making = Nothing})) "Cancel"]
+      ++ [ box "loading" [div_ [] [text ("Making the map: " <> made <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> show done <> ")")]] []], button "" (Change (\m -> m{making = Nothing})) "Cancel"]
          | Just (made, done) <- [h.loading]
          ]
   where
@@ -237,29 +238,29 @@ hud h =
       "Space" -> shortNames (Act Jump) bindings
       w -> w
 
-checkpointCount :: Int -> String
+checkpointCount :: Int -> Text
 checkpointCount n = show n <> (if n == 1 then " checkpoint" else " checkpoints")
 
 -- | A command's keys, for text.
 keysFor :: Command -> Bindings -> MisoString
 keysFor c = ms . shortNames c
 
-clock :: Double -> String
+clock :: Double -> Text
 clock s = show minutes <> ":" <> twoDigits seconds <> "." <> twoDigits hundredths
   where
     -- In whole numbers: printf and divMod' of a Double are slow, and this runs every frame.
     (wholeSeconds, hundredths) = (round (100 * s) :: Int) `quotRem` 100
     (minutes, seconds) = wholeSeconds `quotRem` 60
-    twoDigits n = [c | n < 10, c <- "0"] <> show n
+    twoDigits = T.justifyRight 2 '0' . show
 
 -- | The infinite mode, and maps made of random sections as the player wants them.
 procedural :: Put c -> View c () m Msg
-procedural put =
+procedural pane =
   div_
     []
-    [ put "infinite" (\m -> (m.bestScore, startMade m)) $ \(best, canStart) ->
+    [ pane "infinite" (\m -> (m.bestScore, startMade m)) $ \(best, canStart) ->
         div_ [] [row "Infinite mode" [button "" ((if canStart then Play else Change) (startInfinite . (\m -> m{lastScore = Nothing}))) "Play", span_ [] [text ("Best " <> ms best)]], line "Random sections that get harder and never end. One reset ends the run."]
-    , put "recipe" (.options.recipe) recipeRows
+    , pane "recipe" (.options.recipe) recipeRows
     , row "" [button "" (Change startProcedural) "Play"]
     ]
 
@@ -281,7 +282,7 @@ recipeRows r =
         ]
     , row
         "Seed"
-        [ input_ [type_ "number", min_ "0", value_ (ms r.mapNumber), onChange (\typed -> change (\old -> old{mapNumber = fromMaybe old.mapNumber (readMaybe (fromMisoString typed))}))]
+        [ input_ [type_ "number", min_ "0", value_ (ms r.mapNumber), onChange (\typed -> change (\old -> old{mapNumber = fromMaybe old.mapNumber (readText (fromMisoString typed))}))]
         , button "" (Change newNumber) "Another map"
         ]
     ]
@@ -289,7 +290,7 @@ recipeRows r =
     change f = setOption (\o -> o{recipe = f o.recipe})
     knob name range value set = sliderRow name range 1 value (change . set)
     -- With what the number means: how far off the timing may be, and how wide the checkpoint is.
-    difficultyRow name value set = sliderRowWith (ms (printf "%.0f: ±%.0f ms error margin, checkpoint %.1f m wide" value (window / 2) width :: String)) name (1, 25) 1 value (change . set)
+    difficultyRow name value set = sliderRowWith (ms (decimals 0 value <> ": ±" <> decimals 0 (window / 2) <> " ms error margin, checkpoint " <> decimals 1 width <> " m wide")) name (1, 25) 1 value (change . set)
       where
         (window, width) = marginsOf r value
     percent name value set = sliderRow name (0, 200) 10 (100 * value) (change . set . (/ 100))
@@ -306,31 +307,31 @@ friendsOf m = [(ms g.name, place g, if isHere m g || origin == FromFile "" then 
 
 -- | The player's name, and the room or a button to make one.
 multiplayer :: Put c -> View c () m Msg
-multiplayer put =
+multiplayer pane =
   div_
     []
-    [ put "name" (.options.playerName) $ \name ->
-        row "Your name" [input_ [type_ "text", maxlength_ (ms maxNameLength), value_ (ms name), onChange (\typed -> setOption (\o -> o{playerName = if all isSpace (fromMisoString typed :: String) then "Player" else fromMisoString typed}))]]
-    , put "room" (\m -> (\r -> (r.link, r.copied, friendsOf m)) <$> m.room) $ \case
+    [ pane "name" (.options.playerName) $ \name ->
+        row "Your name" [input_ [type_ "text", maxlength_ (ms maxNameLength), value_ (ms name), onChange (\typed -> let new = fromMisoString typed in setOption (\o -> o{playerName = if isBlank new then "Player" else new}))]]
+    , pane "room" (\m -> (\r -> (r.link, r.copied, friendsOf m)) <$> m.room) $ \case
         Nothing -> div_ [] [row "Play with friends" [button "" (EnterRoom True) "Make a room"], box "danger" [text "Everyone in a room can find out the others' IP addresses."]]
         Just (link, copied, friends) ->
           div_ [] $
             [row "Room" [button "" (CopyLink link) (if copied then "Copied" else "Copy the link"), button "" (EnterRoom False) "Leave"], line "Send this link to your friends. Nobody can join without it.", line link]
-              ++ [row name (text place : [button "" (join origin) "Join" | Just origin <- [elsewhere]]) | (name, place, elsewhere) <- friends]
+              ++ [row name (text place : [button "" (enter origin) "Join" | Just origin <- [elsewhere]]) | (name, place, elsewhere) <- friends]
     ]
   where
-    join origin = case origin of
+    enter origin = case origin of
       Made _ -> Change (goTo origin)
       FromFile _ -> Play (goTo origin)
 
 -- | The maps to choose from, and beside them the details of one. An upright phone has no room
 -- beside them: there the details the player asks for cover the map's picture.
 mapSelection :: Put c -> View c () m Msg
-mapSelection put =
+mapSelection pane =
   box
     "selection"
-    [ put "details" selectedMap mapDetails
-    , put "maps" (\m -> (askedMap m, (.file) <$> selectedMap m, mapsInOrder (Map.elems m.maps))) $ \(asked, selected, maps) ->
+    [ pane "details" selectedMap mapDetails
+    , pane "maps" (\m -> (askedMap m, (.file) <$> selectedMap m, mapsInOrder (Map.elems m.maps))) $ \(asked, selected, maps) ->
         box "maps" (map (mapTile asked selected) maps)
     ]
 
@@ -367,7 +368,7 @@ mapDetails selected =
 aboutMap :: GameMap -> [View c () m Msg]
 aboutMap g =
   [line (ms g.about.description)]
-    ++ [line ("Best time " <> ms (clock (minimum ((.seconds) <$> runs)))) | Just runs <- [nonEmpty g.runs]]
+    ++ [line ("Best time " <> ms (clock (minimum1 ((.seconds) <$> runs)))) | Just runs <- [nonEmpty g.runs]]
     ++ [runsGraph runs | Just runs <- [nonEmpty (reverse (take 30 g.runs))], length runs > 1]
 
 -- | A line through the times of the latest runs, the best of them in yellow. The run under the
@@ -378,16 +379,16 @@ runsGraph runs =
     svg_
       [viewBox_ "0 0 220 60"]
       [polyline_ [points_ (ms (unwords (map at points)))], dots points "var(--fg4)", dots (filter ((== bottom) . snd) points) "var(--yellow)"]
-      : [div_ [textProp "data-run" (ms (clock r.seconds <> concat [", " <> r.date | r.date /= ""]))] [] | r <- toList runs]
+      : [div_ [textProp "data-run" (ms (clock r.seconds <> memptyIfTrue (r.date == "") (", " <> r.date)))] [] | r <- toList runs]
   where
     times = (.seconds) <$> runs
-    slowest = maximum times
-    best = minimum times
+    slowest = maximum1 times
+    best = minimum1 times
     width = 220 / fromIntegral (length runs)
     points = zip [width / 2, 3 / 2 * width ..] [bottom - (t - best) / max 0.01 (slowest - best) * 40 | t <- toList times]
     bottom = 50
     dots ps colour = path_ [d_ (ms (unwords ["M" <> at p <> "h0" | p <- ps])), stroke_ colour, strokeWidth_ "5"]
-    at :: (Double, Double) -> String
+    at :: (Double, Double) -> Text
     at (x, y) = show x <> "," <> show y
 
 -- | With a tick if the map has been completed.
@@ -397,23 +398,23 @@ difficultyLine g = div_ [] (text name : [span_ [class_ "completed"] [text " ✓"
     name = maybe "" (ms . difficultyName) g.about.difficulty
 
 settings :: Put c -> View c () m Msg
-settings put =
+settings pane =
   optionsPage
-    put
+    pane
     "settings"
     Settings
     settingsOptions
-    [ put "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows
+    [ pane "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows
     ]
 
 -- | A page, by its name, with the rows of its options, then others, and a button that resets those options once the
 -- player has confirmed it.
 optionsPage :: Put c -> MisoString -> Page -> [Option] -> [View c () m Msg] -> View c () m Msg
-optionsPage put name page own others = div_ [] (mapMaybe optionRow own ++ others ++ [put ("reset " <> name) ((== ConfirmReset page) . (.page)) foot])
+optionsPage pane name page own others = div_ [] (mapMaybe optionRow own ++ others ++ [pane ("reset " <> name) ((== ConfirmReset page) . (.page)) foot])
   where
     optionRow (Option key now set control) = case control of
-      Slider label range increment -> Just (put key (now . (.options)) (\value -> sliderRow label range increment value (setOption . set)))
-      Switch label -> Just (put key (now . (.options)) (\on -> row label [input_ [type_ "checkbox", checked_ (on /= 0), onChecked (\(Miso.Checked new) -> setOption (set (fromEnum new)))]]))
+      Slider label range increment -> Just (pane key (now . (.options)) (\value -> sliderRow label range increment value (setOption . set)))
+      Switch label -> Just (pane key (now . (.options)) (\ticked -> row label [input_ [type_ "checkbox", checked_ (ticked /= 0), onChecked (\(Miso.Checked new) -> setOption (set (fromEnum new)))]]))
       Special -> Nothing
     foot confirming =
       box "foot" $
@@ -429,7 +430,7 @@ heading title beside = box "head" [h2_ [] [text title], beside]
 row :: MisoString -> [View c () m Msg] -> View c () m Msg
 row name content = box "row" [span_ [] [text name], box "controls" content]
 
-schemeRows :: (String, [(String, Scheme)]) -> View c () m Msg
+schemeRows :: (Text, [(Text, Scheme)]) -> View c () m Msg
 schemeRows (chosen, own) =
   div_ [] $
     row
@@ -449,17 +450,17 @@ schemeRows (chosen, own) =
     newName = fromMaybe "Custom" (find (`notElem` map fst own) ["Custom " <> show i | i <- [1 .. length own + 1]])
     recolour role hex = setSchemes chosen [(name, if name == chosen then (role, colour) : filter ((/= role) . fst) s else s) | (name, s) <- own]
       where
-        colour = fromMaybe 0 (readMaybe ("0x" <> drop 1 (fromMisoString hex)))
+        colour = fromMaybe 0 (readText ("0x" <> T.drop 1 (fromMisoString hex)))
 
 -- | The controls: another page of the menu.
 controls :: Put c -> View c () m Msg
-controls put =
+controls pane =
   optionsPage
-    put
+    pane
     "controls"
     Controls
     controlsOptions
-    [ put "capture" (\m -> [ms name | Rebinding c <- [m.page], (command, name, _) <- commands, command == c]) $ \names ->
+    [ pane "capture" (\m -> [ms name | Rebinding c <- [m.page], (command, name, _) <- commands, command == c]) $ \names ->
         div_
           []
           [ -- Over the whole menu, so that a mouse button being bound clicks nothing.
@@ -470,7 +471,7 @@ controls put =
             ]
           | name <- names
           ]
-    , put "bindings" (.options.bindings) keyRows
+    , pane "bindings" (.options.bindings) keyRows
     ]
 
 keyRows :: Bindings -> View c () m Msg
