@@ -141,7 +141,6 @@ mistake whole n w now t = do
           event <- find (\e -> Just e.evKind == (snd <$> way.keys !? launchKey) && e.evTime > fromIntegral l.tick * tickMs) (reverse l.later)
           Just (l{tick = floor (event.evTime / tickMs), later = filter (/= event) l.later}, event)
   capital <$> case launch of
-    _none | Relay{} <- w.start, player.grounded -> Just "no second GA"
     Nothing
       | Just ((True, _), said) <- worst beginning -> Just said
       | otherwise -> "no " <> techOf w <$ guard (over > gaTick + w.after)

@@ -34,13 +34,11 @@ runs =
     ( 2
     ,
       [ at 0.0 0.0093 0.3433 [Look, Release Jump, Press GA, Press Forward]
-      , at 1152.0 0.0266 0.1325 [Press Jump]
-      , at 1384.0 0.0488 0.0139 [Release Crouch, Press Jump]
-      , at 2144.0 0.0488 0.0139 [Release Jump, Release GA]
-      , at 2312.0 (-0.1736) (-0.0562) [Look, Release Jump, Press GA, Press Forward]
-      , at 3224.0 0.0994 0.0756 [Press Crouch]
-      , at 3584.0 (-0.0346) (-0.1923) [Release Crouch, Press Jump]
-      , at 5928.0 (-0.0346) (-0.1923) [Release Jump, Release GA]
+      , at 752.0 0.0266 0.4 [Press Jump]
+      , at 2152.0 0.0266 0.4 [Release GA, Release Forward]
+      , at 3600.0 (-0.0489) 0.0924 [Look, Release Jump, Press GA, Press Forward]
+      , at 4044.0 0.0 0.3 [Press Jump]
+      , at 6500.0 0.0 0.3 [Release Jump, Release GA]
       ]
     )
   ,

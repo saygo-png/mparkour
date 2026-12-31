@@ -14,8 +14,6 @@ data Start
   | -- | Or the player jumps out of the checkpoint, which uses the bhop, and GA starts in the air: which way they
     -- look, for how many ticks they run up, and how many later GA starts.
     Leap Double Int Int
-  | -- | Or a slingshot out of another GA, after so many ticks, where they look, and in which tick the GA starts.
-    Relay Int Double Double Int
   deriving stock (Show, Eq, Ord)
 
 data Move
@@ -64,7 +62,7 @@ reverseCrouchGa = Start settled 2
 leaps :: Start -> Bool
 leaps = \case
   Start{} -> False
-  _inTheAir -> True
+  Leap{} -> True
 
 -- | A way that works.
 data Route = Route
@@ -83,7 +81,6 @@ begins :: Start -> Int
 begins = \case
   Start down up' -> max 0 (down + up' - 1)
   Leap _ run air -> run + air
-  Relay _ _ _ again -> again
 
 -- | The player after each tick before a GA, and after each of that, for as long as they could launch out of it.
 startedFrom :: Level -> PlayerState -> Start -> ([PlayerState], [PlayerState])
@@ -96,10 +93,10 @@ gaFrom level p s = snd (startedFrom level p s)
 gaKeys :: Level -> PlayerState -> Start -> [Event]
 gaKeys level p s = case s of
   Start down up' -> aimed p ([(0, Press Crouch) | down > 0] ++ [(begins s, Press GA)] ++ [(if up' == 0 then begins s + 1 else down, Release Crouch) | down > 0])
-  Leap side run _ -> andThen (keysAt side 0 [(0, Press Forward), (run, Press Jump), (run + 1, Release Jump)]) [Release Forward]
-  Relay launch yaw pitch _ -> andThen (aimed p [(0, Press GA)] ++ keysAt yaw pitch [(launch, Press Jump), (launch + 1, Release Jump)]) [Release GA]
+  Leap side run _ ->
+    let leap = keysAt side 0 [(0, Press Forward), (run, Press Jump), (run + 1, Release Jump)]
+     in leap ++ aimed (lastOr p (runLog level p leap (begins s))) [(begins s, Release Forward), (begins s, Press GA)]
   where
-    andThen keys done = keys ++ aimed (lastOr p (runLog level p keys (begins s))) [(begins s, key) | key <- done ++ [Press GA]]
     aimed q keys = concat [keysAt (yawTo toCrystal) (asin (normalize toCrystal).y) keys | toCrystal <- map (subtract (eyePos q)) (take 1 (activeCrystals level q))]
 
 -- | Keys by their ticks. They come in the middle of a tick, so that rounding can't move them to another.
@@ -151,7 +148,6 @@ describe w = begun <> " + " <> techOf w <> angle <> memptyIfFalse (isJust w.bhop
       Start 0 _ -> "GA"
       Start _ 0 -> "crouch GA"
       Leap{} -> "jump + orb + GA"
-      Relay{} -> "GA + sling + orb + GA"
       _up -> "reverse crouch GA"
     angle = case w.move of
       Superjump _ -> ""

@@ -21,8 +21,6 @@ data Opening
     From Start
   | -- | The player jumps off for an orb, which uses the bhop, and gets it back by touching the ground in GA.
     Regained
-  | -- | A slingshot through an orb that gives a second GA in the air.
-    Relayed
   deriving stock (Show, Eq)
 
 -- | How the player gets out of the last GA.
@@ -37,7 +35,7 @@ data Trick = Trick {opening :: Opening, exit :: Exit, bhops :: Bool}
 data Stage = Stage
   { trick :: Trick
   , from :: Checkpoint
-  , crystals :: [Vec]
+  , crystal :: Vec
   , orbs :: [Int -> Orb]
   -- ^ By the number of the section.
   , to :: Checkpoint
@@ -69,14 +67,14 @@ startOf site = maybe (circleAt (hardnessIn site.recipe site.recipe.easiest) 0) (
 has :: Site -> Tech -> Bool
 has site tech = Set.member tech site.recipe.allowed
 
--- | A GA to the last of some crystals.
+-- | A GA to a crystal.
 data Pull = Pull
   { site :: Site
   , trick :: Trick
   , yaw :: Double
   -- ^ Where the section goes. The crystals are off to one side.
   , start :: Start
-  , crystals :: [Vec]
+  , crystal :: Vec
   , orbs :: [Int -> Orb]
   , gates :: [Gate]
   -- ^ Across the GA.
@@ -90,8 +88,8 @@ pullOf :: Site -> Trick -> Draw Pull
 pullOf site trick = do
   yaw <- (site.recipe.turns *) <$> upTo (turnAt h)
   let around = ground <> [o | s <- site.before, o <- s.platform <> s.blocks, isBeside 8 [from + far *^ dirOf yaw 0 | far <- [if trick.exit == Backwards then -20 else 0, 40]] o.poly]
-      pulled start crystals orbs = played Pull{site, trick, yaw, start, crystals, orbs, gates = [], around, states = []}
-      -- A crystal from a place, between so far away and so much higher.
+      pulled start crystal orbs = played Pull{site, trick, yaw, start, crystal, orbs, gates = [], around, states = []}
+      -- A crystal between so far from a place and so much higher.
       crystalFrom place (near, far) (low, high) = do
         aside <- upTo (asideAt h)
         distance <- within near far
@@ -103,7 +101,7 @@ pullOf site trick = do
           | trick.exit == Downwards -> crystalFrom from (9, 17) (4, 9)
           | start == crouchGa -> crystalFrom from (8, 17) (2, 4)
           | otherwise -> crystalFrom from (8, 20) (2, 7)
-      let pull = pulled start [crystal] []
+      let pull = pulled start crystal []
       if hasGates h then lift (gatedBy start pull) else pure pull
     Regained -> do
       side <- within 1.8 4.5
@@ -111,20 +109,7 @@ pullOf site trick = do
       -- Low enough for the end of GA to touch the ground.
       crystal <- crystalFrom (withY 0 from) (7, 14) (0.9, 1.3)
       -- Too high to walk into, and too far away to come back from.
-      pure (pulled start [crystal] [orbTo 0.5 (from + ((startOf site).cpRadius + 2.8) *^ dirOf side 0 + V3 0 2.5 0)])
-    Relayed -> do
-      relay <- crystalFrom from (7, 12) (3, 6)
-      let pull = pulled plain [relay] []
-      launch <- oneOf [ticksIn 0.3 .. length pull.states]
-      way <- (\pitch -> (wayOut pull launch (Sling pitch)){end = 1}) <$> within 0 0.7
-      flight <- lift (flown (levelWith pull [] [] Nothing) pull.states way)
-      caught <- oneOf [8 .. 22]
-      later' <- (+ caught) <$> oneOf [4 .. 10]
-      place <- lift (flight !? caught)
-      again <- lift (flight !? later')
-      goal <- crystalFrom again.pos (6, 13) (-2, 4)
-      let start = Relay launch way.heading (pitchOf way.move) (launch + later')
-      pure (pulled start [relay, goal] [refreshOrb 0.8 (place.pos + V3 0 0.9 0)])
+      pure (pulled start crystal [orbTo 0.5 (from + ((startOf site).cpRadius + 2.8) *^ dirOf side 0 + V3 0 2.5 0)])
   where
     played pull = let level = levelWith pull [] [] Nothing in pull{states = gaFrom level (standingAt level 0) pull.start}
     -- With a gate across the middle of the GA that only this kind of GA gets through.
@@ -153,7 +138,7 @@ levelWith pull red solids to =
   emptyLevel
     { solids = map (Solid Ground . (.poly)) (solids <> pull.around)
     , killZones = red <> map (.bar) pull.gates <> concatMap (.red) pull.site.before
-    , Level.crystals = crystalsOf 0 pull.crystals
+    , Level.crystals = [crystalOf 0 pull.crystal]
     , Level.orbs = map ($ 0) (pull.orbs <> map orbOf pull.gates)
     , checkpoints = startOf pull.site : maybeToList to
     }

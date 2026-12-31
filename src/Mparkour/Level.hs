@@ -44,7 +44,7 @@ addUses k = \case
   Unlimited -> Unlimited
 
 data OrbKind
-  = -- | Gives a GA back and resets the cooldown.
+  = -- | Gives a GA back, which still waits for the cooldown.
     Refresh
   | -- | Must be collected before checkpoint n counts.
     RequiredFor Int
