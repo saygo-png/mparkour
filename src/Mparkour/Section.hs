@@ -104,15 +104,15 @@ sceneryFor :: Pull -> Plan -> [Checkpoint] -> [[PlayerState]] -> Draw [Obstacle]
 sceneryFor pull@Pull{site} plan circles tried = do
   look <- oneOf [Walls, Towers, Wings, Blocks, Beams]
   count <- floor . (* site.recipe.obstacles) <$> uncurry within (obstaclesAt site.h)
-  gates <- replicateM (4 * count) (gate site.h look (map (map (.pos)) tried) =<< oneOf onWay) <|> pure []
-  pure (concat (take count (filter harmless (map (map obstacle) gates))))
+  groups <- replicateM (4 * count) (groupAt site.h look (map (map (.pos)) tried) =<< oneOf onWay) <|> pure []
+  pure (concat (take count (filter harmless (map (map obstacle) groups))))
   where
     -- Where the player is on their way, and not just going up.
     onWay = [p | p <- concat (take 1 tried), norm (horizontal p.vel) > 3, all (\c -> norm (horizontal (p.pos - c.cpCentre)) > c.cpRadius + 1.5) (to : take 1 circles)]
     to = circleAt site.h plan.ring
     harmless new = not (null new) && all leavesRoom new && not (any (touches (roomAt site.h) new . map (.pos)) (pull.states : tried))
     leavesRoom o = all (`clearOf` o) (to : circles) && not (hides o) && all (\g -> distanceTo o.poly g.orb > 0.5) (pull.gates <> plan.across)
-    hides o = any (\(eyes, there) -> segmentHitsPoly eyes there o.poly) sights
+    hides o = any (\(eye, there) -> segmentHitsPoly eye there o.poly) sights
     -- What they look at, and where the next crystals can be.
     sights = sightsOf (startOf site).cpCentre pull.crystal <> [(eyes, eyes + 12 *^ dirOf (site.recipe.turns * a) b) | a <- [-1, 0, 1], b <- [0.2, 0.7]]
     eyes = plan.ring + V3 0 crouchHeight 0

@@ -132,5 +132,5 @@ test-suite acceptance
     directory,
     mparkour,
     random,
-    tasty >=1.4,
+    tasty >=1.5.4,
     tasty-hunit >=0.10,

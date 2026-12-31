@@ -8,6 +8,7 @@ import Mparkour.Level
 import Mparkour.Prelude
 import Mparkour.Procedural (Recipe)
 import Mparkour.Sim
+import Mparkour.Sim qualified as Sim
 
 -- | Where a course comes from, so that everyone can make it.
 data Origin
@@ -67,7 +68,7 @@ moveOn level events b = Body{before = b.now, now, played = b.played + 1, bhop = 
     now = tickPlayer level events b.now
 
 standing :: Level -> Start -> PlayerState
-standing level s = (newPlayer level){yaw = s.yaw, pitch = s.pitch, held = s.held}
+standing level s = (newPlayer level){Sim.yaw = s.yaw, Sim.pitch = s.pitch, Sim.held = s.held}
 
 -- | Adds the inputs of a tick.
 record :: [Event] -> Log -> Log

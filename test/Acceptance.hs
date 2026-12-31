@@ -18,6 +18,7 @@ import Mparkour.Procedural hiding (Stage (..), steps)
 import Mparkour.Procedural qualified as Procedural
 import Mparkour.Scheme (Scheme, builtIn, roles)
 import Mparkour.Sim hiding (pulling)
+import Mparkour.Sim qualified as Sim
 import Mparkour.Track (Obstacle (..), Track (..), crystalOf, cuboid, outOfSight)
 import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
@@ -39,7 +40,7 @@ main = do
       "acceptance"
       [ -- The slowest first, so that no core waits for them at the end. These share their sections: at the same
         -- time, they would all wait for them.
-        sequentialTestGroup "feedback" AllFinish feedbackTests
+        dependentTestGroup "feedback" AllFinish feedbackTests
       , testGroup "procedural maps" proceduralTests
       , testGroup "game maps load" [testCase path (void (loadMap path)) | path <- gameMaps]
       , testGroup "map files" mapTests
@@ -320,7 +321,7 @@ geometryTests course =
       -- A turned wall doesn't fill the corners of its bounds.
       [fst <$> (topAt x x =<< cuboid (pi / 4) 0 (V3 3 1 0.2)) | x <- [-1, 0, 1]] @?= [Nothing, Just 1, Nothing]
   , testCase "camera_looks_where_the_sim_looks" . sequence_ $
-      [ assertBool (show (yaw, pitch)) (near (rotate (look yaw pitch) (V3 0 0 (-1))) (lookDir (newPlayer course){yaw, pitch}))
+      [ assertBool (show (yaw, pitch)) (near (rotate (look yaw pitch) (V3 0 0 (-1))) (lookDir (newPlayer course){Sim.yaw, Sim.pitch}))
       | yaw <- [-3, -1.2, 0, 0.4, 2.5]
       , pitch <- [-1.5, -0.3, 0, 0.8, 1.5]
       ]
@@ -501,7 +502,7 @@ gaTests =
       map starts [(0, 3.8), (0, 4.2), (2, 2.9), (4, 1.5)] @?= [False, True, False, True]
   , -- Logged: the distance to a level target, and how far beside or below it the player can look.
     testCase "ga_facing_matches_overwatch" . forM_ [(5, 17.7, 0), (8, 15.7, 0), (20, 13.4, 0), (29, 13, 0), (20, 0, -16.2)] $ \(z, yaw, pitch) -> do
-      let faces off = canGa level (newPlayer level){yaw = radians (yaw + signum yaw * off), pitch = radians (pitch + signum pitch * off)}
+      let faces off = canGa level (newPlayer level){Sim.yaw = radians (yaw + signum yaw * off), Sim.pitch = radians (pitch + signum pitch * off)}
           level = safeScene [] [V3 0 (standHeight / 2) (-z)]
       map faces [-0.3, 0.3] @?= [True, False]
   , testCase "ga_limit" $ do
@@ -903,7 +904,7 @@ proceduralTests =
     steering stage tick = take 40 [(atan2 (-to.x) (-to.z) + turn, 1 + floor (60 * forward), floor (200 * end)) | (turn, forward, end) <- zip3 (numbers (-0.5, 0.5) 1) (numbers (0, 1 :: Double) 2) (numbers (0, 1 :: Double) 3)]
       where
         to = stage.to.cpCentre - stage.from.cpCentre
-        numbers range n = randomRs range (mkStdGen (3 * tick + n))
+        numbers limits n = randomRs limits (mkStdGen (3 * tick + n))
 
 -- | So many sections from one difficulty to another, each in a level that ends with it, but only with its own
 -- checkpoints.
@@ -980,10 +981,10 @@ feedbackTests =
 -- | A run of 300 ticks, first heard at some tick and then in parts of so many ticks.
 ghostFollows :: Level -> Assertion
 ghostFollows course = do
-  forM_ [(first, size) | first <- [0, 6, 120], size <- [6, 60]] $ \(first, size) -> do
+  forM_ [(start, size) | start <- [0, 6, 120], size <- [6, 60]] $ \(start, size) -> do
     -- Once it plays, it doesn't believe a state.
-    let messages = [(n, if n == first then Just (stateAt n) else newPlayer course <$ guard (n > first + size)) | n <- [first, first + size .. 300]]
-        heard = drop 1 (scanl (\g (n, state) -> play =<< hears state [n - size + 1 .. n] g) Nothing messages)
+    let messages = [(n, if n == start then Just (stateAt n) else newPlayer course <$ guard (n > start + size)) | n <- [start, start + size .. 300]]
+        heard = drop 1 (scanl (\g (n, latest) -> play =<< hears latest [n - size + 1 .. n] g) Nothing messages)
     map (fmap (.body.now)) heard @?= [Just (stateAt n) | (n, _) <- messages]
   -- Before that, it goes on from the latest.
   ((.body.now) <$> hears (Just (stateAt 200)) [101 .. 200] (hears (Just (stateAt 100)) [] Nothing)) @?= Just (stateAt 200)
@@ -991,12 +992,12 @@ ghostFollows course = do
     (whole, _) = runOf course 300
     stateAt = snd . runOf course
     -- Sent as text, with the inputs of these ticks.
-    hears state ticks = hear "" (readText . show . (whole.start,) =<< state) (Seq.fromList (mapMaybe (\t -> Seq.lookup (t - 1) whole.inputs) ticks))
+    hears latest ticks = hear "" (readText . show . (whole.start,) =<< latest) (Seq.fromList (mapMaybe (\t -> Seq.lookup (t - 1) whole.inputs) ticks))
     play g = find (\g' -> g'.body.played == length g.heard.inputs) (iterate (follow 16 (Just course)) g)
 
 -- | It is where the run was after as many ticks, also when the timer goes back.
 ghostRaces :: Level -> Assertion
-ghostRaces course = zipWithM_ (@?=) (mapMaybe (fmap (.body.now)) (drop 1 (scanl (\g at -> race at course <$> g) ghost times))) [snd (runOf course (ceiling at)) | at <- times]
+ghostRaces course = zipWithM_ (@?=) (mapMaybe (fmap (.body.now)) (drop 1 (scanl (\g time -> race time course <$> g) ghost times))) [snd (runOf course (ceiling time)) | time <- times]
   where
     (whole, _) = runOf course 300
     ghost = Just (ghostOf "" (standing course whole.start) whole)

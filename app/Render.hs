@@ -318,8 +318,8 @@ checkpointLooks paints number c =
     circle = part paints.circle [] 0.03 1
     wall = part paints.wall ["alphaMap" := paints.wallFade] 0.245 0.49
     part geometry fields height tall role opacity ahead =
-      let look = plain role geometry (c.cpCentre + height *^ up) (V3 c.cpRadius tall c.cpRadius) (\f -> ahead (number - f.player.checkpoint))
-       in look{fields, opacity, spread = 0, rate = checkpointSpeed}
+      let usual = plain role geometry (c.cpCentre + height *^ up) (V3 c.cpRadius tall c.cpRadius) (\f -> ahead (number - f.player.checkpoint))
+       in usual{fields, opacity, spread = 0, rate = checkpointSpeed}
     -- Players have to know where to land. It shows only where something is in front of it (GreaterDepth). It is blended, but
     -- drawn with what is solid (CustomBlending) and after it, so that the wand can be drawn over it.
     throughWalls l = l{fields = ["depthFunc" := (6 :: Int), "transparent" := False, "blending" := (5 :: Int)] ++ l.fields, order = 1}
