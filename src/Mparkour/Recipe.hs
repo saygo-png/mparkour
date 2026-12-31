@@ -85,6 +85,52 @@ slackAt h = ticksIn (if h < 1 then 0.09 * 3 ** (-h) else 0.03 * 0.2 ** (h - 1))
 aimAt :: Double -> Double
 aimAt h = max 1 (3 * 0.6 ** h) * pi / 180
 
--- | How far the way through a section stays away from solids.
-roomAt :: Double -> Double
+-- * What gets harder, at a hardness. All in metres where it isn't said
+
+-- | How far the way through a section stays away from solids, and how much further from obstacles at most.
+roomAt, spareAt :: Double -> Double
 roomAt = harder 0.25 0.15 0.05
+spareAt = harder 2.5 0.6 0
+
+-- | How far a section may turn off the course, and its crystals off the section, in radians.
+turnAt, asideAt :: Double -> Double
+turnAt = harder 0.4 1.1 1.3
+asideAt = harder 0.3 0.8 1
+
+-- | How high up a checkpoint may be.
+heightAt :: Double -> Double
+heightAt = harder 7 14 14
+
+-- | The longest glide after a flight's peak, in seconds.
+glideAt :: Double -> Double
+glideAt = harder 1 0.5 0.2
+
+-- | How wide the top of a pillar for a bhop is, from its middle.
+pillarAt :: Double -> Double
+pillarAt = harder 3 1.6 1.3
+
+-- | Whether there are gates. A gate leaves the flights of a way so much room up and down, and they may be so far
+-- apart there.
+hasGates :: Double -> Bool
+hasGates = (>= 0.3)
+
+gateRoomAt, gateSpreadAt :: Double -> Double
+gateRoomAt = harder 0.1 0.08 0.04
+gateSpreadAt = harder 3 2.4 0.25
+
+-- | The fewest and the most groups of obstacles in a section, if both are rounded down.
+obstaclesAt :: Double -> (Double, Double)
+obstaclesAt h = (harder 1.7 1 1 h, harder 2.9 3 4 h)
+
+-- | How far apart along the flight the sides of such a group may be.
+apartAt :: Double -> Double
+apartAt = harder 6 3 2
+
+-- | The largest obstacles: how wide walls are, how thick towers are from their middle, how tall what hangs down is, and
+-- how deep blocks and walls are.
+widthAt, thicknessAt, tallnessAt, blockDepthAt, wallDepthAt :: Double -> Double
+widthAt = harder 8 12 16
+thicknessAt = harder 2.5 3.5 5
+tallnessAt = harder 3 7 12
+blockDepthAt = harder 4 3 2
+wallDepthAt = harder 1 1 0.4

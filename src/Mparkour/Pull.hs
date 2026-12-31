@@ -88,32 +88,32 @@ data Pull = Pull
 
 pullOf :: Site -> Trick -> Draw Pull
 pullOf site trick = do
-  yaw <- (site.recipe.turns *) <$> upTo (harder 0.4 1.1 1.3 h)
+  yaw <- (site.recipe.turns *) <$> upTo (turnAt h)
   let around = ground <> [o | s <- site.before, o <- s.platform <> s.blocks, isBeside 8 [from + far *^ dirOf yaw 0 | far <- [if trick.exit == Backwards then -20 else 0, 40]] o.poly]
       pulled start crystals orbs = played Pull{site, trick, yaw, start, crystals, orbs, gates = [], around, states = []}
-      -- A crystal from a place, so far away and so much higher.
-      crystalFrom place near far low high = do
-        aside <- upTo (harder 0.3 0.8 1 h)
+      -- A crystal from a place, between so far away and so much higher.
+      crystalFrom place (near, far) (low, high) = do
+        aside <- upTo (asideAt h)
         distance <- within near far
         (\up' -> withY (max 0.9 (place.y + up')) (place + distance *^ dirOf (yaw + aside + (if trick.exit == Backwards then pi else 0)) 0)) <$> within low high
   case trick.opening of
     From start -> do
       crystal <-
         if
-          | trick.exit == Downwards -> crystalFrom from 9 17 4 9
-          | start == crouchGa -> crystalFrom from 8 17 2 4
-          | otherwise -> crystalFrom from 8 20 2 7
+          | trick.exit == Downwards -> crystalFrom from (9, 17) (4, 9)
+          | start == crouchGa -> crystalFrom from (8, 17) (2, 4)
+          | otherwise -> crystalFrom from (8, 20) (2, 7)
       let pull = pulled start [crystal] []
-      if h < 0.3 then pure pull else lift (gatedBy start pull)
+      if hasGates h then lift (gatedBy start pull) else pure pull
     Regained -> do
       side <- within 1.8 4.5
       start <- Leap side (max 1 (ticksIn (((startOf site).cpRadius - 0.4) / runSpeed))) <$> oneOf [24 .. 34]
       -- Low enough for the end of GA to touch the ground.
-      crystal <- crystalFrom (withY 0 from) 7 14 0.9 1.3
+      crystal <- crystalFrom (withY 0 from) (7, 14) (0.9, 1.3)
       -- Too high to walk into, and too far away to come back from.
       pure (pulled start [crystal] [orbTo 0.5 (from + ((startOf site).cpRadius + 2.8) *^ dirOf side 0 + V3 0 2.5 0)])
     Relayed -> do
-      relay <- crystalFrom from 7 12 3 6
+      relay <- crystalFrom from (7, 12) (3, 6)
       let pull = pulled plain [relay] []
       launch <- oneOf [ticksIn 0.3 .. length pull.states]
       way <- (\pitch -> (wayOut pull launch (Sling pitch)){end = 1}) <$> within 0 0.7
@@ -122,7 +122,7 @@ pullOf site trick = do
       later' <- (+ caught) <$> oneOf [4 .. 10]
       place <- lift (flight !? caught)
       again <- lift (flight !? later')
-      goal <- crystalFrom again.pos 6 13 (-2) 4
+      goal <- crystalFrom again.pos (6, 13) (-2, 4)
       let start = Relay launch way.heading (pitchOf way.move) (launch + later')
       pure (pulled start [relay, goal] [refreshOrb 0.8 (place.pos + V3 0 0.9 0)])
   where

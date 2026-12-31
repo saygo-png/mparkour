@@ -60,7 +60,7 @@ planOf pull@Pull{site, trick} = do
   -- Then it comes down somewhere below its peak.
   let peak = highestOf (drop leg.since leg.states)
       -- It stays low, unless the fall would take too long.
-      highest = max (peak - 9) (site.recipe.heights * harder 7 14 14 h)
+      highest = max (peak - 9) (site.recipe.heights * heightAt h)
   onGround <- chance 0.3
   high <- if onGround || site.recipe.heights <= 0 then pure 0 else floorAt <$> within (min peak highest - 6) (min (peak - 0.3) highest)
   end <- if dives && not trick.bhops then pure 1 else glideEnd h leg.states leg.since
@@ -87,7 +87,7 @@ bounced pull way glide = do
   high <- if onGround && top < 6 then pure 0 else within (max 1 (top - 5)) (max 1 (top - 1))
   hopped <- lift (flown (levelWith pull [] [] Nothing) pull.states way{end})
   (landing, spot) <- lift (landsOn high end hopped)
-  let pillar = [obstacle poly | high > 0, Just poly <- [column 8 pull.yaw (harder 3 1.6 1.3 h) (withY high spot) high]]
+  let pillar = [obstacle poly | high > 0, Just poly <- [column 8 pull.yaw (pillarAt h) (withY high spot) high]]
       again = way{bhop = Just (end, landing - 2)}
   states <- lift (flown (levelWith pull [] pillar Nothing) pull.states again)
   guard (any (uncurry bhopped) (take 12 (drop (landing - 5) (zip states (drop 1 states)))))
@@ -98,13 +98,13 @@ bounced pull way glide = do
 
 -- | When a glide ends that starts at a tick of a flight: some time after its peak. Long glides are no fun.
 glideEnd :: Double -> [PlayerState] -> Int -> Draw Int
-glideEnd h states since = (\r -> since + peakAt (drop since states) + 1 + ticksIn (r * r)) <$> within 0 (sqrt (harder 1 0.5 0.2 h))
+glideEnd h states since = (\r -> since + peakAt (drop since states) + 1 + ticksIn (r * r)) <$> within 0 (sqrt (glideAt h))
 
 -- | A plan with a gate across its flight that launches fail at which are off by more than they may be.
 gated :: Pull -> Plan -> Draw Plan
 gated pull plan
   -- A superjump comes down at about the same place whenever it launches, so it always needs one.
-  | h < 0.3 && pull.trick.exit /= Upwards = pure plan
+  | not (hasGates h) && pull.trick.exit /= Upwards = pure plan
   | otherwise = do
       flights <- lift (flightsOf pull plan [])
       way <- lift (listToMaybe flights)
@@ -113,7 +113,7 @@ gated pull plan
         p <- oneOf (drop (maybe (ticksIn 0.15) ((+ 5) . snd) plan.way.bhop) way)
         over <- chance 0.5
         long <- within 0.5 1.5
-        gate <- lift (gateAt over long (harder 0.1 0.08 0.04 h) (harder 3 2.4 0.25 h) flights p)
+        gate <- lift (gateAt over long (gateRoomAt h) (gateSpreadAt h) flights p)
         let with = plan{across = [gate]}
         with <$ guard (not (any (any (opens gate)) late) && isJust (flightsOf pull with []))
   where
