@@ -106,8 +106,8 @@ data Page
 data Course = Course
   { number :: Int
   , level :: Level
-  , routes :: [Route]
-  -- ^ On a procedural map the ways that its sections are made around.
+  , stages :: [Stage]
+  -- ^ The sections of a procedural map.
   , origin :: Origin
   , tries :: [Int]
   -- ^ Those that worked for its sections, on a procedural map.
@@ -283,6 +283,10 @@ stocked m
   where
     (number, later) = randomR (1, 999999999) m.seed
 
+-- | Whether the map of the procedural page's options is the one being played, so that all of it is there.
+isRecipesMap :: Model -> Bool
+isRecipesMap m = m.course.origin == Made m.options.recipe
+
 -- | Whether the player has picked a map or the infinite mode.
 picked :: Model -> Bool
 picked m = m.course.number > 0
@@ -290,8 +294,8 @@ picked m = m.course.number > 0
 setLevel :: Level -> Model -> Model
 setLevel level m = setCourse (FromFile m.mapName) level [] m
 
-setCourse :: Origin -> Level -> [Route] -> Model -> Model
-setCourse origin level routes m = m{course = Course (m.course.number + 1) level routes origin []}
+setCourse :: Origin -> Level -> [Stage] -> Model -> Model
+setCourse origin level stages m = m{course = Course (m.course.number + 1) level stages origin []}
 
 -- | Tells the player that a map didn't load, and why.
 mapProblem :: Text -> Text -> Model -> Model
@@ -347,15 +351,15 @@ grown now m = m{course, making = newer <$> m.making, next = map newer m.next}
     newer old = if old.plan == now.plan then now else old
     course
       | m.course.origin == Made now.plan
-      , length now.made > length m.course.routes || null m.course.routes =
-          m.course{level = now.soFar.level, routes = map (.route) (reverse now.made), tries = now.tries}
+      , length now.made > length m.course.stages || null m.course.stages =
+          m.course{level = now.soFar.level, stages = reverse now.made, tries = now.tries}
       | otherwise = m.course
 
 -- | The maps to make in the background, the most urgent first, and for how many ms to work on them at a time. While
 -- the player runs, that is a bit less than half of each frame. In the menu, only a map that they wait for is made. The
 -- others stay in the list, as what is made of them is forgotten without a job.
 jobs :: Model -> (Double, [Job])
-jobs m = (if m.playing then max 3 (min 7 (430 / m.fps.average)) else 20, awaited <> if length m.course.routes < furthest + 8 then course <> next else next <> course)
+jobs m = (if m.playing then max 3 (min 7 (430 / m.fps.average)) else 20, awaited <> if length m.course.stages < furthest + 8 then course <> next else next <> course)
   where
     awaited = [Job now.plan now.tries playable | Just now <- [m.making]]
     course = [Job recipe m.course.tries (\now -> resting || length now.made >= furthest + lead) | Made recipe <- [m.course.origin], endless recipe]
@@ -374,7 +378,7 @@ seekWays m
   | otherwise = case m.guide of
       Just g | g.place == place -> m{guide = Just g{ways = onward 6 g.ways}}
       -- A section of a procedural map is made around a way through it.
-      _elsewhere -> m{guide = Just Guide{place, ways = maybe (waysThrough level m.me.now.checkpoint) (\r -> [[r]]) (m.course.routes !? m.me.now.checkpoint), choice = 0}}
+      _elsewhere -> m{guide = Just Guide{place, ways = maybe (waysThrough level m.me.now.checkpoint) (\s -> [[s.route]]) (m.course.stages !? m.me.now.checkpoint), choice = 0}}
   where
     level = m.course.level
     place = (m.course.number, m.me.now.checkpoint)

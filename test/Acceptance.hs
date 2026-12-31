@@ -12,6 +12,7 @@ import Mparkour.Bindings
 import Mparkour.Feedback
 import Mparkour.Ghosts
 import Mparkour.Level
+import Mparkour.MapExport (exportMap)
 import Mparkour.MapFile (parseAbout, parseMap)
 import Mparkour.Prelude
 import Mparkour.Procedural hiding (Stage (..), steps)
@@ -857,10 +858,15 @@ eachOf cases test = [testCase (show c) (test c) | c <- cases]
 
 proceduralTests :: [TestTree]
 proceduralTests =
-  [ testCase ("every section can be passed the way it was made, map " <> show recipe.mapNumber) $ do
+  [ testCase ("every section can be passed the way it was made, also once exported, map " <> show recipe.mapNumber) $ do
       whole <- maybe (assertFailure "never playable") pure (find playable (buildMap recipe []))
-      forM_ (zip [0 ..] (reverse whole.made)) $ \(n, stage) ->
-        assertBool (show (n :: Int) <> ": " <> toString (describe stage.route.way)) (stage.route.way.after `elem` launches whole.soFar.level n stage)
+      let level = whole.soFar.level
+          stages = reverse whole.made
+      exported <- parsed (exportMap level stages)
+      let parts l = (l.levelName, [length l.solids, length l.crystals, length l.checkpoints, length l.orbs, length l.killZones], (map (.cpGa) l.checkpoints, map (.orbKind) l.orbs))
+      parts exported @?= parts level
+      forM_ [(l, n, stage) | l <- [level, exported], (n, stage) <- zip [0 ..] stages] $ \(l, n, stage) ->
+        assertBool (show (n :: Int) <> ": " <> toString (describe stage.route.way)) (stage.route.way.after `elem` launches l n stage)
   | recipe <- [defaultRecipe{mapNumber = 2, easiest = 10, hardest = 25}, defaultRecipe{mapNumber = 3, turns = 2, obstacles = 2}, endlessRecipe 4]
   ]
     ++ [ testCase "the tries that worked give the same map again, much faster" $ do

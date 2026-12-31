@@ -386,6 +386,8 @@ Still open:
   are made, with a bar that moves smoothly. It stays until the map is drawn. The mouse stays free, and the work goes on
   in the background. A Cancel button goes back to the options, and Escape does nothing. [USER] Then a click starts the run.
 - It plays like any other map: a reset or a restart keeps it. [USER]
+- The player can save the map that they play as a TrenchBroom course. [USER] It has a layer for each section, with its
+  walls and gates, and one for the ground.
 - Difficulty is only about precise inputs, and about finding out how to get from one checkpoint to the next. It is
   never about how far something is. [USER]
 - Sections need different techs of 7.1. [USER] The generator picks how a section starts, how the player leaves GA,
