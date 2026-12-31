@@ -150,8 +150,9 @@ second event simply sees the state the first one left behind.
 - The next landing with jump still held is a normal one (a death on kill ground). A landing during GA flight
   never bhops; a landing in its end window does, and the window goes on. During the boost after a launch
   (6.3), a landing only bhops once the GA key is let go. [measured]
-- Bhop Reset: touch the ground during a GA and the bhop is stored again. Slippery surfaces never store
-  one. [USER]
+- Regen Bhop: a launch at the end of a GA, with the feet on the ground, stores the bhop again in two cases: a cancel
+  superjump (6.3), or a slingshot with jump held for only one tick. Touching the ground while GA or its launch window
+  lasts doesn't store one, and neither does a normal slingshot or superjump. Slippery surfaces never store one. [USER]
 
 ---
 
@@ -212,7 +213,7 @@ second event simply sees the state the first one left behind.
 - A launch within 3 ticks after releasing GA still works, with the charge from then. It keeps half of its speed over
   the ground and all of its upward speed, so a cancel sling is short and a cancel superjump as high as a normal one.
   With GA let go, its landing can bhop at once. Until the 3 ticks are over the ground is as safe as during a GA, so a
-  cancel superjump late in the dip can touch it and so regain the bhop. [USER; the window and the half are HYP]
+  cancel superjump late in the dip can touch it and so regain the bhop (5.2). [USER; the window and the half are HYP]
 
 ### 6.4 Targeting and beam
 
@@ -239,7 +240,7 @@ Y = falls out of the rules, L = likely but needs tuning, D = needs a designed ru
 | Late Slingshot / Superjump | end window and charge peak (6.1) | L |
 | Cancel GA Slingshot / Superjump | launches right after releasing GA (6.3) | L |
 | Bunnyhop, GA Cancel Bhop | landing jump (5.2) | Y |
-| Pseudo Bunnyhop, Bhop Reset | sling velocity into a landing jump; touching the ground during a GA stores the bhop again (5.2) | Y |
+| Pseudo Bunnyhop, Regen Bhop | sling velocity into a landing jump; a cancel superjump or one-tick slingshot off the ground in the dip stores the bhop again (5.2) | Y |
 | Crouch GA (bhop / sling / sj), Walking Slant Jump, Reverse Crouch GA | motion of the crouch carried into GA (5.1) | Y |
 | Propjump, Beamless Propjump | beam/latch + blocked flight + charge over time | L |
 | Instant Superjump | very short GA that keeps its speed when released, target above | L / D |
@@ -386,7 +387,7 @@ Still open:
 - Sections need different techs of 7.1. [USER] The generator picks how a section starts, how the player leaves GA,
   and whether there is a bhop, and builds the section around that. It picks what is the least like the sections before.
   - Starts: GA, crouch GA, reverse crouch GA, or a jump off the checkpoint for an orb. That jump uses the bhop, and
-    touching the ground in GA gives it back. [USER]
+    a one-tick slingshot off the ground at the end of GA gives it back. [USER]
   - Ways out of GA: slingshot, backwards slingshot, slingdown, superjump, or a cancel.
   - No section needs a cancelled slingshot, since its numbers aren't measured in Overwatch yet. [USER]
 - Gates make inputs count. A gate is a red bar to go over or under, with an orb in it that the player needs. The orb
@@ -489,10 +490,11 @@ Still open:
   they come (0.45 s, crystals 0.35 s, checkpoints 0.3 s). A reached checkpoint sends two waves of
   light out over the ground, a green one and a gray one, 0.6 s in all. Its green turns gray as the
   first passes. Only the look takes time: the rules change at once. Kill zones stay visible through what fades. [USER]
-- Bhop: a green leaf on the wand shows that a bhop is stored. It grows from root to tip when one is
-  stored, leans and swings as the player flies, and falls off when the bhop is used (also by a jump from the
-  ground). A landing jump sends a wave of the same green out over the ground from under the player's feet, which
-  keeps up with them, and the wand casts it: it strikes down and swings back.
+- Bhop: a green leaf on the wand shows that a bhop is stored. It grows from root to tip when one is stored on
+  the ground, and with a regen bhop it is there at once, oversized, and quickly shrinks to its size. [USER] It
+  leans and swings as the player flies, and falls off when the bhop is used (also by a jump from the ground). A
+  landing jump sends a wave of the same green out over the ground from under the player's feet, which keeps up
+  with them, and the wand casts it: it strikes down and swings back.
 - Rain: thin streaks fall straight down around the player. Each lands on the highest surface below it with a
   small ripple and a few droplets that jump up, so it is dry under roofs. It swells and
   calms down slowly by itself. Only a look, and meant to be calming. [USER]

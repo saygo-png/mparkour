@@ -45,7 +45,7 @@ longest site = ticksIn (2.7 * site.eased)
 planOf :: Pull -> Draw Plan
 planOf pull@Pull{site, trick} = do
   move <- case trick.exit of
-    Forwards -> Sling <$> within (-0.2) 0.9
+    Forwards -> (if trick.opening == Regained then TapSling else Sling) <$> within (-0.2) 0.9
     Backwards -> BackSling <$> within (-0.9) 0.1
     Downwards -> Sling <$> within (-1) (-0.7)
     Upwards -> Superjump . ticksIn <$> oneOf [0.03, 0.5, 0.9]
@@ -69,9 +69,9 @@ planOf pull@Pull{site, trick} = do
   gated pull Plan{way = leg.by{end}, ring, stand, pillar = leg.pillar, across = []}
   where
     h = site.h
-    -- Once the player has the orb on GA, or their bhop back.
+    -- Once the player has the orb on GA, or can get their bhop back.
     soonest = max (ticksIn 0.24) (1 + length (takeWhile unready pull.states))
-    unready p = if trick.opening == Regained then not p.bhopStored else Set.size p.collected < length pull.gates
+    unready p = if trick.opening == Regained then not p.grounded else Set.size p.collected < length pull.gates
     latest = length (if trick.opening == Regained then pull.states else takeWhile (any pulling . (.ga)) pull.states)
 
 -- | A hop that hasn't come down yet: the pillar it needs, its flight, and from which tick on it can end.

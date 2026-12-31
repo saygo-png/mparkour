@@ -87,6 +87,8 @@ data PlayerState = PlayerState
   , cancelled :: Maybe (Double, Double)
   -- ^ The charge of a GA that was just let go, and how long it still launches (6.3).
   , bhopStored :: Bool
+  , tapping :: Bool
+  -- ^ In the first tick of a slingshot off the ground, which brings the bhop back if jump is let go now (5.2).
   , beam :: Maybe (Vec, Double)
   -- ^ The beamed crystal, and how long it has been out of sight or range.
   , gaLeft :: GaLimit

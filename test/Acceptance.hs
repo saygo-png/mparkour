@@ -691,20 +691,30 @@ bhopTests =
       check "about as fast" ((< 0.15) . abs) (norm (atEnd toggled).vel - norm (atEnd held).vel)
   , -- Starts in the air without a bhop. The end of the GA dips to the ground, which kills.
     testCase "cancel_superjump_regains_the_bhop" $ do
-      let level = (course []){crystals = [Crystal (V3 0 0.9 (-18)) (Turn 0 0)]}
-          states keys = runFrom level (placed level (V3 0 1 0)) (lookAt 20 0 5 (Press GA) : keys) 12
+      let states keys = runFrom dip (placed dip (V3 0 1 0)) (lookAt 20 0 5 (Press GA) : keys) 12
           touch = length (takeWhile (not . (.grounded)) (states []))
           tried early late = states [at (tickMs * (fromIntegral (touch + k) + 0.5)) key | (k, key) <- [(-early, Release GA), (late - early, Press Crouch), (late - early + 2, Press Jump)]]
           results early late = let ps = tried early late in (length (filter (uncurry bhopped) (steps ps)), (atEnd (take (touch + 21) ps)).deaths)
       map (uncurry results) [(-1, 0), (-1, 2), (1, 2)] @?= [(1, 0), (1, 0), (1, 0)]
       assertEqual "not from high above the ground" (0, 0) (results 12 0)
       check "without the superjump the ground kills" (> 0) (atEnd (states [at (tickMs * fromIntegral (touch + 2)) (Release GA)])).deaths
+  , -- The same dip. Only a jump that is let go in the next tick brings the bhop back, and only off the ground.
+    testCase "one_tick_sling_regains_the_bhop" $ do
+      let states keys = runFrom dip (placed dip (V3 0 1 0)) (lookAt 20 0 5 (Press GA) : keys) 12
+          touch = length (takeWhile (not . (.grounded)) (states []))
+          stored late keys = (atEnd (take (touch + late + 12) (states [at (tickMs * (fromIntegral (touch + late + k) + 0.5)) key | (k, key) <- keys]))).bhopStored
+          sling held = [(0, Press Jump), (held, Release Jump)]
+      map (stored 1 . sling) [0, 1, 2, 10] @?= [True, True, False, False]
+      assertBool "not in the air before the ground" (not (stored (-3) (sling 1)))
+      assertBool "not with a superjump" (not (stored 1 [(0, Press Crouch), (1, Release Crouch)]))
+      assertBool "not by touching the ground alone" (not (any (.bhopStored) (takeWhile ((== 0) . (.deaths)) (states []))))
   , testCase "no_bhop_from_slippery" $ do
       let hops solids = length (filter (uncurry bhopped) (steps (run (course solids) (cancelled <> [lookAt 1000 0 8 (Press Forward)]) 6)))
       assertEqual "a slippery slab stores no bhop" (hops []) (hops [(Slippery, box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75))])
   ]
   where
     course solids = scene (ground : solids) [V3 0 3 (-16)] [0, V3 0 0 (-80)]
+    dip = (course []){crystals = [Crystal (V3 0 0.9 (-18)) (Turn 0 0)]}
     -- GA from the start circle, cancel, and press jump well after (not a launch).
     cancelled = [lookAt 300 0 8 (Press GA), lookAt 800 0 8 (Release GA), lookAt 1000 0 8 (Press Jump)]
     landingJumps states = [i | (i, (a, b)) <- zip [0 :: Int ..] (steps states), a.pos.z < -4, a.vel.y < 0, b.vel.y > 0, not (flying b)]
@@ -886,7 +896,7 @@ proceduralTests =
              assertEqual (toString (describe way)) [] $
                [ tick
                | (tick, p) <- pulledBy level 0 stage
-               , any (\(yaw, forward, end) -> isJust (arrives (playedKeys level yaw (pitchOf way.move) (launchKeys way.move <> [(0, Press Forward), (forward, Release Forward), (end, Release Jump)]) p{bhopStored = False}))) (steering stage tick)
+               , any (\(yaw, forward, end) -> isJust (arrives (playedKeys level yaw (pitchOf way.move) (launchKeys way.move <> [(0, Press Forward), (forward, Release Forward), (end, Release Jump)]) p{bhopStored = False, grounded = False}))) (steering stage tick)
                ]
        , testGroup "a map can be made whatever is allowed" . eachOf (Set.empty : map one (range (minBound, maxBound))) $ \allowed ->
            length (catMaybes (sectionsOf defaultRecipe{sections = 8, easiest = 10, allowed})) @?= 8

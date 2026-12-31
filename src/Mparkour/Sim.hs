@@ -32,6 +32,7 @@ unplaced =
     , boostKept = False
     , cancelled = Nothing
     , bhopStored = False
+    , tapping = False
     , beam = Nothing
     , gaLeft = Unlimited
     , checkpoint = 0
@@ -101,7 +102,7 @@ tickPlayer :: Level -> [Event] -> PlayerState -> PlayerState
 tickPlayer level events start =
   let
     -- 1-2. Input events, then crouching.
-    controlled = easeHeight level (foldl' (applyEvent level) start events)
+    controlled = easeHeight level (tapped (foldl' (applyEvent level) start events))
     -- 3. GA and the beam.
     aimed = updateGa level (updateBeam level controlled)
     -- 4-5, 8. Acceleration, gravity, glide, friction.
@@ -148,10 +149,19 @@ launchBy a p = case a of
   Crouch -> Just (`launchVelocity` up)
   _other -> Nothing
 
+-- | The ways to get the bhop back off the ground at the end of a GA: a cancel superjump, or a slingshot with a jump
+-- of one tick, for which this waits (5.2).
+regaining :: Action -> PlayerState -> PlayerState
+regaining a p = p{bhopStored = p.bhopStored || p.grounded && a == Crouch && isNothing p.ga, tapping = p.grounded && a == Jump}
+
+-- | Whether jump was held for only a tick, after the events of the launch's tick and of the next.
+tapped :: PlayerState -> PlayerState
+tapped p = p{bhopStored = p.bhopStored || p.tapping && Set.notMember Jump p.held, tapping = p.tapping && p.boost >= boostTime}
+
 press :: Level -> Action -> PlayerState -> PlayerState
 press level a p
-  | Just velocity <- launchBy a p, Just g <- p.ga = launch (velocity (chargeOf g.gaTime)) p
-  | Just velocity <- launchBy a p, Just (charge, _) <- p.cancelled = let v = velocity charge in launch (withY v.y (cancelKept *^ horizontal v)) p
+  | Just velocity <- launchBy a p, Just g <- p.ga = launch (velocity (chargeOf g.gaTime)) (regaining a p)
+  | Just velocity <- launchBy a p, Just (charge, _) <- p.cancelled = let v = velocity charge in launch (withY v.y (cancelKept *^ horizontal v)) (regaining a p)
   | a == Jump && p.grounded = p{vel = withY jumpVelocity (horizontal p.vel), grounded = False, bhopStored = False}
   | a == Beam = p{beam = (,0) <$> facingTarget level p beamRange}
   -- The rest is read from 'held'.
@@ -476,7 +486,7 @@ timers p =
     , cooldown = if isJust p.ga || p.boost > 0 then p.cooldown else max 0 (p.cooldown - tickDt)
     , boost = max 0 (p.boost - tickDt)
     , cancelled = mfilter ((> 0) . snd) (fmap (subtract tickDt) <$> p.cancelled)
-    , bhopStored = p.bhopStored || p.grounded
+    , bhopStored = p.bhopStored || p.grounded && isNothing p.ga && isNothing p.cancelled
     , stillFor = if p.slipping && norm p.vel < stillSpeed then p.stillFor + tickDt else 0
     , orbNotice = mfilter ((> 0) . (.noticeLeft)) ((\n -> n{noticeLeft = n.noticeLeft - tickDt}) <$> p.orbNotice)
     }

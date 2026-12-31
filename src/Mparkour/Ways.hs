@@ -19,6 +19,8 @@ data Start
 data Move
   = -- | A slingshot with this pitch.
     Sling Double
+  | -- | One with a jump of one tick, which brings the bhop back off the ground.
+    TapSling Double
   | -- | One with the back key, which goes where this doesn't look: up when the pitch is down.
     BackSling Double
   | -- | A superjump, with forward pressed so many ticks after it.
@@ -102,6 +104,7 @@ keysAt yaw pitch keys = sortOn (.evTime) [Event ((fromIntegral k + 0.5) * tickMs
 launchKeys :: Move -> [(Int, EventKind)]
 launchKeys = \case
   Sling _ -> [(0, Press Jump)]
+  TapSling _ -> [(0, Press Jump), (1, Release Jump), (ticksIn 0.1, Press Jump)]
   BackSling _ -> [(0, Press Back), (0, Press Jump), (1, Release Back)]
   Superjump forward -> [(0, Press Crouch), (1, Press Jump), (forward, Press Forward)]
   Cancel -> [(0, Release GA), (ceiling (cancelWindow / tickDt), Press Jump)]
@@ -113,6 +116,7 @@ playedKeys level yaw pitch keys p = takeWhile ((== p.deaths) . (.deaths)) (runLo
 pitchOf :: Move -> Double
 pitchOf = \case
   Sling at -> at
+  TapSling at -> at
   BackSling at -> at
   _other -> 0
 
@@ -154,6 +158,7 @@ describe w = begun <> " + " <> techOf w <> angle <> memptyIfFalse (isJust w.bhop
 techOf :: Way -> Text
 techOf w = case w.move of
   Sling pitch -> if w.end <= 1 && pitch < 0 then "slingdown" else "sling"
+  TapSling _ -> "one-tick sling"
   BackSling _ -> "backwards sling"
   Superjump _ -> "SJ"
   Cancel -> "cancel"
