@@ -89,6 +89,7 @@ JS("new Float32Array(new Float64Array(__exports.memory.buffer, $1, $2))", jsFloa
 JS("$1.material.opacity = $2", setOpacity, Object -> Double -> IO ())
 JS("$1.material.color.set($2)", setColour, Object -> Int -> IO ())
 JS("$1.material.forceSinglePass = !!$2", setSinglePass, Object -> Bool -> IO ())
+JS("$1.material.depthWrite = !!$2", setDepthWrite, Object -> Bool -> IO ())
 -- | Paints a group and everything in it with one paint.
 JS("$1.traverse((o) => { o.material = $2; })", paintAll, Object -> Paint -> IO ())
 -- | What has a higher number is drawn later.
