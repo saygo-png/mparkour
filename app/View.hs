@@ -83,7 +83,8 @@ viewPage pane (shown, made) =
   box
     "game"
     [ div_ [class_ (if any snd shown then "menu" else "menu rainy"), hidden_ (isNothing shown)] $
-        navigation pane shown : [div_ [class_ "page", hidden_ (fmap fst shown /= Just page)] [content | i <= made || fmap fst shown == Just page] | (i, (page, content)) <- zip [1 :: Int ..] pages]
+        navigation pane shown
+          : [div_ [class_ "page", hidden_ (not shows)] [content | i <= made || shows] | (i, (page, content)) <- zip [1 :: Int ..] pages, let shows = fmap fst shown == Just page]
     , -- With a key, so that another scheme gets a new canvas with a new scene.
       pane "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [div_ [id_ "view", Miso.key_ (show @MisoString scheme), Miso.onCreatedWith (NewCanvas scheme)] []])
     , pane "hud" hudOf hud
@@ -222,15 +223,15 @@ hud h =
     ]
       ++ map notice h.notices
       ++ [notice ("hint", ms (unwords (map (onKeys bindings) (words hint)))) | Just (hint, bindings) <- [h.hint], hint /= ""]
-      ++ [ box "ways" ([div_ [class_ (if chosen then "picked" else "")] [text way] | (way, chosen) <- ways] ++ [box "wrong" [text ("Last try: " <> ms wrong)] | Just wrong <- [h.wrong]] ++ map (box "more" . pure . text) more)
-         | Just (ways, more) <- [h.ways]
-         ]
+      ++ [box "ways" (map wayLine ways ++ maybe [] lastTry h.wrong ++ map (box "more" . pure . text) more) | Just (ways, more) <- [h.ways]]
       ++ [touchButtons | h.touch]
       ++ [button "invitation" (Play id) "Click to play" | h.invited]
-      ++ [ box "loading" [div_ [] [text ("Making the map: " <> made <> " checkpoints")], div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> show done <> ")")]] []], button "" (Change (\m -> m{making = Nothing})) "Cancel"]
-         | Just (made, done) <- [h.loading]
-         ]
+      ++ [box "loading" [line ("Making the map: " <> made <> " checkpoints"), loadingBar done, button "" cancel "Cancel"] | Just (made, done) <- [h.loading]]
   where
+    lastTry wrong = [box "wrong" [text ("Last try: " <> ms wrong)]]
+    wayLine (way, chosen) = div_ [class_ (if chosen then "picked" else "")] [text way]
+    cancel = Change (\m -> m{making = Nothing})
+    loadingBar done = div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> show done <> ")")]] []]
     notice (class', content) = box class' [text content]
     (above, below) = h.score
     onKeys bindings = \case
@@ -259,7 +260,9 @@ procedural pane =
   div_
     []
     [ pane "infinite" (\m -> (m.bestScore, startMade m)) $ \(best, canStart) ->
-        div_ [] [row "Infinite mode" [button "" ((if canStart then Play else Change) (startInfinite . (\m -> m{lastScore = Nothing}))) "Play", span_ [] [text ("Best " <> ms best)]], line "Random sections that get harder and never end. One reset ends the run."]
+        let start = (if canStart then Play else Change) (startInfinite . (\m -> m{lastScore = Nothing}))
+            about = "Random sections that get harder and never end. One reset ends the run."
+         in div_ [] [row "Infinite mode" [button "" start "Play", span_ [] [text ("Best " <> ms best)]], line about]
     , pane "recipe" (.options.recipe) recipeRows
     , row "" [button "" (Change startProcedural) "Play"]
     ]
@@ -277,28 +280,30 @@ recipeRows r =
     , percent "Obstacles (%)" r.obstacles (\obstacles old -> old{obstacles})
     , row
         "Techs"
-        [ Html.label_ [] [input_ [type_ "checkbox", checked_ (Set.member tech r.allowed), onChecked (\(Miso.Checked new) -> change (\old -> old{allowed = (if new then Set.insert else Set.delete) tech old.allowed}))], text (ms (techName tech))]
-        | tech <- Set.toList defaultRecipe.allowed
-        ]
+        [Html.label_ [] [tickBox (Set.member tech r.allowed) (allow tech), text (ms (techName tech))] | tech <- Set.toList defaultRecipe.allowed]
     , row
         "Seed"
-        [ input_ [type_ "number", min_ "0", value_ (ms r.mapNumber), onChange (\typed -> change (\old -> old{mapNumber = fromMaybe old.mapNumber (readText (fromMisoString typed))}))]
+        [ input_ [type_ "number", min_ "0", value_ (ms r.mapNumber), onChange pickNumber]
         , button "" (Change newNumber) "Another map"
         ]
     ]
   where
     change f = setOption (\o -> o{recipe = f o.recipe})
+    allow tech new = change (\old -> old{allowed = (if new then Set.insert else Set.delete) tech old.allowed})
+    pickNumber typed = change (\old -> old{mapNumber = fromMaybe old.mapNumber (readText (fromMisoString typed))})
     knob name range value set = sliderRow name range 1 value (change . set)
     -- With what the number means: how far off the timing may be, and how wide the checkpoint is.
-    difficultyRow name value set = sliderRowWith (ms (decimals 0 value <> ": ±" <> decimals 0 (window / 2) <> " ms error margin, checkpoint " <> decimals 1 width <> " m wide")) name (1, 25) 1 value (change . set)
+    difficultyRow name value set = sliderRowWith (ms (decimals 0 value <> meaning)) name (1, 25) 1 value (change . set)
       where
+        meaning = ": ±" <> decimals 0 (window / 2) <> " ms error margin, checkpoint " <> decimals 1 width <> " m wide"
         (window, width) = marginsOf r value
     percent name value set = sliderRow name (0, 200) 10 (fromIntegral (round (100 * value) :: Int)) (change . set . (/ 100))
 
 -- | The others in the room: their names, where they are, and their course if it is another one.
 friendsOf :: Model -> [(MisoString, MisoString, Maybe Origin)]
-friendsOf m = [(ms g.name, place g, if isHere m g || origin == FromFile "" then Nothing else Just origin) | Just r <- [m.room], g <- Map.elems r.others, let origin = g.heard.start.origin]
+friendsOf m = [(ms g.name, place g, elsewhere g) | Just r <- [m.room], g <- Map.elems r.others]
   where
+    elsewhere g = mfilter (\origin -> not (isHere m g) && origin /= FromFile "") (Just g.heard.start.origin)
     place g = case g.heard.start.origin of
       _ | isHere m g -> "Checkpoint " <> ms (g.body.now.checkpoint + 1)
       FromFile "" -> "In the menu"
@@ -311,15 +316,17 @@ multiplayer pane =
   div_
     []
     [ pane "name" (.options.playerName) $ \name ->
-        row "Your name" [input_ [type_ "text", maxlength_ (ms maxNameLength), value_ (ms name), onChange (\typed -> let new = fromMisoString typed in setOption (\o -> o{playerName = if isBlank new then "Player" else new}))]]
+        row "Your name" [input_ [type_ "text", maxlength_ (ms maxNameLength), value_ (ms name), onChange (rename . fromMisoString)]]
     , pane "room" (\m -> (\r -> (ms r.link, r.copied, friendsOf m)) <$> m.room) $ \case
         Nothing -> div_ [] [row "Play with friends" [button "" (EnterRoom True) "Make a room"], box "danger" [text "Everyone in a room can find out the others' IP addresses."]]
         Just (link, copied, friends) ->
           div_ [] $
-            [row "Room" [button "" (CopyLink link) (if copied then "Copied" else "Copy the link"), button "" (EnterRoom False) "Leave"], line "Send this link to your friends. Nobody can join without it.", line link]
+            row "Room" [button "" (CopyLink link) (if copied then "Copied" else "Copy the link"), button "" (EnterRoom False) "Leave"]
+              : map line ["Send this link to your friends. Nobody can join without it.", link]
               ++ [row name (text place : [button "" (enter origin) "Join" | Just origin <- [elsewhere]]) | (name, place, elsewhere) <- friends]
     ]
   where
+    rename new = setOption (\o -> o{playerName = if isBlank new then "Player" else new})
     enter origin = case origin of
       Made _ -> Change (goTo origin)
       FromFile _ -> Play (goTo origin)
@@ -345,10 +352,12 @@ mapTile asked selected g =
   div_ [class_ "map", Miso.key_ (ms g.file)] $
     [ button_
         [class_ "start", onClick (Play (playMap g.file))]
-        [box "preview" [canvas_ [id_ (previewId g.file), width_ (ms (fst previewSize)), height_ (ms (snd previewSize))] [], box "spinner" []], h2_ [] [text (ms g.about.levelName)], difficultyLine g]
+        [box "preview" [canvas, box "spinner" []], h2_ [] [text (ms g.about.levelName)], difficultyLine g]
     ]
       ++ concat [[box "about" (aboutMap g), button "info close" (open (Maps Nothing)) "Close"] | asked == Just g.file]
       ++ [button (if selected == Just g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"]
+  where
+    canvas = canvas_ [id_ (previewId g.file), width_ (ms (fst previewSize)), height_ (ms (snd previewSize))] []
 
 -- | The map whose details the player asks for.
 askedMap :: Model -> Maybe Text
@@ -414,7 +423,7 @@ optionsPage pane name page own others = div_ [] (mapMaybe optionRow own ++ other
   where
     optionRow (Option key now set control) = case control of
       Slider label range increment -> Just (pane key (now . (.options)) (\value -> sliderRow label range increment value (setOption . set)))
-      Switch label -> Just (pane key (now . (.options)) (\ticked -> row label [input_ [type_ "checkbox", checked_ (ticked /= 0), onChecked (\(Miso.Checked new) -> setOption (set (fromEnum new)))]]))
+      Switch label -> Just (pane key (now . (.options)) (\ticked -> row label [tickBox (ticked /= 0) (setOption . set . fromEnum)]))
       Special -> Nothing
     foot confirming =
       box "foot" $
@@ -422,6 +431,9 @@ optionsPage pane name page own others = div_ [] (mapMaybe optionRow own ++ other
           then -- Cancel is where Reset was, so that a double click resets nothing.
             [button "" (open page) "Cancel", button "danger" (Change (\m -> m{page, options = reset own (defaultOptions m.phone) m.options})) "Yes, reset"]
           else [button "reset" (open (ConfirmReset page)) "Reset to defaults"]
+
+tickBox :: Bool -> (Bool -> Msg) -> View c () m Msg
+tickBox ticked set = input_ [type_ "checkbox", checked_ ticked, onChecked (\(Miso.Checked new) -> set new)]
 
 -- | The title of a part of the settings, with something beside it.
 heading :: MisoString -> View c () m Msg -> View c () m Msg

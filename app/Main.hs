@@ -9,7 +9,7 @@ import Data.Map qualified as Map
 import Data.Text qualified as T
 import Input (Input)
 import Input qualified
-import Miso (Component, Effect, Phase (BUBBLE), Sub, Topic, View, component, defaultEvents, getContext, modifyContext, publish, startAppWithContext, subscribe, sync, sync_, topic, (+>))
+import Miso (Component, Effect, Sub, Topic, View, component, defaultEvents, getContext, modifyContext, publish, startAppWithContext, subscribe, sync, sync_, topic, (+>))
 import Miso qualified
 import Miso.DSL (asyncCallback1, requestAnimationFrame)
 import Miso.FFI (addEventListener)
@@ -191,8 +191,9 @@ draw devices w = do
   Sound.setGlide devices.audio (m.playing && gliding m.me.now)
   start <- Miso.FFI.now
   let previews = case m.page of
-        Maps _ | not m.playing, m.menuPages > 0 -> Just [Render.Preview{canvasId = previewId g.file, sees = overview (start / 1000) g.mapLevel} | g <- mapsInOrder (Map.elems m.maps)]
+        Maps _ | not m.playing, m.menuPages > 0 -> Just (map preview (mapsInOrder (Map.elems m.maps)))
         _notShown -> Nothing
+      preview g = Render.Preview{canvasId = previewId g.file, sees = overview (start / 1000) g.mapLevel}
   forM_ w.scene $ \scene -> Render.draw scene previews (frame m)
   end <- Miso.FFI.now
   showLive m
@@ -329,18 +330,20 @@ play linked = do
   seed <- mkStdGen . fromInteger . round <$> (fromJSValUnchecked =<< call (jsg "Date") "now" () :: IO Double)
   canSave <- Storage.works
   (maps, readings) <- unzip <$> (mapM loadMap . filter (".map" `Miso.String.isSuffixOf`) =<< filesIn "maps")
-  let menu = foldr addMap (initialModel phone options seed bestScore){canSave, page = maybe (Maps Nothing) (const Multiplayer) secret, room, problem = "The maps didn't load." <$ guard (null maps)} maps
+  let menu = foldr addMap (initialModel phone options seed bestScore){canSave, page = maybe (Maps Nothing) (const Multiplayer) secret, room, problem} maps
+      problem = "The maps didn't load." <$ guard (null maps)
       start = maybe menu (\file -> (playMap file menu){page = Invited}) (mfilter (`Map.member` menu.maps) (fromMisoString <$> linked))
       -- 122 random bits. What is shorter could be guessed.
       secret = mfilter ((== 36) . Miso.String.length) (Just (Miso.String.drop 6 (snd (Miso.String.breakOn "#room=" link))))
       room = Room{link = fromMisoString link, copied = False, others = Map.empty} <$ secret
       devices = Devices{input, audio, sent, moved, jobs, made}
+      startReading sink = mapM_ ($ sink) readings >> sink (Change (\m -> m{menuPages = 1}))
       page = part devices start "page" (\m -> (shownPage m, m.menuPages)) (viewPage (\name pick view -> name +> part devices start name pick view))
   void (forkIO (makeMaps devices))
   startAppWithContext
-    (Map.insert "input" BUBBLE defaultEvents)
+    (Map.insert "input" Miso.BUBBLE defaultEvents)
     World{now = start, told = start, scene = Nothing}
-    page{Miso.subs = [browserSub devices, \sink _ -> mapM_ ($ sink) readings >> sink (Change (\m -> m{menuPages = 1}))] <> [\sink _ -> Net.enter sent (sink . Heard) s | Just s <- [secret]]}
+    page{Miso.subs = [browserSub devices, \sink _ -> startReading sink] <> [\sink _ -> Net.enter sent (sink . Heard) s | Just s <- [secret]]}
 
 -- | A map with its saved runs, and what is left to do with it once the menu is there: to read its level, and to watch it
 -- in development.
@@ -355,10 +358,11 @@ loadMap file = do
   let name = fromMisoString file
       about = fromRight emptyLevel (parseAbout text)
       level = parseMap text
+      older = [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times]
   -- Now, as a call to JS can't be stopped and then go on.
   evaluateWHNF_ text
   pure
-    ( GameMap{file = name, about, mapLevel = fromRight about level, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = logFromText =<< bestRun}
+    ( GameMap{file = name, about, mapLevel = fromRight about level, runs = fromMaybe older runs, best = logFromText =<< bestRun}
     , \sink -> do
         whenLeftM_ (gradually level) (sink . Change . mapProblem name)
         when dev (background (watchMap file text sink))

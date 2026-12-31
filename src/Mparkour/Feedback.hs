@@ -99,7 +99,8 @@ mistake whole n w now t = do
     endOf = maybe 0 (.pos) . viaNonEmpty last
     beginning = if leaps w.start then [("GA from the wrong place", \f -> f{from = player, begin = plain})] else place <> crouching
       where
-        place = [("GA from " <> decimals 1 away <> " m off the middle", \f -> f{from = middle{pos = player.pos, vel = player.vel, grounded = player.grounded}}) | let away = norm (player.pos - middle.pos), away > 0.05]
+        place = [("GA from " <> decimals 1 away <> " m off the middle", \f -> f{from = there}) | let away = norm (player.pos - middle.pos), away > 0.05]
+        there = middle{pos = player.pos, vel = player.vel, grounded = player.grounded}
         crouching = [(said, \f -> f{begin = begun}) | let begun = startOf gaTick player crouch, Just said <- [crouchOff gaTick crouch w.start begun]]
     -- From the launch key on.
     differences l event = launching <> looking <> concat [keyOff l i key | (i, key) <- zip [0 ..] way.keys, i /= launchKey]
@@ -113,7 +114,7 @@ mistake whole n w now t = do
         off angle = abs angle > 0.002
     degrees :: Double -> Text -> Text -> Text
     degrees angle more less = "aimed " <> decimals 1 (abs angle * 180 / pi) <> "° too " <> (if angle > 0 then more else less)
-    keyOff l i (k, kind) = case sortOn (distance k) [e | e <- l.later, e.evKind == kind, all (\other -> distance k e <= distance other e) [k' | (k', kind') <- way.keys, kind' == kind]] of
+    keyOff l i (k, kind) = case sortOn (distance k) [e | e <- l.later, e.evKind == kind, all (\(k', kind') -> kind' /= kind || distance k e <= distance k' e) way.keys] of
       e : _ -> [(said, moved (floor (e.evTime / tickMs) - l.tick)) | Just said <- [timing name (l.tick + k) e.evTime]]
       [] -> case kind of
         _ | over <= l.tick + k -> []

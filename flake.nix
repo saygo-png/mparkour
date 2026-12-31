@@ -123,7 +123,7 @@
 
     # `nix flake check` runs the acceptance tests (test/Acceptance.hs)
     # natively, the end-to-end test in a browser, hlint and stan, and checks the
-    # formatting and the size of the code.
+    # formatting, the size of the code and the length of its lines.
     checks = eachSystem (system: pkgs: let
       # Without the docs and the profiling library nixpkgs builds by default:
       # nothing here uses them, and the docs alone cost CI half a minute. (miso keeps
@@ -161,7 +161,8 @@
         touch $out
       '';
 
-      # Every line is one to maintain. Comments and blank lines don't count.
+      # Every line is one to maintain. Comments and blank lines don't count. Making them longer is no way out, but
+      # calls of JS stay on one line.
       size = pkgs.runCommand "mparkour-size" {nativeBuildInputs = [pkgs.tokei pkgs.jq];} ''
         cd ${lib.fileset.toSource {
           root = ./.;
@@ -170,6 +171,7 @@
         tokei
         lines=$(tokei --output json | jq .Total.code)
         [ "$lines" -le 5000 ] || { echo "The game has $lines lines of code, and may have 5000."; exit 1; }
+        ! grep -rnP '^(?!JS\().{181}' app src || { echo "These lines have more than 180 characters."; exit 1; }
         touch $out
       '';
 

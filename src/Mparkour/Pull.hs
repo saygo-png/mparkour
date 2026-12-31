@@ -87,7 +87,8 @@ data Pull = Pull
 pullOf :: Site -> Trick -> Draw Pull
 pullOf site trick = do
   yaw <- (site.recipe.turns *) <$> upTo (turnAt h)
-  let around = ground <> [o | s <- site.before, o <- s.platform <> s.blocks, isBeside 8 [from + far *^ dirOf yaw 0 | far <- [if trick.exit == Backwards then -20 else 0, 40]] o.poly]
+  let around = ground <> [o | s <- site.before, o <- s.platform <> s.blocks, isBeside 8 reach o.poly]
+      reach = [from + far *^ dirOf yaw 0 | far <- [if trick.exit == Backwards then -20 else 0, 40]]
       pulled start crystal orbs = played Pull{site, trick, yaw, start, crystal, orbs, gates = [], around, states = []}
       -- A crystal between so far from a place and so much higher.
       crystalFrom place (near, far) (low, high) = do

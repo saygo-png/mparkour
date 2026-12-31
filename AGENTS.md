@@ -551,8 +551,9 @@ When writing it, look for opportunities where you can use existing libraries to 
 Its Prelude is relude, used the way relude means it: `Text`, not `String`, and no partial functions (no `Relude.Unsafe`). [USER]
 
 Every line of code is a liability. `app` and `src` have at most 5000 lines, as `tokei` counts them
-(without comments and blank lines). The `size` check fails past that. The point is code that is easy to understand
-and maintain: reuse and abstractions make room, not dense lines. [USER]
+(without comments and blank lines), and lines of at most 180 characters, but for calls of JS. The `size` check fails
+past that. The point is code that is easy to understand and maintain: reuse and abstractions make room, not dense
+lines. [USER]
 
 Overwatch assets, names and Mercy's likeness belong to Blizzard. Build your own character, art and names,
 and copy only the mechanics.

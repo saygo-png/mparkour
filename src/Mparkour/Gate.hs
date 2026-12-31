@@ -34,6 +34,7 @@ gateAt over long room most flights p = do
 
 -- | Whether a player picks up the orb of a gate, and misses its bar.
 opens :: Gate -> PlayerState -> Bool
-opens gate p = norm (horizontal (p.pos - gate.orb)) < 0.3 && p.pos.y < gate.orb.y + size && head' > gate.orb.y - size && (p.pos.y > gate.bar.polyMax.y || head' < gate.bar.polyMin.y)
+opens gate p = norm (horizontal (p.pos - gate.orb)) < 0.3 && picksUp && (p.pos.y > gate.bar.polyMax.y || head' < gate.bar.polyMin.y)
   where
+    picksUp = p.pos.y < gate.orb.y + size && head' > gate.orb.y - size
     head' = p.pos.y + standHeight
