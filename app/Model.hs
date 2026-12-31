@@ -464,11 +464,11 @@ runTick m =
     (now, later) = partition ((< tickEnd m) . (.evTime)) m.pending
     next = tickPlayer m.course.level now m.cur
     (walked, steps) = walk m.walked next
-    -- It starts again when the timer does. A death does that after the tick, a reset before it.
+    -- It starts again when the timer does. A death does that after the tick, a reset or a skip back to the start before it.
     mine
-      | m.cur.ticks == 0 || next.ticks /= 1 = record now m.mine
+      | m.cur.ticks == 0 || next.ticks /= 1 || isJust next.skippedFrom = record now m.mine
       | next.deaths > m.cur.deaths = newLog m next
-      | otherwise = record now (newLog m m.cur)
+      | otherwise = record [case e.evKind of { Skip _ -> e{evKind = Respawn}; _other -> e } | e <- now] (newLog m m.cur)
 
 -- | Follows the player's try, and once it fails, says what was the most off about it. Takes the game before
 -- the tick, the tick's events, and the game after it.
@@ -502,7 +502,7 @@ soundsOf :: PlayerState -> PlayerState -> [Sound]
 soundsOf before after
   | after.deaths > before.deaths = [Death]
   | otherwise =
-      [Launch (chargeOf g.gaTime) | isNothing after.ga, after.boost > 0, Just g <- [before.ga]]
+      [Launch charge | after.boost > before.boost, Just charge <- [(chargeOf . (.gaTime) <$> before.ga) <|> (fst <$> before.cancelled)]]
         ++ [Bhop | bhopped before after]
         ++ [OrbPickup | Set.size after.collected > Set.size before.collected]
         ++ [if isJust after.finishedAt then CourseFinished else CheckpointReached | after.checkpoint > before.checkpoint]
