@@ -191,9 +191,9 @@ draw devices w = do
   Sound.setGlide devices.audio (m.playing && gliding m.me.now)
   start <- Miso.FFI.now
   let previews = case m.page of
-        Maps _ | not m.playing, m.menuPages > 0 -> Just (map preview (mapsInOrder (Map.elems m.maps)))
+        Maps _ | not m.playing, m.menuPages > 0 -> Just (map previewOf (mapsInOrder (Map.elems m.maps)))
         _notShown -> Nothing
-      preview g = Render.Preview{canvasId = previewId g.file, sees = overview (start / 1000) g.mapLevel}
+      previewOf g = Render.Preview{canvasId = previewId g.file, sees = overview (start / 1000) g.mapLevel}
   forM_ w.scene $ \scene -> Render.draw scene previews (frame m)
   end <- Miso.FFI.now
   showLive m
@@ -225,8 +225,8 @@ applyOptions input o = do
   style <- jsg "document" ! ("documentElement" :: MisoString) ! ("style" :: MisoString)
   forM_ (schemeOf o) $ \(role, colour) -> call_ style "setProperty" (ms ("--" <> T.toLower (show role)), ms (toHex colour))
 
-part :: Devices -> Model -> MisoString -> (Model -> a) -> (a -> View World () a Msg) -> Component World () a Msg
-part devices start name pick view = (component (pick start) (update devices name pick) view){Miso.mount = Just Mounted}
+pagePart :: Devices -> Model -> MisoString -> (Model -> a) -> (a -> View World () a Msg) -> Component World () a Msg
+pagePart devices start name pick view = (component (pick start) (update devices name pick) view){Miso.mount = Just Mounted}
 
 -- | What the player sees.
 frame :: Model -> Render.Frame
@@ -243,23 +243,23 @@ frame m =
 
 -- | What someone sees on a course, who is so far from the last tick to the next one.
 seenBy :: Options -> Course -> Ghosts.Body -> Double -> Render.Frame
-seenBy options course body part =
+seenBy options course someone part =
   Render.Frame
     { level = course.level
     , levelNumber = course.number
     , picked = course.number > 0
     , player
     , options
-    , eye = partWay (eyePos body.before) (eyePos player) part
+    , eye = partWay (eyePos someone.before) (eyePos player) part
     , view = look player.yaw player.pitch
     , crystals = activeCrystals course.level player
     , target = maybe (gaTarget course.level player) (Just . (.gaGoal)) player.ga
-    , bhop = (\(ground, at) -> (ground, (fromIntegral (body.played - at) - 1 + part) * tickDt)) <$> body.bhop
+    , bhop = (\(ground, at) -> (ground, (fromIntegral (someone.played - at) - 1 + part) * tickDt)) <$> someone.bhop
     , others = []
     , way = Nothing
     }
   where
-    player = body.now
+    player = someone.now
 
 -- | Respawns jump; the rest is interpolated.
 partWay :: Vec -> Vec -> Double -> Vec
@@ -328,7 +328,7 @@ play linked = do
       room = Room{link = fromMisoString link, copied = False, others = Map.empty} <$ secret
       devices = Devices{input, audio, sent, moved, jobs, made}
       startReading sink = mapM_ ($ sink) readings >> sink (Change (\m -> m{menuPages = 1}))
-      page = part devices start "page" (\m -> (shownPage m, m.menuPages)) (viewPage (\name pick view -> name +> part devices start name pick view))
+      page = pagePart devices start "page" (\m -> (shownPage m, m.menuPages)) (viewPage (\name pick view -> name +> pagePart devices start name pick view))
   void (forkIO (makeMaps devices))
   startAppWithContext
     (Map.insert "input" Miso.BUBBLE defaultEvents)

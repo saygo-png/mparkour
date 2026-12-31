@@ -87,7 +87,7 @@ pullOf site trick = do
   yaw <- (site.recipe.turns *) <$> upTo (turnAt h)
   let around = ground <> [o | s <- site.before, o <- s.platform <> s.blocks, isBeside 8 reach o.poly]
       reach = [from + far *^ dirOf yaw 0 | far <- [if trick.exit == Backwards then -20 else 0, 40]]
-      pulled start crystal orbs = played Pull{site, trick, yaw, start, crystal, orbs, gates = [], around, states = []}
+      pulled start crystal orbs = playedFrom start Pull{site, trick, yaw, start, crystal, orbs, gates = [], around, states = []}
       -- A crystal between so far from a place and so much higher.
       crystalFrom place (near, far) (low, high) = do
         aside <- upTo (asideAt h)
@@ -110,16 +110,16 @@ pullOf site trick = do
       -- Too high to walk into, and too far away to come back from.
       pure (pulled start crystal [orbTo 0.5 (from + ((startOf site).cpRadius + 2.8) *^ dirOf side 0 + V3 0 2.5 0)])
   where
-    played pull = let level = levelWith pull [] [] Nothing in pull{states = gaFrom level (standingAt level 0) pull.start}
+    playedFrom start pull = let level = levelWith pull [] [] Nothing in pull{states = gaFrom level (standingAt level 0) start}
     -- With a gate across the middle of the GA that only this kind of GA gets through.
     gatedBy start pull = do
       p <- pull.states !? (length pull.states `div` 2)
       gate <- gateAt (start /= crouchGa) 0.3 0.2 1.2 [pull.states] p
       let gated = pull{gates = [gate]}
           -- They may still touch the orb when the bar gets them.
-          passes other = not (null (drop 10 (dropWhile (null . (.collected)) (played gated{start = other}).states)))
+          passes other = not (null (drop 10 (dropWhile (null . (.collected)) (playedFrom other gated).states)))
       guard (not (any passes (filter (/= start) [plain, crouchGa, reverseCrouchGa])))
-      pure (played gated)
+      pure (playedFrom start gated)
     h = site.h
     from = (startOf site).cpCentre
     ground = map obstacle (maybeToList (cuboid 0 (withY (-1) from) (V3 200 1 200)))

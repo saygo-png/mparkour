@@ -95,7 +95,7 @@ number s
   | Just rest <- T.stripPrefix "-" s = negate <$> number rest
   | T.null digits || not (T.all isDigit digits) = readText s
   -- Doubles hold both of these exactly.
-  | value < 2 ^ (53 :: Int) && scale <= 10 ^ (22 :: Int) = Just (value / scale)
+  | value < (2 ^ (53 :: Int) :: Integer) && scale <= (10 ^ (22 :: Int) :: Integer) = Just (value / scale)
   | otherwise = Just (fromRational (value % scale))
   where
     (whole, fraction) = T.drop 1 <$> T.breakOn "." s

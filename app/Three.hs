@@ -6,8 +6,7 @@ module Three where
 
 import Foreign.Marshal.Array (withArrayLen)
 import Foreign.Ptr (Ptr)
-import Miso.DSL (JSVal, ToArgs (..), ToJSVal (..), ToObject, eval, jsg, setField, (!), (#))
-import Miso.DSL qualified as DSL
+import Miso.DSL (JSVal, ToArgs (..), ToJSVal (..), ToObject, eval, setField, (#))
 import Miso.String (MisoString)
 import Mparkour.Prelude
 

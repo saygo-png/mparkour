@@ -1,5 +1,5 @@
 -- | Random obstacles for procedural sections, around the flights that get through.
-module Mparkour.Scenery (Draw, within, oneOf, chance, attempts, splits, Look (..), gate, touches) where
+module Mparkour.Scenery (Draw, within, oneOf, chance, attempts, splits, Look (..), groupAt, touches) where
 
 import Mparkour.Geometry
 import Mparkour.Player
@@ -48,8 +48,8 @@ data Side = OnLeft | OnRight | Above | Below
 
 -- | What stands around one place of a flight, in the way of everything but these flights. It is on some
 -- sides of them, more or less close.
-gate :: Double -> Look -> [[Vec]] -> PlayerState -> Draw [Poly]
-gate h style flights p = do
+groupAt :: Double -> Look -> [[Vec]] -> PlayerState -> Draw [Poly]
+groupAt h style flights p = do
   sides <- oneOf [[OnLeft], [OnRight], [Below, OnLeft], [Below, OnRight], [OnLeft, OnRight], [Above], [Below, Above]]
   -- Straight across the flight, or at an angle to it.
   turned <- (\angle -> oneOf [0, angle]) =<< within (-0.8) 0.8

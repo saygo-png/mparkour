@@ -62,9 +62,9 @@ play :: Double -> Double -> [Key'] -> Model -> Model
 play fps time keys start = fst (foldl' frame (start, map raw keys) (takeWhile (< time) [0, 1000 / fps ..] <> [time]))
   where
     -- The look sways around where it was.
-    look at = (start.me.now.yaw + 0.3 * sin (at / 700), start.me.now.pitch)
-    raw (at, command, down) = uncurry (Raw at (Commanded command down)) (look at)
-    frame (m, raws) t = let (now, later) = span ((<= t) . (.rawTime)) raws in (nextFrame t now (look t) [] m, later)
+    lookAt at = (start.me.now.yaw + 0.3 * sin (at / 700), start.me.now.pitch)
+    raw (at, command, down) = uncurry (Raw at (Commanded command down)) (lookAt at)
+    frame (m, raws) t = let (now, later) = span ((<= t) . (.rawTime)) raws in (nextFrame t now (lookAt t) [] m, later)
 
 -- | The same keys lead to the same, tick by tick.
 sameAtAnyRate :: Model -> Int -> Assertion
@@ -84,13 +84,13 @@ anywhere = TapJump : BackToCheckpoint : map Act every <> replicate 6 (Act GA) <>
 
 -- | Keys of these commands, each pressed and let go in turn.
 randomKeys :: [Command] -> Int -> [Key']
-randomKeys commands n = takeWhile (\(at, _, _) -> at < 5000) (go 0 Set.empty (mkStdGen n))
+randomKeys choices n = takeWhile (\(at, _, _) -> at < 5000) (go 0 Set.empty (mkStdGen n))
   where
     go :: Double -> Set Command -> StdGen -> [Key']
     go at down gen = (at', command, isNew) : go at' ((if isNew then Set.insert else Set.delete) command down) gen''
       where
         (gap, gen') = randomR (0, 160) gen
-        (picked', gen'') = randomR (0, length commands - 1) gen'
+        (picked', gen'') = randomR (0, length choices - 1) gen'
         at' = at + gap
-        command = fromMaybe TapJump (commands !? picked')
+        command = fromMaybe TapJump (choices !? picked')
         isNew = not (Set.member command down)
