@@ -422,12 +422,12 @@ triggers level body onGround landing p
     -- Outside the current and the next circle the ground kills, but not while a GA can launch or on a landing jump.
     safe = any (inCircle p.pos) (level.checkpoints !? p.checkpoint) || isJust p.ga || isJust p.cancelled || landing && bhopReady p
 
--- | Picks up the orbs that the body touches.
+-- | Picks up the active orbs that the body touches.
 takeOrbs :: Level -> Capsule -> PlayerState -> PlayerState
 takeOrbs level body p = foldl' take' p (zip [0 ..] level.orbs)
   where
     take' q (i, o)
-      | Set.member i q.collected || not (capsuleOverlapsSphere body o.orbCentre o.orbRadius) = q
+      | Set.member i q.collected || not (orbActive p o) || not (capsuleOverlapsSphere body o.orbCentre o.orbRadius) = q
       | o.orbKind == Refresh = taken{gaLeft = addUses 1 q.gaLeft}
       | otherwise = taken
       where
@@ -441,7 +441,7 @@ reach level cp p =
       { checkpoint = next
       , cooldown = 0
       , gaLeft = if finishing then Unlimited else cp.cpGa
-      , collected = Set.intersection (orbsWhere (> RequiredFor next) level) p.collected
+      , collected = Set.empty
       , finishedAt = if finishing then Just p.ticks else Nothing
       , orbNotice = Nothing
       }

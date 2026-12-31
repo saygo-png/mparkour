@@ -743,6 +743,11 @@ checkpointTests =
       assertEqual "notice shows 0/1" (Just (0, 1)) (listToMaybe [(n.orbsHave, n.orbsNeed) | Just n <- map (.orbNotice) without])
       assertBool "reached with the orb" (any (\p -> p.checkpoint == 1) with)
       assertBool "no notice with the orb" (all (isNothing . (.orbNotice)) with)
+  , -- The player no longer touches the first orbs when they finish.
+    testCase "only_active_orbs" $ do
+      let level = (scene [ground] [] [0, V3 0 0 (-6.9)]){orbs = [(orb Refresh 0.5 (V3 0 1 z)){orbSection} | (z, orbSection) <- [(-1, 1), (-2.2, 0), (-8, 0), (-10, 1)]]}
+          states = run level [at 0 (Press Forward)] 3
+      assertEqual "the first section's, then all in free mode" [[], [1], [], [2], [2, 3]] (map (toList . head) (NonEmpty.group (map (.collected) states)))
   , testCase "free_mode_after_finish" $ do
       let level = (scene [ground] [] []){checkpoints = map (circle 3.5 (Uses 1)) [0, V3 0 0 (-6)]}
           states = run level [at 0 (Press Forward), at 3500 Respawn] 4
@@ -789,7 +794,7 @@ crystalTests =
           level =
             (scene [ground] [] [0, V3 0 0 (-6), V3 0 0 (-12), V3 0 0 (-60)])
               { crystals = [place 1 0 0, place 2 1 0, place 3 1 1]
-              , orbs = [orb Refresh 0.5 (V3 0 1 (-8))]
+              , orbs = [(orb Refresh 0.5 (V3 0 1 (-8))){orbSection = 1}]
               }
           states = run level [at 0 (Press Forward), at 1450 Respawn] 3
       -- Start, checkpoint 2, its orb, R, the orb again; checkpoint 3 has no place of its own.

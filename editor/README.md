@@ -60,7 +60,7 @@ around the brush. A cylinder looks most like them (copy one from
 | Entity | What it is | Keys |
 | --- | --- | --- |
 | `checkpoint` (brush) | A flat circle on the brush's bottom, as wide as the brush. Texture it `mparkour/checkpoint`. | `ga`: GAs allowed until the next checkpoint, a number or `unlimited` (1). `hint`: shown in the section. |
-| `orb_refresh` (brush) | A sphere in the middle of the brush, as wide as it. Gives a GA back, which still waits for the cooldown. It is hidden until the player is one section away. Texture it `mparkour/orb`. | |
+| `orb_refresh` (brush) | A sphere in the middle of the brush, as wide as it. Gives a GA back, which still waits for the cooldown. It is hidden until the player is one section away, and gray and impossible to pick up while they aren't in its section. Texture it `mparkour/orb`. | |
 | `orb_required` (brush) | The same, but it must be collected before the next checkpoint counts. | |
 | `crystal` (point) | A place for the crystal, the GA target, with no collision. Its origin is its centre. | `orbs`: how many refresh orbs to pick up in its section first (0). |
 | `trigger_kill` (brush) | A kill zone: touching it sends you back. Texture it `mparkour/kill`. | |

@@ -138,6 +138,10 @@ activeCrystals level p
   where
     now = Turn p.checkpoint (length (Set.intersection (orbsWhere (== Refresh) level) p.collected))
 
+-- | Whether the player can pick up an orb: one of the section they are in, or in free mode any.
+orbActive :: PlayerState -> Orb -> Bool
+orbActive p o = isJust p.finishedAt || o.orbSection == p.checkpoint
+
 -- | The orbs of some kinds, by their places in the level's list.
 orbsWhere :: (OrbKind -> Bool) -> Level -> Set Int
 orbsWhere wanted level = Set.fromDistinctAscList [i | (i, o) <- zip [0 ..] level.orbs, wanted o.orbKind]
