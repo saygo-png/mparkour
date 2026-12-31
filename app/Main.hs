@@ -1,13 +1,12 @@
 {-# LANGUAGE CPP #-}
 
 -- | The browser game: a miso app around the pure sim. Each frame is a message to 'update', which
--- moves the "Model" on to the frame's time and draws it.
+-- moves the "Mparkour.Model" on to the frame's time and draws it.
 module Main (main) where
 
 import Control.Exception (AllocationLimitExceeded (..), finally, handle)
 import Data.Map qualified as Map
 import Data.Text qualified as T
-import FrameStats (FrameStats (drawMs))
 import Input (Input)
 import Input qualified
 import Miso (Component, Effect, Phase (BUBBLE), Sub, Topic, View, component, defaultEvents, getContext, modifyContext, publish, startAppWithContext, subscribe, sync, sync_, topic, (+>))
@@ -16,12 +15,14 @@ import Miso.DSL (asyncCallback1, requestAnimationFrame)
 import Miso.FFI (addEventListener)
 import Miso.FFI qualified
 import Miso.String qualified
-import Model hiding (jobs)
-import Model qualified
-import Mparkour.Ghosts (Run (..), logFromText)
-import Mparkour.Ghosts qualified as Ghosts (Ghost (..))
+import Mparkour.FrameStats (FrameStats (drawMs))
+import Mparkour.Ghosts (Origin (..), Run (..), bodyOf, logFromText)
+import Mparkour.Ghosts qualified as Ghosts (Body (..), Ghost (..))
 import Mparkour.Level hiding (OrbKind (..))
 import Mparkour.MapFile (parseAbout, parseMap)
+import Mparkour.Model hiding (jobs)
+import Mparkour.Model qualified as Model
+import Mparkour.Options
 import Mparkour.Procedural (Making (..), buildMap)
 import Mparkour.Scheme (colourOf, toHex)
 import Mparkour.Sim
@@ -29,7 +30,7 @@ import Net qualified
 import Render qualified
 import Shading (installShaders)
 import Sound qualified
-import Storage (Options (..), same, schemeOf)
+import Storage (same)
 import Storage qualified
 import System.IO (fixIO)
 import System.Mem (disableAllocationLimit, enableAllocationLimit, setAllocationCounter)
@@ -110,8 +111,8 @@ update devices name pick = \case
   where
     refresh w = do
       sync_ (remember devices w.told w.now >> publish inGame () >> unless w.now.playing (publish inMenu ()))
-      let counts = all (isNothing . (.cur.skippedFrom)) [w.told, w.now]
-      when (counts && isNothing w.told.cur.finishedAt && isJust w.now.cur.finishedAt) $ sync (changed devices . addRun =<< dateNow)
+      let counts = all (isNothing . (.me.now.skippedFrom)) [w.told, w.now]
+      when (counts && isNothing w.told.me.now.finishedAt && isJust w.now.me.now.finishedAt) $ sync (changed devices . addRun =<< dateNow)
       modifyContext (\w' -> w'{told = w.now})
 
 -- | A change of the game, with the input until now.
@@ -186,11 +187,11 @@ workOn time steps = do
 draw :: Devices -> World -> IO Double
 draw devices w = do
   mapM_ (Sound.play devices.audio) m.sounds
-  Sound.setGa devices.audio (if m.playing then chargeOf . (.gaTime) <$> m.cur.ga else Nothing)
-  Sound.setGlide devices.audio (m.playing && gliding m.cur)
+  Sound.setGa devices.audio (if m.playing then chargeOf . (.gaTime) <$> m.me.now.ga else Nothing)
+  Sound.setGlide devices.audio (m.playing && gliding m.me.now)
   start <- Miso.FFI.now
   let previews = case m.page of
-        Maps _ | not m.playing, m.menuPages > 0 -> Just [Render.Preview{canvasId = previewId g.file, sees = overview (start / 1000) g.file g.mapLevel} | g <- mapsInOrder (Map.elems m.maps)]
+        Maps _ | not m.playing, m.menuPages > 0 -> Just [Render.Preview{canvasId = previewId g.file, sees = overview (start / 1000) g.mapLevel} | g <- mapsInOrder (Map.elems m.maps)]
         _notShown -> Nothing
   forM_ w.scene $ \scene -> Render.draw scene previews (frame m)
   end <- Miso.FFI.now
@@ -204,8 +205,8 @@ remember :: Devices -> Model -> Model -> IO ()
 remember devices before m = do
   unless (m.options `same` before.options) $ applyOptions devices.input m.options >> Sound.setVolume devices.audio m.options.volume >> Storage.saveOptions m.options
   unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> do
-    Storage.save ("runs." <> g.file) g.runs
-    unless (any ((`same` g.best) . (.best)) (Map.lookup m.mapName before.maps)) $ mapM_ (background . saveRun g.file . Storage.runToText) g.best
+    Storage.save ("runs." <> ms g.file) g.runs
+    unless (any ((`same` g.best) . (.best)) (Map.lookup m.mapName before.maps)) $ mapM_ (background . saveRun (ms g.file) . Storage.runToText) g.best
   when (m.bestScore /= before.bestScore) $ Storage.save "best.infinite" m.bestScore
   when (m.page /= before.page) $ sequence_ [Input.captureKeys devices.input | Rebinding _ <- [m.page]]
 
@@ -234,30 +235,42 @@ applyOptions input o = do
 part :: Devices -> Model -> MisoString -> (Model -> a) -> (a -> View World () a Msg) -> Component World () a Msg
 part devices start name pick view = (component (pick start) (update devices name pick) view){Miso.mount = Just Mounted}
 
+-- | What the player sees.
 frame :: Model -> Render.Frame
 frame m =
-  Render.Frame
-    { level = m.course.level
-    , levelNumber = m.course.number
-    , picked = picked m
-    , player = m.cur
-    , options = m.options
-    , -- Respawns jump; the rest is interpolated.
-      eye = partWay (eyePos m.prev) (eyePos m.cur) alpha
-    , view = if m.playing then uncurry look m.camera else look m.cur.yaw m.cur.pitch
-    , crystals = activeCrystals m.course.level m.cur
-    , target = maybe (gaTarget m.course.level m.cur) (Just . (.gaGoal)) m.cur.ga
-    , bhop = (\(ground, at) -> (ground, (fromIntegral (m.simTick - at) - 1 + alpha) * tickDt)) <$> m.bhop
-    , -- Each of them sees what they would as the player here.
-      others =
-        [ Render.Ghost{name = ms g.name, feet = partWay g.before.pos g.now.pos (g.time - fromIntegral g.played + 1), sees = frame m{room = Nothing, guide = Nothing, playing = False, prev = g.before, cur = g.now, simClock = (g.time + 1) * tickMs, simTick = g.played, bhop = g.bhop}}
-        | g <- [g | Just r <- [m.room], g <- Map.elems r.others, isHere m g] <> [g | m.options.showBest, Just g <- [m.rival]]
+  (seenBy m.options m.course m.me (sinceTick m))
+    { Render.view = if m.playing then uncurry look m.camera else look m.me.now.yaw m.me.now.pitch
+    , Render.others =
+        [ Render.Ghost{name = ms g.name, feet = partWay g.body.before.pos g.body.now.pos part, sees = seenBy m.options m.course g.body part}
+        | g <- [g | Just r <- [m.room], g <- Map.elems r.others, isHere m g] <> [g | m.options.showBest, Just g <- [m.run.rival]]
+        , let part = g.time - fromIntegral g.body.played + 1
         ]
-    , way = snd <$> (pickedWay =<< m.guide)
+    , Render.way = snd <$> (pickedWay =<< m.guide)
+    }
+
+-- | What someone sees on a course, who is so far from the last tick to the next one.
+seenBy :: Options -> Course -> Ghosts.Body -> Double -> Render.Frame
+seenBy options course body part =
+  Render.Frame
+    { level = course.level
+    , levelNumber = course.number
+    , picked = course.number > 0
+    , player
+    , options
+    , eye = partWay (eyePos body.before) (eyePos player) part
+    , view = look player.yaw player.pitch
+    , crystals = activeCrystals course.level player
+    , target = maybe (gaTarget course.level player) (Just . (.gaGoal)) player.ga
+    , bhop = (\(ground, at) -> (ground, (fromIntegral (body.played - at) - 1 + part) * tickDt)) <$> body.bhop
+    , others = []
+    , way = Nothing
     }
   where
-    alpha = sinceTick m
-    partWay a b t = if norm (b - a) > 3 then b else a + t *^ (b - a)
+    player = body.now
+
+-- | Respawns jump; the rest is interpolated.
+partWay :: Vec -> Vec -> Double -> Vec
+partWay a b t = if norm (b - a) > 3 then b else a + t *^ (b - a)
 
 main :: IO ()
 main = do
@@ -271,7 +284,7 @@ preview :: MisoString -> IO ()
 preview file = do
   source <- maybe "" fst <$> fetchMap file
   forM_ (parseMap source) $ \mapLevel -> do
-    let shown = overview 0 file mapLevel
+    let shown = overview 0 mapLevel
     made <- Render.setup (colourOf (schemeOf shown.options)) =<< body
     forM_ made $ \scene -> do
       -- By then, everything has dissolved into the level.
@@ -284,10 +297,11 @@ preview file = do
 -- | A map as a preview shows it after some seconds: past the start to the next checkpoint, from behind and above,
 -- from the side where nothing is in the way. If there is none, from the start itself. The camera sways around what
 -- it looks at.
-overview :: Double -> MisoString -> Level -> Render.Frame
-overview seconds file level = (frame m){Render.eye, Render.view = look (yawTo d) (asin d.y), Render.target = Nothing}
+overview :: Double -> Level -> Render.Frame
+overview seconds level = (seenBy options course (bodyOf (newPlayer level)) 1){Render.eye, Render.view = look (yawTo d) (asin d.y), Render.target = Nothing}
   where
-    m = playMap file (addMap GameMap{file, about = level, mapLevel = level, runs = [], best = Nothing} (initialModel False (Storage.defaultOptions False){fov = 73, rain = False} (mkStdGen 0) 0))
+    options = (defaultOptions False){fov = 73, rain = False}
+    course = Course{number = 1, level, routes = [], origin = FromFile ""}
     eye = to + rotate (axisAngle up (0.15 * sin (0.4 * seconds))) (from - to)
     d = normalize (to - eye)
     (from, to) = fromMaybe (start + 1.6 *^ up, start + 20 *^ along + up) (find clear [beside (-1), beside 1])
@@ -304,7 +318,7 @@ play linked = do
   audio <- Sound.new
   phone <- flip prop "matches" =<< call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
   input <- Input.install phone
-  options <- Storage.loadOptions (Storage.defaultOptions phone)
+  options <- Storage.loadOptions (defaultOptions phone)
   applyOptions input options
   bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"
   moved <- newEmptyMVar
@@ -316,10 +330,10 @@ play linked = do
   canSave <- Storage.works
   (maps, readings) <- unzip <$> (mapM loadMap . filter (".map" `Miso.String.isSuffixOf`) =<< filesIn "maps")
   let menu = foldr addMap (initialModel phone options seed bestScore){canSave, page = maybe (Maps Nothing) (const Multiplayer) secret, room, problem = "The maps didn't load." <$ guard (null maps)} maps
-      start = maybe menu (\file -> (playMap file menu){page = Invited}) (mfilter (`Map.member` menu.maps) linked)
+      start = maybe menu (\file -> (playMap file menu){page = Invited}) (mfilter (`Map.member` menu.maps) (fromMisoString <$> linked))
       -- 122 random bits. What is shorter could be guessed.
       secret = mfilter ((== 36) . Miso.String.length) (Just (Miso.String.drop 6 (snd (Miso.String.breakOn "#room=" link))))
-      room = Room{link, copied = False, others = Map.empty} <$ secret
+      room = Room{link = fromMisoString link, copied = False, others = Map.empty} <$ secret
       devices = Devices{input, audio, sent, moved, jobs, made}
       page = part devices start "page" (\m -> (shownPage m, m.menuPages)) (viewPage (\name pick view -> name +> part devices start name pick view))
   void (forkIO (makeMaps devices))
@@ -338,14 +352,15 @@ loadMap file = do
   times <- Storage.load ("runs." <> file)
   best <- Storage.load ("best." <> file)
   bestRun <- (traverse decompressed =<< Storage.loadText ("best-run." <> file)) `orElse` pure Nothing
-  let about = fromRight emptyLevel (parseAbout text)
+  let name = fromMisoString file
+      about = fromRight emptyLevel (parseAbout text)
       level = parseMap text
   -- Now, as a call to JS can't be stopped and then go on.
   evaluateWHNF_ text
   pure
-    ( GameMap{file, about, mapLevel = fromRight about level, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = logFromText =<< bestRun}
+    ( GameMap{file = name, about, mapLevel = fromRight about level, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = logFromText =<< bestRun}
     , \sink -> do
-        whenLeftM_ (gradually level) (sink . Change . mapProblem file . ms)
+        whenLeftM_ (gradually level) (sink . Change . mapProblem name)
         when dev (background (watchMap file text sink))
     )
 
@@ -364,7 +379,7 @@ watchMap :: MisoString -> Text -> (Msg -> IO ()) -> IO ()
 watchMap file old sink = do
   threadDelay 250000
   fetchMap file >>= \case
-    Just (new, _) | new /= old -> sink (Change (changeMap file new)) >> watchMap file new sink
+    Just (new, _) | new /= old -> sink (Change (changeMap (fromMisoString file) new)) >> watchMap file new sink
     _same -> watchMap file old sink
 
 #ifdef wasm32_HOST_ARCH

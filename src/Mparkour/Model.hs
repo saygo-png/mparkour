@@ -1,32 +1,31 @@
+{-# LANGUAGE DuplicateRecordFields #-}
+
 -- | The game around the sim, with no IO: its clock, the menu's page and the options.
 -- Each frame runs the fixed-rate sim up to the frame's time.
-module Model where
+module Mparkour.Model where
 
 import Data.Map qualified as Map
 import Data.Map.Strict qualified as Map.Strict
 import Data.Set qualified as Set
-import FrameStats
-import Input (Raw (..), RawKind (..))
 import Mparkour.Bindings
 import Mparkour.Feedback
+import Mparkour.FrameStats
 import Mparkour.Ghosts
 import Mparkour.Level
 import Mparkour.MapFile (parseMap)
+import Mparkour.Options
 import Mparkour.Prelude
 import Mparkour.Procedural
 import Mparkour.Sim
 import Mparkour.Track (Track (..))
 import Mparkour.Ways (Route (way), waysThrough)
 import Relude.Extra.Tuple (traverseToSnd)
-import Sound (Sound (..))
-import Storage (Options (..))
 import System.Random (StdGen, randomR)
-import Web (MisoString, fromMisoString, ms)
 
 data Model = Model
   { playing :: Bool
-  , prev :: PlayerState
-  , cur :: PlayerState
+  , me :: Body
+  , run :: Attempt
   , simTick :: Int
   , simClock :: Double
   -- ^ The sim's time in ms; stops while paused.
@@ -42,14 +41,12 @@ data Model = Model
   , options :: Options
   , phone :: Bool
   , page :: Page
-  , maps :: Map MisoString GameMap
+  , maps :: Map Text GameMap
   -- ^ By file name.
-  , mapName :: MisoString
+  , mapName :: Text
   -- ^ The file being played. Empty before the first and on a procedural map.
   , walked :: Double
   -- ^ Since the last footstep, in metres.
-  , bhop :: Maybe (Double, Int)
-  -- ^ The height of the ground at the last bhop, and its tick.
   , course :: Course
   , seed :: StdGen
   -- ^ For the next random course.
@@ -61,18 +58,11 @@ data Model = Model
   -- ^ How full its loading bar is, up to 1. It follows the work, which goes in leaps.
   , guide :: Maybe Guide
   -- ^ For the player who asks for the fastest way.
-  , try :: Try
-  , wrong :: Maybe Text
-  -- ^ What was the most off when the player last failed at a way.
-  , mine :: Log
-  -- ^ The run here.
-  , rival :: Maybe Ghost
-  -- ^ The best run on the map, to race.
   , room :: Maybe Room
   , lastScore :: Maybe Int
   -- ^ The checkpoints reached in the last infinite run, and the most in any.
   , bestScore :: Int
-  , problem :: Maybe MisoString
+  , problem :: Maybe Text
   -- ^ What the player should know about, like why the latest map didn't load.
   , canSave :: Bool
   -- ^ Whether the browser lets the game remember anything.
@@ -82,11 +72,22 @@ data Model = Model
   -- ^ What the next frames do instead of moving and drawing the game.
   }
 
+-- | What starts anew with each run, besides the player's 'Body'.
+data Attempt = Attempt
+  { mine :: Log
+  -- ^ What the player does.
+  , rival :: Maybe Ghost
+  -- ^ The best run on the map, to race.
+  , try :: Try
+  , wrong :: Maybe Text
+  -- ^ What was the most off when the player last failed at a way.
+  }
+
 -- | What the menu shows.
 data Page
   = Controls
   | -- | The maps, with the file name of the one whose details the player opened.
-    Maps (Maybe MisoString)
+    Maps (Maybe Text)
   | -- | The infinite mode, and procedural maps.
     Procedural
   | Multiplayer
@@ -125,16 +126,16 @@ data Guide = Guide
 
 -- | A room to play in with others.
 data Room = Room
-  { link :: MisoString
+  { link :: Text
   -- ^ Whoever has it can join.
   , copied :: Bool
-  , others :: Map MisoString Ghost
+  , others :: Map Text Ghost
   -- ^ By their ids.
   }
 
 -- | A map to choose.
 data GameMap = GameMap
-  { file :: MisoString
+  { file :: Text
   , about :: Level
   -- ^ With only its name, description and difficulty.
   , mapLevel :: ~Level
@@ -147,7 +148,7 @@ data GameMap = GameMap
 
 -- | Whether the menu shows them the same (levels can't be compared).
 instance Eq GameMap where
-  (==) = (==) `on` \g -> (g.file, g.about.levelName, g.about.description, g.about.difficulty, g.runs)
+  (==) = (==) `on` \g -> ((g.file, g.runs), (g.about.levelName, g.about.description, g.about.difficulty))
 
 -- | The tutorial first, then the easiest.
 mapsInOrder :: [GameMap] -> [GameMap]
@@ -158,8 +159,8 @@ initialModel phone options seed bestScore =
   stocked
     Model
       { playing = False
-      , prev = p0
-      , cur = p0
+      , me = bodyOf (newPlayer emptyLevel)
+      , run = Attempt{mine = Log (Start 0 (FromFile "") 0 0 mempty) mempty, rival = Nothing, try = noTry, wrong = Nothing}
       , simTick = 0
       , simClock = 0
       , pending = []
@@ -174,17 +175,12 @@ initialModel phone options seed bestScore =
       , maps = Map.empty
       , mapName = mempty
       , walked = 0
-      , bhop = Nothing
       , course = Course 0 emptyLevel [] (FromFile "")
       , seed
       , making = Nothing
       , next = []
       , loaded = 0
       , guide = Nothing
-      , try = noTry
-      , wrong = Nothing
-      , mine = Log (Start 0 (FromFile "") 0 0 mempty) mempty
-      , rival = Nothing
       , room = Nothing
       , lastScore = Nothing
       , bestScore
@@ -193,15 +189,13 @@ initialModel phone options seed bestScore =
       , sounds = []
       , planned = []
       }
-  where
-    p0 = newPlayer emptyLevel
 
 -- | The run that was just finished, with the date. It is the best to race unless the ghost was as fast. A ghost
 -- that never finishes, as the map or the rules have changed since, loses too.
 addRun :: Text -> Model -> Model
-addRun date m = m{maps = Map.adjust (\g -> g{runs = Run{seconds = runSeconds m.cur, date} : g.runs, best = if beaten then Just m.mine else g.best}) m.mapName m.maps}
+addRun date m = m{maps = Map.adjust (\g -> g{runs = Run{seconds = runSeconds m.me.now, date} : g.runs, best = if beaten then Just m.run.mine else g.best}) m.mapName m.maps}
   where
-    beaten = null [() | Just Ghost{now} <- [m.rival], isJust now.finishedAt, runSeconds now <= runSeconds m.cur]
+    beaten = null [() | Just ghost <- [m.run.rival], let there = ghost.body.now, isJust there.finishedAt, runSeconds there <= runSeconds m.me.now]
 
 addMap :: GameMap -> Model -> Model
 addMap g m = m{maps = Map.insert g.file g m.maps}
@@ -210,20 +204,20 @@ addMap g m = m{maps = Map.insert g.file g m.maps}
 -- who are faster than the game can make that start on the same one again.
 restart :: Model -> Model
 restart m
-  | isEndless m = (if startMade m then startInfinite else startOver) m{lastScore = Just m.cur.checkpoint}
+  | isEndless m = (if startMade m then startInfinite else startOver) m{lastScore = Just m.me.now.checkpoint}
   | otherwise = startOver m
 
 -- | Back to the start of the course. The clock, the look and what the player holds go on, but
 -- a GA key still held doesn't start one there.
 startOver :: Model -> Model
-startOver m = m{prev = p, cur = p, bhop = Nothing, try = noTry, wrong = Nothing, mine, rival = (\run -> ghostOf "Best run" (standing m.course.level run.start) run) <$> ((.best) =<< Map.lookup m.mapName m.maps)}
+startOver m = m{me = bodyOf (standing m.course.level mine.start), run = Attempt{mine, rival, try = noTry, wrong = Nothing}}
   where
-    p = standing m.course.level mine.start
-    mine = newLog m m.cur
+    mine = newLog m m.me.now
+    rival = (\best -> ghostOf "Best run" (standing m.course.level best.start) best) <$> ((.best) =<< Map.lookup m.mapName m.maps)
 
 -- | A run that starts now, from what the player does. A GA key that is still held doesn't start one there.
 newLog :: Model -> PlayerState -> Log
-newLog m p = Log Start{number = m.mine.start.number + 1, origin = m.course.origin, yaw = p.yaw, pitch = p.pitch, held = Set.delete GA p.held} mempty
+newLog m p = Log Start{number = m.run.mine.start.number + 1, origin = m.course.origin, yaw = p.yaw, pitch = p.pitch, held = Set.delete GA p.held} mempty
 
 -- | Changes the room, if there is one. At once, as it changes in every frame: a change left for later
 -- would keep the frame before it in memory.
@@ -235,24 +229,24 @@ isHere :: Model -> Ghost -> Bool
 isHere m g = picked m && g.heard.start.origin == m.course.origin
 
 moveGhosts :: Double -> Model -> Model
-moveGhosts elapsed m = inRoom (\r -> r{others = Map.Strict.map move r.others}) m{rival = race time m.course.level <$!> m.rival}
+moveGhosts elapsed m = inRoom (\r -> r{others = Map.Strict.map move r.others}) m{run = m.run{rival = race time m.course.level <$!> m.run.rival}}
   where
     -- That of the run's timer, between the last two ticks.
-    time = fromIntegral m.cur.ticks - (if m.prev.ticks < m.cur.ticks then 1 - sinceTick m else 0)
+    time = fromIntegral m.me.now.ticks - (if m.me.before.ticks < m.me.now.ticks then 1 - sinceTick m else 0)
     move g
       | not (isHere m g) = follow elapsed Nothing g
       -- One that is ahead in infinite mode waits until its part of the course is made.
-      | isEndless m, g.now.checkpoint + 4 >= length m.course.level.checkpoints = g
+      | isEndless m, g.body.now.checkpoint + 4 >= length m.course.level.checkpoints = g
       | otherwise = follow elapsed (Just m.course.level) g
 
 -- | Starts the course that someone else is on.
 goTo :: Origin -> Model -> Model
 goTo = \case
-  FromFile file -> playMap (ms file)
+  FromFile file -> playMap file
   Made recipe -> make recipe
 
 -- | Starts a map, by its file name, from its first checkpoint.
-playMap :: MisoString -> Model -> Model
+playMap :: Text -> Model -> Model
 playMap file m = maybe m (\g -> startOver (setLevel g.mapLevel m{mapName = file, problem = Nothing})) (Map.lookup file m.maps)
 
 -- | Starts making a map from the player's options. Once all of it is there, a click starts it.
@@ -295,23 +289,23 @@ picked :: Model -> Bool
 picked m = m.course.number > 0
 
 setLevel :: Level -> Model -> Model
-setLevel level m = setCourse (FromFile (fromMisoString m.mapName)) level [] m
+setLevel level m = setCourse (FromFile m.mapName) level [] m
 
 setCourse :: Origin -> Level -> [Route] -> Model -> Model
 setCourse origin level routes m = m{course = Course (m.course.number + 1) level routes origin}
 
 -- | Tells the player that a map didn't load, and why.
-mapProblem :: MisoString -> MisoString -> Model -> Model
+mapProblem :: Text -> Text -> Model -> Model
 mapProblem file why m = m{problem = Just ("The map didn't load: " <> file <> ": " <> why)}
 
 -- | Swaps in a new version of a map. If it is being played, the place in the run stays unless its checkpoint is gone.
 -- If it doesn't load, the course stays.
-changeMap :: MisoString -> Text -> Model -> Model
+changeMap :: Text -> Text -> Model -> Model
 changeMap file src m = case parseMap src of
-  Left err -> mapProblem file (ms err) m
+  Left err -> mapProblem file err m
   Right level
     | file /= m.mapName -> loaded
-    | m.cur.checkpoint < length level.checkpoints -> setLevel level loaded
+    | m.me.now.checkpoint < length level.checkpoints -> setLevel level loaded
     | otherwise -> restart (setLevel level loaded)
     where
       loaded = m{maps = Map.adjust (\g -> g{about = level, mapLevel = level}) file m.maps, problem = Nothing}
@@ -366,7 +360,7 @@ jobs m = (if m.playing then max 3 (min 7 (430 / m.fps.average)) else 20, awaited
     next = [Job now.plan (\made -> resting || playable made) | now <- m.next]
     resting = not (m.playing && isEndless m)
     -- The checkpoint of the player who is the furthest.
-    !furthest = foldl' max m.cur.checkpoint [g.now.checkpoint | Just r <- [m.room], g <- Map.elems r.others, isHere m g]
+    !furthest = foldl' max m.me.now.checkpoint [g.body.now.checkpoint | Just r <- [m.room], g <- Map.elems r.others, isHere m g]
 
 -- | A map to make, until this holds for what there is of it.
 data Job = Job {plan :: Recipe, done :: Making -> Bool}
@@ -374,14 +368,14 @@ data Job = Job {plan :: Recipe, done :: Making -> Bool}
 -- | A frame's work on the ways to the next checkpoint.
 seekWays :: Model -> Model
 seekWays m
-  | not (m.options.showWays && m.playing) || isJust m.cur.finishedAt = m{guide = Nothing}
+  | not (m.options.showWays && m.playing) || isJust m.me.now.finishedAt = m{guide = Nothing}
   | otherwise = case m.guide of
       Just g | g.place == place -> m{guide = Just g{ways = onward 6 g.ways}}
       -- A section of a procedural map is made around a way through it.
-      _elsewhere -> m{guide = Just Guide{place, ways = maybe (waysThrough level m.cur.checkpoint) (\r -> [[r]]) (m.course.routes !? m.cur.checkpoint), choice = 0}}
+      _elsewhere -> m{guide = Just Guide{place, ways = maybe (waysThrough level m.me.now.checkpoint) (\r -> [[r]]) (m.course.routes !? m.me.now.checkpoint), choice = 0}}
   where
     level = m.course.level
-    place = (m.course.number, m.cur.checkpoint)
+    place = (m.course.number, m.me.now.checkpoint)
     onward n = \case
       _ : later@(_ : _) | n > (0 :: Int) -> onward (n - 1) later
       ways -> ways
@@ -415,12 +409,13 @@ takeRaw t m r = case r.rawKind of
     RestartRun -> restart m
     SkipBack -> skip (-1)
     SkipForward -> skip 1
-    ShowWays -> m{options = m.options{showWays = not m.options.showWays}, wrong = Nothing}
-    NextWay -> m{guide = (\g -> g{choice = g.choice + 1}) <$> m.guide, wrong = Nothing}
+    ShowWays -> forget m{options = m.options{showWays = not m.options.showWays}}
+    NextWay -> forget m{guide = (\g -> g{choice = g.choice + 1}) <$> m.guide}
   Captured chord -> case m.page of
     Rebinding c -> m{page = Controls, options = m.options{bindings = bind c chord m.options.bindings}}
     _other -> m{page = Controls}
   where
+    forget m' = m'{run = m'.run{wrong = Nothing}}
     pend events = if m.playing then m{pending = m.pending ++ events} else m
     skip n = if isEndless m then m else pend [now (Skip n)]
     now = later 0
@@ -446,25 +441,25 @@ runTick :: Model -> Model
 runTick m =
   judge m now . afterTick m now $
     m
-      { prev = m.cur
-      , cur = next
+      { me
+      , run = m.run{mine}
       , simTick = m.simTick + 1
       , -- A toggled GA is let go when it ends, so that the next press starts another.
-        pending = [Event (tickEnd m) next.yaw next.pitch LetGoGa | m.options.toggleGa, isJust m.cur.ga, isNothing next.ga] <> later
+        pending = [Event (tickEnd m) next.yaw next.pitch LetGoGa | m.options.toggleGa, isJust m.me.now.ga, isNothing next.ga] <> later
       , walked
-      , mine
-      , bhop = if bhopped m.cur next then Just (next.pos.y, m.simTick) else m.bhop
-      , sounds = m.sounds <> soundsOf m.cur next <> steps
+      , sounds = m.sounds <> soundsOf m.me.now next <> steps
       }
   where
-    (now, later) = first (if m.options.toggleGa then toggled (Set.member GA m.cur.held) else id) (partition ((< tickEnd m) . (.evTime)) m.pending)
-    next = tickPlayer m.course.level now m.cur
+    (now, later) = first (if m.options.toggleGa then toggled (Set.member GA m.me.now.held) else id) (partition ((< tickEnd m) . (.evTime)) m.pending)
+    me = moveOn m.course.level now m.me
+    next = me.now
     (walked, steps) = walk m.walked next
     -- It starts again when the timer does. A death does that after the tick, a reset or a skip back to the start before it.
     mine
-      | m.cur.ticks == 0 || next.ticks /= 1 || isJust next.skippedFrom = record now m.mine
-      | next.deaths > m.cur.deaths = newLog m next
-      | otherwise = record [case e.evKind of { Skip _ -> e{evKind = Respawn}; _other -> e } | e <- now] (newLog m m.cur)
+      | isJust next.skippedFrom = record now m.run.mine
+      | next.ticks == 0 = newLog m next
+      | m.me.now.ticks == 0 || next.ticks /= 1 = record now m.run.mine
+      | otherwise = record [case e.evKind of { Skip _ -> e{evKind = Respawn}; _other -> e } | e <- now] (newLog m m.me.now)
 
 -- | With a toggled GA, a press lets go of it if it is on. That is only known in the press's own tick: GA can end just before.
 toggled :: Bool -> [Event] -> [Event]
@@ -479,29 +474,45 @@ toggled isOn = \case
 -- the tick, the tick's events, and the game after it.
 judge :: Model -> [Event] -> Model -> Model
 judge before now m
-  | failed before now m = m{try = noTry, wrong = (told =<< pickedWay =<< before.guide) <|> before.wrong}
-  | m.cur.checkpoint /= before.cur.checkpoint = m{try = noTry, wrong = Nothing}
-  | otherwise = m{try}
+  | failed before now m = ended ((told =<< pickedWay =<< before.guide) <|> before.run.wrong)
+  | m.me.now.checkpoint /= before.me.now.checkpoint = ended Nothing
+  | otherwise = m{run = m.run{try}}
   where
-    try = watch before.simTick now before.cur m.cur before.try
-    told (_, r) = mistake before.course.level before.cur.checkpoint r.way before.simTick try
+    ended wrong = m{run = m.run{try = noTry, wrong}}
+    try = watch before.simTick now before.me.now m.me.now before.run.try
+    told (_, r) = mistake before.course.level before.me.now.checkpoint r.way before.simTick try
 
 -- | Whether a tick put the player back at a checkpoint.
 failed :: Model -> [Event] -> Model -> Bool
-failed before now m = m.cur.deaths > before.cur.deaths || any ((== Respawn) . (.evKind)) now
+failed before now m = m.me.now.deaths > before.me.now.deaths || any ((== Respawn) . (.evKind)) now
 
 -- | In infinite mode a reset ends the run. Takes the game before the tick, the tick's events, and the game after it.
 afterTick :: Model -> [Event] -> Model -> Model
 afterTick before now m
   | not (isEndless m) = m
   | failed before now m = restart m
-  | otherwise = m{bestScore = max m.bestScore m.cur.checkpoint}
+  | otherwise = m{bestScore = max m.bestScore m.me.now.checkpoint}
 
 -- | Whether infinite mode is played.
 isEndless :: Model -> Bool
 isEndless m = case m.course.origin of
   Made recipe -> endless recipe
   FromFile _ -> False
+
+-- | A sound effect.
+data Sound
+  = -- | A step as if on clouds, with its volume.
+    Footstep Double
+  | -- | A slingshot or superjump, with its charge.
+    Launch Double
+  | -- | A landing jump.
+    Bhop
+  | -- | Picking up an orb.
+    OrbPickup
+  | CheckpointReached
+  | -- | Reaching the last checkpoint.
+    CourseFinished
+  | Death
 
 soundsOf :: PlayerState -> PlayerState -> [Sound]
 soundsOf before after

@@ -1,4 +1,4 @@
--- | Which keys do what.
+-- | Which keys do what, and what the player does with them.
 module Mparkour.Bindings where
 
 import Data.Text qualified as T
@@ -93,3 +93,19 @@ keyName key = fromMaybe key (asum (lookup key clicks : map (`T.stripPrefix` key)
   where
     clicks = [("Mouse1", "Left click"), ("Mouse2", "Middle click"), ("Mouse3", "Right click")]
     sided name = (\side -> T.take 1 side <> " " <> name) <$> T.stripPrefix name key
+
+-- * What the player does
+
+data RawKind
+  = -- | Looked somewhere else.
+    Looked
+  | -- | A command's binding or touch button went down or up.
+    Commanded Command Bool
+  | LockChanged Bool
+  | -- | The keys pressed for a new binding; none when cancelled with Escape.
+    Captured Chord
+  deriving stock (Eq, Show)
+
+-- | An input event: time (ms, the page's clock), what happened, and the look direction.
+data Raw = Raw {rawTime :: Double, rawKind :: RawKind, rawYaw :: Double, rawPitch :: Double}
+  deriving stock (Eq, Show)

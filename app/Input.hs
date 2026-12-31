@@ -1,6 +1,6 @@
 -- | Browser input as timestamped sim events (AGENTS.md section 11). Times come
 -- from @event.timeStamp@, not from when the game reads them.
-module Input (Input, Raw (..), RawKind (..), install, drain, currentLook, configure, captureKeys, requestLock) where
+module Input (Input, install, drain, currentLook, configure, captureKeys, requestLock) where
 
 import Data.Map qualified as Map
 import Data.Text qualified as T
@@ -9,20 +9,6 @@ import Miso.FFI (now)
 import Mparkour.Bindings
 import Mparkour.Sim (Action (..))
 import Web
-
-data RawKind
-  = -- | Looked somewhere else.
-    Looked
-  | -- | A command's binding or touch button went down or up.
-    Commanded Command Bool
-  | LockChanged Bool
-  | -- | The keys pressed after 'captureKeys'; none when cancelled with Escape.
-    Captured Chord
-  deriving stock (Eq, Show)
-
--- | An input event: time (ms, the page's clock), what happened, and the look direction.
-data Raw = Raw {rawTime :: Double, rawKind :: RawKind, rawYaw :: Double, rawPitch :: Double}
-  deriving stock (Eq, Show)
 
 -- | The browser's listeners put each event in here, with the pure functions below.
 newtype Input = Input (IORef Inputs)

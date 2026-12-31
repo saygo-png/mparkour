@@ -47,12 +47,15 @@ library
     Mparkour.Bindings
     Mparkour.Config
     Mparkour.Feedback
+    Mparkour.FrameStats
     Mparkour.Gate
     Mparkour.Geometry
     Mparkour.Ghosts
     Mparkour.Level
     Mparkour.MapFile
     Mparkour.Math
+    Mparkour.Model
+    Mparkour.Options
     Mparkour.Plan
     Mparkour.Player
     Mparkour.Prelude
@@ -85,9 +88,7 @@ executable mparkour
     RecordWildCards
 
   other-modules:
-    FrameStats
     Input
-    Model
     Net
     Render
     Shading
@@ -116,7 +117,10 @@ test-suite acceptance
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Acceptance.hs
-  other-modules: CourseRuns
+  other-modules:
+    CourseRuns
+    PlayTests
+
   -- Tasty runs the tests on every core. They make a lot of garbage: with room for it, the cores stop less often to
   -- collect it.
   ghc-options:

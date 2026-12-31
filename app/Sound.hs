@@ -1,26 +1,12 @@
--- | Sound effects with WebAudio, mostly from samples.
-module Sound (Sound (..), Audio, new, resume, play, setGa, setGlide, setVolume) where
+-- | Sound effects with WebAudio, mostly from samples, which README.md credits.
+module Sound (Audio, new, resume, play, setGa, setGlide, setVolume) where
 
 import Data.Fixed (mod')
 import Data.Map.Strict qualified as Map
 import Miso.FFI (addEventListener)
+import Mparkour.Model (Sound (..))
 import System.Random (randomRIO)
 import Web
-
--- | README.md credits the recordings.
-data Sound
-  = -- | A step as if on clouds, with its volume.
-    Footstep Double
-  | -- | A slingshot or superjump, with its charge.
-    Launch Double
-  | -- | A landing jump.
-    Bhop
-  | -- | Picking up an orb.
-    OrbPickup
-  | CheckpointReached
-  | -- | Reaching the last checkpoint.
-    CourseFinished
-  | Death
 
 -- | The sound system. Silent until the first 'resume' (browsers need a user gesture).
 newtype Audio = Audio (IORef (Maybe Synth))

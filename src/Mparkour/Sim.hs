@@ -109,9 +109,9 @@ tickPlayer level events start =
     -- 6, 9. Move and collide, and triggers.
     (moved, died) = moveAndCollide level accelerated
     -- 7. Landing jump.
-    landed = landingJump accelerated moved
+    landed = timers (landingJump accelerated moved)
    in
-    timers (if died then respawn level landed{deaths = landed.deaths + 1} else landed)
+    if died then respawn level landed{deaths = landed.deaths + 1} else landed
 
 applyEvent :: Level -> PlayerState -> Event -> PlayerState
 applyEvent level p0 e = case e.evKind of

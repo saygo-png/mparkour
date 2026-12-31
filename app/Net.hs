@@ -7,9 +7,9 @@ import Data.Sequence qualified as Seq
 import Data.Text qualified as T
 import Miso.DSL (asyncCallback, asyncCallback1, asyncCallback2)
 import Miso.JSON (decode, encode)
-import Model
 import Mparkour.Ghosts
-import Storage (Options (..), maxNameLength)
+import Mparkour.Model
+import Mparkour.Options
 import Web
 
 -- | What everyone in the room has been sent of the run here. Nothing if someone hasn't been sent anything.
@@ -53,9 +53,9 @@ tell sent m = when (isJust m.room) $ do
       needsState = maybe True (\b -> b.name /= name || ticks - b.stateAt >= ticksPerState) known
   when (needsState || length new >= ticksPerMessage) $ do
     writeIORef sent $! Just $! Progress{name, number, ticks, stateAt = if needsState then ticks else maybe 0 (.stateAt) known}
-    jsg "window" >>= \w -> call_ w "tellRoom" [encode ((name, show (run.start, m.cur) <$ guard needsState, map tickToText (toList new)) :: Message)]
+    jsg "window" >>= \w -> call_ w "tellRoom" [encode ((name, show (run.start, m.me.now) <$ guard needsState, map tickToText (toList new)) :: Message)]
   where
-    run = m.mine
+    run = m.run.mine
     name = m.options.playerName
     number = run.start.number
     ticks = length run.inputs
