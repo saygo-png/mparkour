@@ -216,7 +216,7 @@ restart m
 -- | Back to the start of the course. The clock, the look and what the player holds go on, but
 -- a GA key still held doesn't start one there.
 startOver :: Model -> Model
-startOver m = m{prev = p, cur = p, bhop = Nothing, try = noTry, wrong = Nothing, mine, rival = (\run -> hear "Best run" (Just run.start) run.inputs Nothing) =<< (.best) =<< Map.lookup m.mapName m.maps}
+startOver m = m{prev = p, cur = p, bhop = Nothing, try = noTry, wrong = Nothing, mine, rival = (\run -> ghostOf "Best run" (standing m.course.level run.start) run) <$> ((.best) =<< Map.lookup m.mapName m.maps)}
   where
     p = standing m.course.level mine.start
     mine = newLog m m.cur

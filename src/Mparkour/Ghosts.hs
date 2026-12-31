@@ -59,6 +59,8 @@ record events r = foldr seq r{inputs = r.inputs |> needed} needed
 data Ghost = Ghost
   { name :: Text
   , heard :: Log
+  , from :: PlayerState
+  -- ^ The player before the inputs that were heard.
   , played :: Int
   , before :: PlayerState
   , now :: PlayerState
@@ -69,19 +71,27 @@ data Ghost = Ghost
   -- ^ The height of the ground at the last bhop, and its tick.
   }
 
--- | A ghost after hearing the start of a run and its inputs so far, or without a start only new inputs.
-hear :: Text -> Maybe Start -> Seq [Event] -> Maybe Ghost -> Maybe Ghost
-hear name start inputs old = case (start, old) of
-  (Nothing, Just g) -> Just g{heard = g.heard{inputs = g.heard.inputs <> inputs}}
-  (Just s, Just g) | s == g.heard.start -> Just g{name, heard = g.heard{inputs}}
-  (Just s, _) -> Just Ghost{name, heard = Log s inputs, played = 0, before = nowhere, now = nowhere, time = 0, bhop = Nothing}
-  (Nothing, Nothing) -> Nothing
+-- | A ghost that plays the inputs of a run from a state on.
+ghostOf :: Text -> PlayerState -> Log -> Ghost
+ghostOf name from heard = Ghost{name, heard, from, played = 0, before = from, now = from, time = 0, bhop = Nothing}
+
+-- | Back to where it began.
+rewound :: Ghost -> Ghost
+rewound g = ghostOf g.name g.from g.heard
+
+-- | A ghost after hearing new inputs, and sometimes also the start of the run and the player's state after those
+-- inputs. A ghost that already plays the run needs only the inputs. Any other goes on from the state.
+hear :: Text -> Maybe (Start, PlayerState) -> Seq [Event] -> Maybe Ghost -> Maybe Ghost
+hear name latest inputs old = case (latest, old) of
+  (Just (start, p), _) | not (any (plays start) old) -> Just (ghostOf name p (Log start mempty))
+  (_, Just g) -> Just g{name, heard = g.heard{inputs = g.heard.inputs <> inputs}}
+  (_, Nothing) -> Nothing
   where
-    nowhere = newPlayer emptyLevel
+    plays start g = g.played > 0 && g.heard.start == start
 
 -- | Moves a ghost on by some ms, on the level that is played here if it is the ghost's too.
 follow :: Double -> Maybe Level -> Ghost -> Ghost
-follow _ Nothing g = g{played = 0, time = 0, bhop = Nothing}
+follow _ Nothing g = rewound g
 follow ms (Just level) g = playOn level (ceiling time - g.played) (const True) g{time}
   where
     known = fromIntegral (length g.heard.inputs)
@@ -95,15 +105,14 @@ follow ms (Just level) g = playOn level (ceiling time - g.played) (const True) g
 race :: Double -> Level -> Ghost -> Ghost
 race at level g = there{time = fromIntegral there.played - 1 + clamp01 (at - fromIntegral there.before.ticks)}
   where
-    there = playOn level 30 ((< at) . fromIntegral . (.ticks)) (if fromIntegral g.before.ticks > at then g{played = 0, bhop = Nothing} else g)
+    there = playOn level 30 ((< at) . fromIntegral . (.ticks)) (if fromIntegral g.before.ticks > at then rewound g else g)
 
 -- | Plays at most so many ticks more, while this holds for the player.
 playOn :: Level -> Int -> (PlayerState -> Bool) -> Ghost -> Ghost
-playOn level most goesOn g = foldl' tick g{before, now} (Seq.take most (Seq.drop g.played g.heard.inputs))
+playOn level most goesOn ghost = foldl' tick ghost (Seq.take most (Seq.drop ghost.played ghost.heard.inputs))
   where
-    (before, now) = if g.played == 0 then (standing level g.heard.start, before) else (g.before, g.now)
-    tick g' events
-      | goesOn g'.now = g'{before = g'.now, now = next, played = g'.played + 1, bhop = if bhopped g'.now next then Just (next.pos.y, g'.played) else g'.bhop}
-      | otherwise = g'
+    tick g events
+      | goesOn g.now = g{before = g.now, now = next, played = g.played + 1, bhop = if bhopped g.now next then Just (next.pos.y, g.played) else g.bhop}
+      | otherwise = g
       where
-        next = tickPlayer level events g'.now
+        next = tickPlayer level events g.now
