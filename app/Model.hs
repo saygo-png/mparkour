@@ -145,10 +145,6 @@ data GameMap = GameMap
   -- ^ The best of those whose inputs are known. Lazy, as only a map that is played needs it.
   }
 
--- | A completed run: how long it took, and when it was finished ("" if that wasn't saved).
-data Run = Run {seconds :: Double, date :: Text}
-  deriving stock (Eq, Show, Read)
-
 -- | Whether the menu shows them the same (levels can't be compared).
 instance Eq GameMap where
   (==) = (==) `on` \g -> (g.file, g.about.levelName, g.about.description, g.about.difficulty, g.runs)
