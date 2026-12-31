@@ -489,7 +489,7 @@ Still open:
 - Dissolves: orbs, crystals and checkpoints fade out while they grow when they go, and shrink into place when
   they come (0.45 s, crystals 0.35 s, checkpoints 0.3 s). A reached checkpoint sends two waves of
   light out over the ground, a green one and a gray one, 0.6 s in all. Its green turns gray as the
-  first passes. Only the look takes time: the rules change at once.
+  first passes. Only the look takes time: the rules change at once. Kill zones stay visible through what fades. [USER]
 - Bhop: a green leaf on the wand shows that a bhop is stored. It grows from root to tip when one is
   stored, leans and swings as the player flies, and falls off when the bhop is used (also by a jump from the
   ground). A landing jump sends a wave of the same green out over the ground from under the player's feet, which

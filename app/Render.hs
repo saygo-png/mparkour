@@ -321,7 +321,7 @@ checkpointLooks paints number c =
     circle = part paints.circle [] 0.03 1
     wall = part paints.wall ["alphaMap" := paints.wallFade] 0.245 0.49
     part geometry fields height tall role opacity ahead =
-      (plain role geometry (c.cpCentre + height *^ up) (V3 c.cpRadius tall c.cpRadius) (\f -> ahead (number - f.player.checkpoint))){fields = ("depthWrite" := False) : fields, opacity, spread = 0, rate = checkpointSpeed}
+      (plain role geometry (c.cpCentre + height *^ up) (V3 c.cpRadius tall c.cpRadius) (\f -> ahead (number - f.player.checkpoint))){fields, opacity, spread = 0, rate = checkpointSpeed}
     -- Players have to know where to land. It shows only where something is in front of it (GreaterDepth). It is blended, but
     -- drawn with what is solid (CustomBlending) and after it, so that the wand can be drawn over it.
     throughWalls l = l{fields = ["depthFunc" := (6 :: Int), "transparent" := False, "blending" := (5 :: Int)] ++ l.fields, order = 1}
@@ -378,6 +378,8 @@ showDissolve :: Dissolve -> IO ()
 showDissolve Dissolve{mesh, look = l, presence = Presence{here, leaving, spin}} = do
   place mesh (still{at = l.middle, turn = spin, size = (1 + l.spread * (1 - here * here)) *^ l.size} <$ guard (here > 0))
   setOpacity mesh shown
+  -- Only what is solid hides what is behind it and drawn later, such as kill zones.
+  setDepthWrite mesh (shown >= 1)
   -- The second pass makes three.js look up the shader again, twice a frame. What is
   -- solid doesn't need it, nor what doesn't fly: it is flat or has no depth.
   setSinglePass mesh (shown >= 1 || l.spread == 0)
