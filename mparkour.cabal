@@ -52,6 +52,7 @@ library
     Mparkour.Geometry
     Mparkour.Ghosts
     Mparkour.Level
+    Mparkour.MapExport
     Mparkour.MapFile
     Mparkour.Math
     Mparkour.Model

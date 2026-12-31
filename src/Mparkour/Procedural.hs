@@ -28,7 +28,8 @@ data Making = Making
 buildMap :: Recipe -> [Int] -> [Making]
 buildMap recipe known = scanl' (\m -> maybe m{steps = m.steps + 1} (`add` m)) opening (sectionsOf recipe known)
   where
-    opening = Making{plan = recipe, soFar = begun (startOf (siteAt recipe [] 1)) emptyLevel{levelName = "Procedural map"}, made = [], tries = known, steps = 0}
+    opening = Making{plan = recipe, soFar = begun (startOf (siteAt recipe [] 1)) named, made = [], tries = known, steps = 0}
+    named = emptyLevel{levelName = "Procedural map " <> show recipe.mapNumber}
     add (try, s) m = m{soFar = extended (s.platform ++ s.blocks) s.red s.crystal s.orbs s.to m.soFar, made = s : m.made, tries, steps = 0}
       where
         tries = m.tries <> [try | length m.made >= length m.tries]

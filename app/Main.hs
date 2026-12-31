@@ -19,11 +19,12 @@ import Mparkour.FrameStats (FrameStats (drawMs))
 import Mparkour.Ghosts (Origin (..), Run (..), bodyOf, logFromText)
 import Mparkour.Ghosts qualified as Ghosts (Body (..), Ghost (..))
 import Mparkour.Level hiding (OrbKind (..))
+import Mparkour.MapExport (exportMap)
 import Mparkour.MapFile (parseAbout, parseMap)
 import Mparkour.Model hiding (jobs)
 import Mparkour.Model qualified as Model
 import Mparkour.Options
-import Mparkour.Procedural (Making (..), buildMap)
+import Mparkour.Procedural (Making (..), Recipe (mapNumber), buildMap)
 import Mparkour.Scheme (colourOf, toHex)
 import Mparkour.Sim
 import Net qualified
@@ -107,6 +108,9 @@ update devices name pick = \case
     let copying = await =<< call (jsg "navigator" ! ("clipboard" :: MisoString)) "writeText" [link]
     -- 'await' is lazy.
     (Heard (inRoom (\r -> r{copied = True})) <$ (evaluateWHNF =<< copying)) `orElse` pure Tell
+  Export -> do
+    m <- (.now) <$> getContext
+    sync_ (download ("procedural-" <> ms m.options.recipe.mapNumber <> ".map") (ms (exportMap m.course.level m.course.stages)))
   Changed t raws f -> modifyContext (\w -> w{now = respond t raws f w.now}) >> sync (pure Tell)
   where
     refresh w = do
@@ -292,7 +296,7 @@ overview :: Double -> Level -> Render.Frame
 overview seconds level = (seenBy options course (bodyOf (newPlayer level)) 1){Render.eye, Render.view = look (yawTo d) (asin d.y), Render.target = Nothing}
   where
     options = (defaultOptions False){fov = 73, rain = False}
-    course = Course{number = 1, level, routes = [], origin = FromFile "", tries = []}
+    course = Course{number = 1, level, stages = [], origin = FromFile "", tries = []}
     eye = to + rotate (axisAngle up (0.15 * sin (0.4 * seconds))) (from - to)
     d = normalize (to - eye)
     (from, to) = fromMaybe (start + 1.6 *^ up, start + 20 *^ along + up) (find clear [beside (-1), beside 1])

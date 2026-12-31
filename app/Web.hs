@@ -93,6 +93,16 @@ background act = void (forkIO (act `orElse` pass))
 forget :: JSVal -> IO ()
 forget p = background (void (await p))
 
+-- | Has the browser save a text as a file with a name.
+download :: MisoString -> MisoString -> IO ()
+download name content = do
+  file <- newJS "Blob" [[content]]
+  url <- call (jsg "URL") "createObjectURL" [file]
+  link <- call (jsg "document") "createElement" ["a" :: MisoString]
+  setField link "href" url
+  setField link "download" name
+  call_ link "click" ()
+
 -- | A three.js texture drawn once on a 2D canvas.
 canvasTexture :: Int -> Int -> Canvas () -> IO Three.Texture
 canvasTexture w h draw = do

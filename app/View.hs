@@ -57,6 +57,8 @@ data Msg
   | -- | A new room, or none.
     EnterRoom Bool
   | CopyLink MisoString
+  | -- | Saves the procedural map being played as a file for TrenchBroom.
+    Export
   | -- | A change at a time, after the input until then.
     Changed Double [Raw] (Model -> Model)
 
@@ -256,7 +258,12 @@ procedural pane =
             about = "Random sections that get harder and never end. One reset ends the run."
          in div_ [] [row "Infinite mode" [button "" start "Play", span_ [] [text ("Best " <> ms best)]], line about]
     , pane "recipe" (.options.recipe) recipeRows
-    , row "" [button "" (Change (\m -> make m.options.recipe [] m)) "Play"]
+    , pane "make" isRecipesMap $ \there ->
+        row
+          ""
+          [ button "" (Change (\m -> make m.options.recipe [] m)) "Play"
+          , if there then button "" Export "Export to TrenchBroom" else text "Play it to export it to TrenchBroom."
+          ]
     ]
 
 recipeRows :: Recipe -> View c () m Msg

@@ -52,6 +52,10 @@ To add a section, press `+` under the list of layers, and move the new layer to 
 arrows. It is now the active layer, where new and pasted objects go. A duplicated object
 (`Ctrl+D`) stays in the layer of the original.
 
+**Starting from a procedural map.** Play one in the game, then click *Export to TrenchBroom* on the *Procedural* page
+and put the file in `web/maps/`. The ground's layer is locked. TrenchBroom notes that brushes have non-integer
+vertices, as most of them are turned; that is fine.
+
 **Entities.** Checkpoints and orbs are brushes, so what you see in the
 editor is their real size: the game takes their place and size from the box
 around the brush. A cylinder looks most like them (copy one from

@@ -446,10 +446,22 @@ async function* course(browser, url, errors) {
   yield [await runRemembered(page), "the map selection shows the finished run"];
 }
 
+/* Pauses, and saves the procedural map being played; true if the file has its four sections. */
+async function mapExported(page) {
+  await page.evaluate(() => document.exitPointerLock());
+  await menuShown(page, true);
+  await page.click("button:text-is('Procedural')");
+  await page.clock.runFor(100);
+  const [file] = await Promise.all([page.waitForEvent("download"), page.click("button:text-is('Export to TrenchBroom')")]);
+  const map = await readFile(await file.path(), "utf8");
+  return file.suggestedFilename() === "procedural-1.map" && map.match(/"classname" "checkpoint"/g)?.length === 4;
+}
+
 async function* procedural(browser, url, errors) {
   const page = await openGame(browser, url, errors, true);
   await pauseClock(page);
   yield [await proceduralMap(page), "a procedural map starts once it is loaded, knows its ways, and a reset keeps it"];
+  yield [await mapExported(page), "a procedural map can be saved for TrenchBroom"];
 }
 
 async function* infinite(browser, url, errors) {
