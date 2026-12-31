@@ -470,6 +470,12 @@ gaTests =
           gas orbs = length [() | (a, b) <- steps (run level{orbs} inputs 3), not (flying a), flying b]
       assertEqual "one GA without a refresh" 1 (gas [])
       assertEqual "a second GA after a refresh" 2 (gas [orb Refresh 1.5 (V3 0 4 (-9))])
+  , testCase "an_orb_picked_up_in_ga_resets_the_cooldown" $ do
+      let level = (safeScene [] [V3 0 4 (-12), V3 0 4 (-30)]){orbs = [orb Refresh 1 (V3 0 1.5 (-4))]}
+          states = run level [lookAt 0 0 8 (Press GA), lookAt 500 0 60 (Press Jump), lookAt 700 0 (-5) Look] 1.5
+          launched = dropWhile (\p -> p.boost <= 0) states
+      assertBool "picked up in GA" (any (\p -> flying p && not (null p.collected)) (takeWhile (\p -> p.boost <= 0) states))
+      assertBool "the next GA starts in the sling" (any flying launched)
   ]
 
 crouchTests :: [TestTree]

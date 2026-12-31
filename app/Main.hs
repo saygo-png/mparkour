@@ -301,9 +301,9 @@ overview seconds file level = (frame m){Render.eye, Render.view = look (yawTo d)
 -- | The game. It opens on the menu, or on the map that the link names.
 play :: Maybe MisoString -> IO ()
 play linked = do
-  input <- Input.install
   audio <- Sound.new
   phone <- flip get "matches" =<< call (jsg "window") "matchMedia" ["(pointer: coarse)" :: MisoString]
+  input <- Input.install phone
   options <- Storage.loadOptions (Storage.defaultOptions phone)
   applyOptions input options
   bestScore <- fromMaybe 0 <$> Storage.load "best.infinite"

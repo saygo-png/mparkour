@@ -3,6 +3,7 @@
 module Model where
 
 import Control.Monad ((<$!>))
+import Data.Bifunctor (first)
 import Data.Function (on)
 import Data.Map (Map)
 import Data.Map qualified as Map
@@ -380,7 +381,7 @@ data Job = Job {plan :: Recipe, done :: Making -> Bool}
 -- | A frame's work on the ways to the next checkpoint.
 seekWays :: Model -> Model
 seekWays m
-  | not (m.options.showWays && m.playing) = m{guide = Nothing}
+  | not (m.options.showWays && m.playing) || isJust m.cur.finishedAt = m{guide = Nothing}
   | otherwise = case m.guide of
       Just g | g.place == place -> m{guide = Just g{ways = onward 6 g.ways}}
       -- A section of a procedural map is made around a way through it.
@@ -410,8 +411,10 @@ takeRaw t m r = case r.rawKind of
   _ | isJust m.making -> m
   Looked -> pend [now Look]
   Commanded c pressed -> case c of
-    -- With a toggled GA, the next press lets go of it instead.
-    Act GA | m.options.toggleGa -> pend [now (if Set.member GA m.cur.held then LetGoGa else Press GA) | pressed]
+    -- See 'toggled'.
+    Act GA | m.options.toggleGa -> pend [now (Press GA) | pressed]
+    -- A jump that is held from now on isn't ended by a tap from just before.
+    Act Jump | pressed, m' <- pend [now (Press Jump)] -> m'{pending = filter (\e -> e.evKind /= Release Jump || e.evTime <= (now Look).evTime) m'.pending}
     Act a -> pend [now ((if pressed then Press else Release) a)]
     _ | not pressed -> m
     TapJump -> pend [now (Press Jump), later tickMs (Release Jump)]
@@ -461,7 +464,7 @@ runTick m =
       , sounds = m.sounds <> soundsOf m.cur next <> steps
       }
   where
-    (now, later) = partition ((< tickEnd m) . (.evTime)) m.pending
+    (now, later) = first (if m.options.toggleGa then toggled (Set.member GA m.cur.held) else id) (partition ((< tickEnd m) . (.evTime)) m.pending)
     next = tickPlayer m.course.level now m.cur
     (walked, steps) = walk m.walked next
     -- It starts again when the timer does. A death does that after the tick, a reset or a skip back to the start before it.
@@ -469,6 +472,15 @@ runTick m =
       | m.cur.ticks == 0 || next.ticks /= 1 || isJust next.skippedFrom = record now m.mine
       | next.deaths > m.cur.deaths = newLog m next
       | otherwise = record [case e.evKind of { Skip _ -> e{evKind = Respawn}; _other -> e } | e <- now] (newLog m m.cur)
+
+-- | With a toggled GA, a press lets go of it if it is on. That is only known in the press's own tick: GA can end just before.
+toggled :: Bool -> [Event] -> [Event]
+toggled on = \case
+  [] -> []
+  e : later -> case e.evKind of
+    Press GA | on -> e{evKind = LetGoGa} : toggled False later
+    Press GA -> e : toggled True later
+    kind -> e : toggled (on && kind `notElem` [LetGoGa, Release GA, Respawn]) later
 
 -- | Follows the player's try, and once it fails, says what was the most off about it. Takes the game before
 -- the tick, the tick's events, and the game after it.
