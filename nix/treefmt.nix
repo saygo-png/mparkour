@@ -30,7 +30,10 @@
 
     trim-newlines = {
       # Built with the project's GHC, so it doesn't fetch a second compiler.
-      command = lib.getExe (pkgs.writers.writeHaskellBin "trim-newlines" {ghc = pkgs.haskell.packages.ghc912.ghc;} (builtins.readFile ./trim-newlines.hs));
+      command = lib.getExe (pkgs.writers.writeHaskellBin "trim-newlines" {
+        ghc = pkgs.haskell.packages.ghc912.ghc;
+        libraries = p: [p.relude];
+      } (builtins.readFile ./trim-newlines.hs));
       includes = ["*"];
       # Not text: a trailing newline byte there is data.
       excludes = ["*.wav" "*.mp3"];

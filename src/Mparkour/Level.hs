@@ -1,6 +1,7 @@
 -- | What a level is made of (AGENTS.md section 10).
 module Mparkour.Level (module Mparkour.Level, module Mparkour.Geometry) where
 
+import Data.Text qualified as T
 import Mparkour.Geometry
 import Mparkour.Prelude
 
@@ -31,7 +32,7 @@ data Checkpoint = Checkpoint
   , cpRadius :: Double
   , cpGa :: GaLimit
   -- ^ For the section to the next checkpoint.
-  , cpHint :: String
+  , cpHint :: Text
   }
 
 data GaLimit = Uses Int | Unlimited
@@ -58,8 +59,8 @@ data Orb = Orb
   }
 
 data Level = Level
-  { levelName :: String
-  , description :: String
+  { levelName :: Text
+  , description :: Text
   , difficulty :: Maybe Difficulty
   , solids :: [Solid]
   , crystals :: [Crystal]
@@ -86,5 +87,5 @@ data Difficulty
   deriving stock (Show, Eq, Ord, Bounded, Ix)
 
 -- | In words, like "Low Intermediate".
-difficultyName :: Difficulty -> String
-difficultyName = drop 1 . concatMap (\c -> [' ' | isUpper c] <> [c]) . show
+difficultyName :: Difficulty -> Text
+difficultyName = T.drop 1 . T.concatMap (\c -> memptyIfFalse (isUpper c) " " <> one c) . show

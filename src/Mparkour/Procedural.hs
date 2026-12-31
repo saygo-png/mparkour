@@ -2,8 +2,6 @@
 -- before ("Mparkour.Section").
 module Mparkour.Procedural (module Mparkour.Recipe, module Mparkour.Procedural, Trick (..), Opening (..), Exit (..), Stage (..)) where
 
-import Control.Monad.State.Strict (evalStateT)
-import Data.List (scanl')
 import Mparkour.Level
 import Mparkour.Prelude
 import Mparkour.Recipe
@@ -75,7 +73,7 @@ sectionsOf recipe = go (mkStdGen recipe.mapNumber) [] 1
         (now, later) = splitGen gen
         site = siteAt recipe before n
         -- Those come first that are the least like the sections before.
-        tricks = sortOn (likeness before) (map snd (sortOn fst (zip (randoms later :: [Double]) (tricksAt site))))
+        tricks = sortOn (likeness before) (map snd (sortWith fst (zip (randoms later :: [Double]) (tricksAt site))))
         -- Each round tries all tricks. Some recipes leave little that works, so then more time for a launch is fine.
         tries turn gen' = zipWith (evalStateT . sectionAt site{eased = 1.1 ^ (turn `div` 4 :: Int)}) (concatMap (replicate patient) tricks) (splits gen')
 

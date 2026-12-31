@@ -3,10 +3,11 @@ module Main (main) where
 
 import CourseRuns (sectionRuns)
 import Data.Ix (range)
-import Data.List (group, isInfixOf, nub)
-import Data.Maybe (fromJust)
+import Data.List (isSuffixOf)
+import Data.List.NonEmpty qualified as NonEmpty
 import Data.Sequence qualified as Seq
 import Data.Set qualified as Set
+import Data.Text qualified as T
 import Mparkour.Bindings
 import Mparkour.Feedback
 import Mparkour.Ghosts
@@ -41,7 +42,7 @@ main = do
       , testGroup "game maps load" [testCase path (void (loadMap path)) | path <- gameMaps]
       , testGroup "map files" mapTests
       , testGroup "bindings" bindingTests
-      , testGroup "colorschemes" [testCase name (length s @?= length roles) | (name, s) <- builtIn]
+      , testGroup "colorschemes" [testCase (toString name) (length s @?= length roles) | (name, s) <- builtIn]
       , testGroup "geometry" (geometryTests course)
       , testGroup "ground and air" groundTests
       , testGroup "GA" gaTests
@@ -57,13 +58,13 @@ main = do
       ]
 
 loadMap :: FilePath -> IO Level
-loadMap path = either (assertFailure . ((path <> ": ") <>)) pure . parseMap =<< readFile path
+loadMap path = either (assertFailure . ((path <> ": ") <>) . toString) pure . parseMap . decodeUtf8 =<< readFileBS path
 
 -- | A recorded run from a checkpoint reaches the next one without dying.
 sectionClears :: Level -> Int -> [Event] -> Assertion
-sectionClears course i events = assertBool "reached the next checkpoint" (any (\p -> p.checkpoint == i + 1 && p.deaths == 0) states)
+sectionClears course i events = assertBool "reached the next checkpoint" (any clears (course.checkpoints !? i))
   where
-    states = runFrom course (newPlayer course){checkpoint = i, pos = (course.checkpoints !! i).cpCentre} events 8
+    clears from = any (\p -> p.checkpoint == i + 1 && p.deaths == 0) (runFrom course (newPlayer course){checkpoint = i, pos = from.cpCentre} events 8)
 
 -- * Scenes and scripts
 
@@ -100,7 +101,7 @@ ramp middle half = brush middle half [normalize (V3 0 half.z (-half.y))]
 
 -- | A box around a centre, cut through it by planes that face these ways.
 brush :: Vec -> Vec -> [Vec] -> Poly
-brush middle half cuts = fromJust (brushPoly ([Plane n (dot n middle + dot (abs n) half) | n <- sides <> map negate sides] <> [Plane n (dot n middle) | n <- cuts]))
+brush middle half cuts = fromMaybe (error "the planes leave nothing") (brushPoly ([Plane n (dot n middle + dot (abs n) half) | n <- sides <> map negate sides] <> [Plane n (dot n middle) | n <- cuts]))
   where
     sides = [V3 1 0 0, up, V3 0 0 1]
 
@@ -118,6 +119,18 @@ run level = runFrom level (newPlayer level)
 
 runFrom :: Level -> PlayerState -> [Event] -> Double -> [PlayerState]
 runFrom level p events seconds = runLog level p events (round (seconds * simRate))
+
+-- | How a run ends.
+atEnd :: [PlayerState] -> PlayerState
+atEnd = lastOr (newPlayer emptyLevel)
+
+-- | How a run is after some seconds.
+atTime :: Double -> [PlayerState] -> PlayerState
+atTime seconds = atEnd . take (1 + round (seconds * simRate))
+
+highest, lowest :: [Double] -> Double
+highest = foldl' max (-(1 / 0))
+lowest = foldl' min (1 / 0)
 
 placed :: Level -> Vec -> PlayerState
 placed level pos = (newPlayer level){pos}
@@ -145,7 +158,8 @@ check what ok x = assertBool (what <> ", not " <> show x) (ok x)
 mapTests :: [TestTree]
 mapTests =
   [ testCase "difficulty" $ do
-      let rated d = either (const "error") (maybe "none" difficultyName . (.difficulty)) (parseMap (testMap ["\"difficulty\" " <> show d] []))
+      let rated :: Text -> Text
+          rated d = either (const "error") (maybe "none" difficultyName . (.difficulty)) (parseMap (testMap ["\"difficulty\" " <> show d] []))
       map rated ["", "low intermediate", "Super Expert", "Eazy"] @?= ["none", "Low Intermediate", "Super Expert", "error"]
   , testCase "brush_planes_make_the_box" $ do
       level <- parsed (testMap [defaultBrush "mparkour/ground"] [])
@@ -185,30 +199,30 @@ mapTests =
       level <- parsed (testMap [] [layer "3" "2" [], named "3", layer "4" "5" [], layer "2" "1" [], named "2"])
       map (.cpHint) level.checkpoints @?= ["", "2", "3"]
   , testCase "valve_220_faces" $ do
-      let valve = map (\l -> if take 1 l == "(" then unwords (take 16 (words l)) <> " [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1" else l) (lines (defaultBrush "mparkour/ground"))
+      let valve = map (\l -> if "(" `T.isPrefixOf` l then unwords (take 16 (words l)) <> " [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1" else l) (lines (defaultBrush "mparkour/ground"))
       level <- parsed (testMap [unlines valve] [])
       assertEqual "one solid" 1 (length level.solids)
   , testCase "map_errors_say_where" $ do
       let fails what src want = case parseMap src of
-            Left err -> assertBool (what <> ": " <> err) (want `isInfixOf` err)
+            Left err -> assertBool (what <> ": " <> toString err) (want `T.isInfixOf` err)
             Right _ -> assertFailure (what <> " was accepted")
       let checkpointIn inLayer = entity ([("classname", "checkpoint")] <> inLayer) [defaultBrush "x"]
           crystalIn inLayer = entity ([("classname", "crystal"), ("origin", "0 0 0")] <> inLayer) []
-          first = [("_tb_layer", "1")]
+          inFirst = [("_tb_layer", "1")]
       fails "a checkpoint in the default layer" (testMap [] [checkpointIn []]) "must be in a layer of its own"
-      fails "two checkpoints in a layer" (testMap [] [checkpointIn first]) "line 28: the checkpoint on line 14 is in the same layer"
+      fails "two checkpoints in a layer" (testMap [] [checkpointIn inFirst]) "line 28: the checkpoint on line 14 is in the same layer"
       fails "a checkpoint without a brush" (testMap [] [layer "2" "1" [], entity [("classname", "checkpoint"), ("_tb_layer", "2")] []]) "needs a brush"
       fails "an unknown entity" (testMap [] [entity [("classname", "monster_ogre"), ("origin", "0 0 0")] []]) "monster_ogre"
       fails "a crystal in the default layer" (testMap [] [crystalIn []]) "must be in a layer with a checkpoint"
       fails "a crystal in a layer without a checkpoint" (testMap [] [layer "2" "1" [], crystalIn [("_tb_layer", "2")]]) "must be in a layer with a checkpoint"
-      fails "two crystals at once" (testMap [] [crystalIn first, crystalIn first]) "only one can be active"
+      fails "two crystals at once" (testMap [] [crystalIn inFirst, crystalIn inFirst]) "only one can be active"
       fails "a required orb in the last section" (testMap [] [entity [("classname", "orb_required"), ("_tb_layer", "1")] [defaultBrush "x"]]) "no checkpoint for it to open"
       fails "an open brush" (testMap [unlines (take 4 (lines (defaultBrush "x"))) <> "}"] []) "line 5"
       fails "a missing brace" "{\n\"classname\" \"worldspawn\"\n" "doesn't end"
   ]
 
 -- | A box between two corners, in map units, as TrenchBroom writes it.
-boxBrush :: String -> (Int, Int, Int) -> (Int, Int, Int) -> String
+boxBrush :: Text -> (Int, Int, Int) -> (Int, Int, Int) -> Text
 boxBrush tex (x0, y0, z0) (x1, y1, z1) =
   unlines
     ( ["{"]
@@ -228,24 +242,24 @@ boxBrush tex (x0, y0, z0) (x1, y1, z1) =
     p (x, y, z) = " " <> unwords (map show [x, y, z]) <> " "
 
 -- | A map with one checkpoint, more in its worldspawn, and more entities.
-testMap :: [String] -> [String] -> String
+testMap :: [Text] -> [Text] -> Text
 testMap world more =
   unlines (["// Game: mparkour", "{", "\"classname\" \"worldspawn\"", "\"name\" \"Test\""] ++ world ++ ["}", layer "1" "0" [], start] ++ more)
   where
     start = entity [("classname", "checkpoint"), ("_tb_layer", "1")] [boxBrush "mparkour/checkpoint" (-32, -32, 0) (32, 32, 8)]
 
 -- | A layer with an id, a place in the order of layers, and brushes.
-layer :: String -> String -> [String] -> String
+layer :: Text -> Text -> [Text] -> Text
 layer n place = entity [("classname", "func_group"), ("_tb_type", "_tb_layer"), ("_tb_name", n), ("_tb_id", n), ("_tb_layer_sort_index", place)]
 
-defaultBrush :: String -> String
+defaultBrush :: Text -> Text
 defaultBrush tex = boxBrush tex (-64, -64, -16) (64, 64, 16)
 
-entity :: [(String, String)] -> [String] -> String
+entity :: [(Text, Text)] -> [Text] -> Text
 entity kvs brushes = unlines (["{"] ++ ["\"" <> k <> "\" \"" <> v <> "\"" | (k, v) <- kvs] ++ brushes ++ ["}"])
 
-parsed :: String -> IO Level
-parsed = either assertFailure pure . parseMap
+parsed :: Text -> IO Level
+parsed = either (assertFailure . toString) pure . parseMap
 
 bindingTests :: [TestTree]
 bindingTests =
@@ -307,7 +321,7 @@ noInvisibleWalls course x = do
     points = [V3 x y z | y <- [0.5, 2 .. 24], z <- [-250, -246 .. 10]]
     wrong feet = or [if contact then distance > playerRadius + 1e-3 else distance < playerRadius - 1e-3 | s <- course.solids, let (contact, distance) = both s.poly]
       where
-        both poly = (isJust (capsuleContact (Capsule a b playerRadius) poly), minimum [distanceTo poly (a + t *^ (b - a)) | t <- [0, 0.02 .. 1]])
+        both poly = (isJust (capsuleContact (Capsule a b playerRadius) poly), lowest [distanceTo poly (a + t *^ (b - a)) | t <- [0, 0.02 .. 1]])
         a = feet + V3 0 playerRadius 0
         b = feet + V3 0 (standHeight - playerRadius) 0
 
@@ -316,31 +330,31 @@ groundTests =
   [ testCase "ground_respawns" $ do
       let states = run (scene [ground] [] [0]) [at 0 (Press Forward)] 3
       assertBool "safe inside the circle" (all (\p -> p.deaths == 0) (take (round (0.5 * simRate)) states))
-      assertBool "died" ((last states).deaths >= 1)
+      assertBool "died" ((atEnd states).deaths >= 1)
       assertBool "never stood outside the circle" (all (\p -> not p.grounded || hdist p.pos 0 <= 3.5) states)
   , -- A stored bhop makes a landing safe, not walking on.
     testCase "holding_jump_does_not_make_walking_safe" $
-      check "died" (>= 1) (last (run (scene [ground] [] [0]) [at 0 (Press Jump), at 500 (Press Forward)] 3)).deaths
+      check "died" (>= 1) (atEnd (run (scene [ground] [] [0]) [at 0 (Press Jump), at 500 (Press Forward)] 3)).deaths
   , testCase "old_checkpoints_are_ground" $ do
       let states = run (scene [ground] [] [0, V3 0 0 (-6), V3 0 0 (-40)]) [at 0 (Press Forward), at 1100 (Release Forward), at 1200 (Press Back)] 2.5
           back = dropWhile (\p -> p.checkpoint == 0) (takeWhile (\p -> p.deaths == 0) states)
       assertBool "reached the second checkpoint" (not (null back))
-      assertBool "died walking back into the first" ((last states).deaths >= 1)
+      assertBool "died walking back into the first" ((atEnd states).deaths >= 1)
       assertBool "never died before reaching the old circle" (all (\p -> p.pos.z < -2.4) back)
   , testCase "later_checkpoints_are_ground" $ do
       let level = scene [ground] [] [0, V3 0 0 (-20), V3 0 0 (-40)]
-          deaths z = (last (runFrom level (placed level (V3 0 0.5 z)) [] 1)).deaths
+          deaths z = (atEnd (runFrom level (placed level (V3 0 0.5 z)) [] 1)).deaths
       map deaths [0, -20, -40] @?= [0, 0, 1]
   , testCase "obstacles_are_ground" $ do
       let level = scene [ground, (Ground, box (V3 0 1 (-10)) (V3 2 1 2))] [] [0]
-      assertEqual "died on the obstacle" 1 (last (runFrom level (placed level (V3 0 2.5 (-10))) [] 1)).deaths
+      assertEqual "died on the obstacle" 1 (atEnd (runFrom level (placed level (V3 0 2.5 (-10))) [] 1)).deaths
   , -- The feet are 0.3 m past the box's edge: a slanted edge normal mustn't nudge the player.
     testCase "no_slide_on_an_edge" $ staysPut (box (V3 0 1 (-10)) (V3 2 1 2)) (V3 2.3 2.5 (-10)) 1.5
   , testCase "no_slide_on_a_slope" $ staysPut (ramp (V3 0 0.75 (-10)) (V3 3 0.75 2)) (V3 0 2 (-10)) 0.3
   , testCase "slippery_is_safe" $ do
       let level = scene [ground, (Slippery, box (V3 0 1 (-10)) (V3 2 1 2))] [] [0]
           states = runFrom level (placed level (V3 0 2.5 (-10))) [at 1000 (Press Jump), at 1100 (Release Jump), at 1500 (Press Crouch)] 3
-          final = last states
+          final = atEnd states
       assertEqual "no death" 0 final.deaths
       assertBool "on top, held up" (final.slipping && not final.grounded && abs (final.pos.y - 2) < 1e-3)
       assertBool "still in place" (hdist final.pos (V3 0 0 (-10)) < 1e-9)
@@ -350,17 +364,17 @@ groundTests =
       let states keys = run (safeScene [(Slippery, box 0 (V3 2 1 2))] []){checkpoints = [circle 1000 Unlimited (V3 0 1 0)]} keys 8
           bumps keys = [i | (i, (a, b)) <- zip [0 :: Int ..] (steps (states keys)), a.vel.y <= 0, b.vel.y > 5]
       check "after 3 seconds, and again" (\case [a, b] -> abs (fromIntegral a - 3 * simRate) < 3 && b - a > a; _ -> False) (bumps [])
-      check "as high as a jump" ((< 0.05) . abs . subtract 2) (maximum [p.pos.y | p <- states []])
+      check "as high as a jump" ((< 0.05) . abs . subtract 2) (highest [p.pos.y | p <- states []])
   , testCase "slippery_keeps_sideways_speed" $ do
       let ride m =
             let level = safeScene [(m, box (V3 0 1 (-10)) (V3 0.6 1 3))] []
-             in (last (runFrom level (placed level (V3 0 2 (-10))){vel = V3 1 0 0} [] 3)).pos
+             in (atEnd (runFrom level (placed level (V3 0 2 (-10))){vel = V3 1 0 0} [] 3)).pos
       check "slid off and fell" (\p -> p.x > 1 && p.y < 0.1) (ride Slippery)
       check "ground stops you" (\p -> p.x < 0.1) (ride Ground)
   , -- Logged on a 45 degree roof: in half a second you slide at 4.3 m/s, and walking uphill only takes 0.7 off.
     testCase "slippery_slope" $ do
       let level = safeScene [(Slippery, ramp (V3 0 10 0) (V3 20 10 10))] []
-          slide fall keys = (last (runFrom level (placed level (V3 0 (10 + playerRadius * (sqrt 2 - 1)) 0)){vel = V3 0 fall 0} keys 0.5)).vel
+          slide fall keys = (atEnd (runFrom level (placed level (V3 0 (10 + playerRadius * (sqrt 2 - 1)) 0)){vel = V3 0 fall 0} keys 0.5)).vel
       check "slides down" ((< 0.1) . abs . (+ 4.3)) (slide 0 []).z
       check "also walking uphill" ((< 0.1) . abs . (+ 3.6)) (slide 0 [lookAt 0 180 0 (Press Forward)]).z
       check "no bounce" ((< 0.01) . abs) (let v = slide (-12) [] in v.y - v.z)
@@ -370,26 +384,26 @@ groundTests =
           speed = 20
           start = (placed level (V3 0 0 (-3))){vel = V3 (speed * cos (pi / 6)) 0 (-(speed * sin (pi / 6))), boost = boostTime, boostKept = True}
           states = runFrom level start [at 0 (Press Jump)] 0.25
-      assertBool "hit the wall" (any (\p -> p.vel.z > 0) states || (last states).pos.z > -4)
-      check "speed kept" (>= 0.7 * speed) (norm (horizontal (last states).vel))
+      assertBool "hit the wall" (any (\p -> p.vel.z > 0) states || (atEnd states).pos.z > -4)
+      check "speed kept" (>= 0.7 * speed) (norm (horizontal (atEnd states).vel))
   , testCase "air_turn_keeps_speed" $ do
       let (level, start) = falling (V3 0 0 (-runSpeed))
           states = runFrom level start (at 0 (Press Forward) : [lookAt t (t / 500 * 90) 0 Look | t <- [10, 20 .. 500]]) 0.8
-      check "never faster than running" (<= runSpeed + 1e-9) (maximum [norm (horizontal p.vel) | p <- states])
-      check "now moving left" (< -(0.9 * runSpeed)) (last states).vel.x
+      check "never faster than running" (<= runSpeed + 1e-9) (highest [norm (horizontal p.vel) | p <- states])
+      check "now moving left" (< -(0.9 * runSpeed)) (atEnd states).vel.x
   , testCase "fast_air_turn" $ do
       let (level, start) = falling (V3 0 0 (-14.3))
-          final = horizontal (last (runFrom level start{boost = boostTime, boostKept = True} [lookAt 0 (-1) 0 (Press StrafeLeft)] 0.5)).vel
+          final = horizontal (atEnd (runFrom level start{boost = boostTime, boostKept = True} [lookAt 0 (-1) 0 (Press StrafeLeft)] 0.5)).vel
       check "speed kept" ((< 1e-6) . abs . subtract 14.3) (norm final)
       check "about 70 degrees per second" (\turned -> turned > radians 25 && turned < radians 50) (atan2 (-final.x) (-final.z))
   , -- Logged: two ticks on the ground after a fast landing, with forward held.
     testCase "fast_landing_slows_down" . forM_ [(15.882, 10.365), (9.933, 6.327)] $ \(before, logged) -> do
       let level = safeScene [] []
           start = (placed level 0){vel = V3 0 0 (-before), grounded = True}
-      check (printf "from %.3f to %.3f" before logged) ((< 0.01) . abs . subtract logged) (norm (runFrom level start [at 0 (Press Forward)] 0.1 !! 1).vel)
+      check ("from " <> show before <> " to " <> show logged) ((< 0.01) . abs . subtract logged) (norm (atTime tickDt (runFrom level start [at 0 (Press Forward)] 0.1)).vel)
   , -- Logged: 90/1024 m per tick at the run speed.
     testCase "moves_on_a_grid" $ do
-      let end = last (run (safeScene [] []) [at 0 (Press Forward)] 1)
+      let end = atEnd (run (safeScene [] []) [at 0 (Press Forward)] 1)
           next = tickPlayer (safeScene [] []) [] end
       check "one tick of running" ((< 1e-9) . abs . subtract (90 / 1024)) (hdist end.pos next.pos)
   , -- Logged: at 15 mm above the ground a falling player has landed, at 17 mm not yet.
@@ -400,17 +414,17 @@ groundTests =
   , -- Logged: pressing jump in a fast fall throws the player up a little.
     testCase "glide_catches_a_fast_fall" . forM_ [(11.66, -20.47, 2.81), (17.12, -19.13, 6.2), (17.83, -16.66, 2.49)] $ \(over, fall, logged) -> do
       let (level, start) = falling (V3 0 fall (-over))
-      check (printf "from %.2f to %.2f" fall logged) ((< 0.05) . abs . subtract logged) (tickPlayer level [at 0 (Press Jump)] start).vel.y
+      check ("from " <> show fall <> " to " <> show logged) ((< 0.05) . abs . subtract logged) (tickPlayer level [at 0 (Press Jump)] start).vel.y
   ]
   where
     falling vel = let level = scene [] [] [0] in (level, (placed level (V3 0 50 0)){vel})
     staysPut poly from height = do
       let level = (safeScene [(Ground, poly)] []){checkpoints = [circle 1000 Unlimited (V3 0 height 0)]}
           states = runFrom level (placed level from) [] 10
-          final = last states
+          final = atEnd states
       check "standing on it" (> height) final.pos.y
       assertBool "grounded" final.grounded
-      check "not sliding" (< 1e-9) (norm (final.pos - (states !! round simRate).pos))
+      check "not sliding" (< 1e-9) (norm (final.pos - (atTime 1 states).pos))
 
 gaTests :: [TestTree]
 gaTests =
@@ -420,10 +434,10 @@ gaTests =
           pull = length (takeWhile pulling plain)
           late = fromIntegral pull * tickMs
           sideways = flight [lookAt late 90 15 Look]
-          end = (.pos) . last
+          arrival = (.pos) . atEnd
       assertBool "GA stops pulling before it ends" (pull > 0 && pull < length plain)
-      check "no effect while GA pulls" (< 1e-6) (norm (end (flight [lookAt 100 90 70 Look, lookAt (late - 20) 0 15 Look]) - end plain))
-      check "a late look turns the flight" (> 0.7) (abs (end sideways - end plain).x)
+      check "no effect while GA pulls" (< 1e-6) (norm (arrival (flight [lookAt 100 90 70 Look, lookAt (late - 20) 0 15 Look]) - arrival plain))
+      check "a late look turns the flight" (> 0.7) (abs (arrival sideways - arrival plain).x)
       assertBool "never up or down" (map (.pos.y) sideways == map (.pos.y) plain)
       assertBool "pitch does nothing" (map (.pos) (flight [lookAt late 90 70 Look]) == map (.pos) sideways)
   , testCase "no_steering_in_ga" $ do
@@ -438,19 +452,19 @@ gaTests =
     testCase "ga_stops_where_overwatch_does" . forM_ [(0, 3.7), (10, 0)] $ \(height, short) -> do
       let crystal = V3 0 (standHeight / 2 + height) (-20)
           states = run (safeScene [] [crystal]) [Event 0 0 (atan2 height 20) (Press GA)] 3
-      check "where Overwatch does" ((< 0.2) . norm . subtract (V3 0 0.5 short)) (centre (last (filter pulling states)) - crystal)
-      check "then falls" (< 0.01) (last states).pos.y
+      check "where Overwatch does" ((< 0.2) . norm . subtract (V3 0 0.5 short)) (centre (atEnd (filter pulling states)) - crystal)
+      check "then falls" (< 0.01) (atEnd states).pos.y
   , -- The stop is 0.5 m above the crystal, which would put the player's head in the roof.
     testCase "ga_arrives_under_a_roof" $ do
       let crystal = V3 0 4.5 (-20)
           states = run (safeScene [(Ground, box (V3 0 6 (-20)) (V3 10 0.5 10))] [crystal]) [Event 0 0 (atan2 (crystal.y - standHeight) 20) (Press GA)] 4
-      check "touches the roof" (> 5.49) (maximum [(centre p).y + standHeight / 2 | p <- states])
-      check "then falls" (< 0.01) (last states).pos.y
+      check "touches the roof" (> 5.49) (highest [(centre p).y + standHeight / 2 | p <- states])
+      check "then falls" (< 0.01) (atEnd states).pos.y
   , testCase "ga_touching_ground_is_safe" $ do
       let states = run (scene [ground] [V3 0 0.1 (-20)] [0, V3 0 0 (-60)]) [at 0 (Press GA)] 1.3
           flight = filter flying states
       assertBool "touched the ground while flying" (any (.grounded) flight)
-      assertEqual "no death during the flight" 0 (maximum [p.deaths | p <- take (length flight + 1) states])
+      assertBool "no death during the flight" (all ((== 0) . (.deaths)) (take (length flight + 1) states))
   , -- Logged for a flight that lands before the end, and for one that doesn't.
     testCase "ga_ends_0.35_s_after_arriving" $ do
       let window target = length (dropWhile pulling (takeWhile flying (run (safeScene [] [target]) [lookAt 0 0 10 (Press GA)] 3)))
@@ -484,35 +498,35 @@ crouchTests =
       let states = drop 10 (run (spot []) [at 500 (Press Crouch), at 1000 (Release Crouch)] 2)
           eyes = [(eyePos p).y | p <- states]
       assertBool "the feet stay put" (all (\p -> norm p.pos < 1e-3 && norm p.vel < 1e-6) states)
-      check "the eyes ease down 0.44 m" ((< 0.01) . abs . subtract 0.44) (maximum eyes - minimum eyes)
-      check "and back up" ((< 0.01) . abs) (last eyes - head eyes)
+      check "the eyes ease down 0.44 m" ((< 0.01) . abs . subtract 0.44) (highest eyes - lowest eyes)
+      check "and back up" ((< 0.01) . abs) (highest eyes - lastOr 0 eyes)
   , -- Logged: a plain GA climbs steadily to 0.51 m. A crouch GA stays on the floor for
     -- about 0.4 s, then pops up to 1.14-1.24 m whatever the timing.
     testCase "crouch_ga_matches_overwatch" $ do
-      let early events = heights events !! round (0.35 * simRate)
-          peak events = maximum [p.pos.y | p <- run (spot []) events 4]
+      let early events = lastOr 0 (take (round (0.35 * simRate)) (heights events))
+          peak events = highest [p.pos.y | p <- run (spot []) events 4]
       check "plain climbs" (> 0.25) (early plain)
       check "plain peaks at 0.51 m" ((< 0.05) . abs . subtract 0.51) (peak plain)
       check "crouch skims the floor" (< 0.05) (early (crouched 48))
       check "crouch pops up at the end" (all ((< 0.15) . abs . subtract 1.19)) (map (peak . crouched) [16, 24 .. 56])
   , -- Only a fresh crouch bends the flight: from a settled one GA flies like a plain GA.
     testCase "crouch_window" $ do
-      let bends = [maximum (zipWith (\a b -> abs (a - b)) (heights plain) (heights (crouched gap))) | gap <- [0, 16, 48, 100, 200, 900]]
+      let bends = [highest (zipWith (\a b -> abs (a - b)) (heights plain) (heights (crouched gap))) | gap <- [0, 16, 48, 100, 200, 900]]
       check "together bends it" (all (> 0.2) . take 3) bends
       check "less and less" (all (uncurry (>=)) . steps . drop 2) bends
-      check "a settled crouch does nothing" (< 0.01) (last bends)
+      check "a settled crouch does nothing" (< 0.01) (lastOr 1 bends)
   , testCase "crouch_walks_backwards_as_fast" $ do
-      let walked key = hdist 0 (last (run (safeScene [] []) [at 0 (Press Crouch), at 200 (Press key)] 1.2)).pos
+      let walked key = hdist 0 (atEnd (run (safeScene [] []) [at 0 (Press Crouch), at 200 (Press key)] 1.2)).pos
       check "same way" (< 1e-6) (abs (walked Back - walked Forward))
   , testCase "reverse_crouch_ga" $
-      check "higher" (> maximum (heights plain) + 0.2) (maximum (heights [lookAt 500 0 3 (Press Crouch), lookAt 1452 0 3 (Release Crouch), lookAt 1500 0 3 (Press GA)]))
+      check "higher" (> highest (heights plain) + 0.2) (highest (heights [lookAt 500 0 3 (Press Crouch), lookAt 1452 0 3 (Release Crouch), lookAt 1500 0 3 (Press GA)]))
   , testCase "crouch_ga_under_doorframe" $ do
-      let farthest events = maximum [-p.pos.z | p <- run (spot [(Ground, box (V3 0 2.7 (-4)) (V3 5 1.2 0.2))]) events 4]
+      let farthest events = highest [-p.pos.z | p <- run (spot [(Ground, box (V3 0 2.7 (-4)) (V3 5 1.2 0.2))]) events 4]
       check "plain is blocked" (< 4) (farthest plain)
       check "crouch passes" (> 7) (farthest (crouched 48))
   , testCase "no_crouch_in_the_air" $ do
       let states = run (safeScene [] []) [at 100 (Press Jump), at 200 (Press Crouch)] 0.4
-      assertBool "in the air" (not (states !! round (0.21 * simRate)).grounded)
+      assertBool "in the air" (not (atTime 0.21 states).grounded)
       assertBool "not crouched" (not (any (.crouched) states))
   ]
   where
@@ -529,13 +543,13 @@ launchTests =
   [ testCase "slingshot_basic" $ do
       let states = run slingScene slingScript 4
       assertBool "GA started" (any flying states)
-      assertEqual "deaths" 0 (last states).deaths
-      assertEqual "reached the checkpoint" 1 (last states).checkpoint
+      assertEqual "deaths" 0 (atEnd states).deaths
+      assertEqual "reached the checkpoint" 1 (atEnd states).checkpoint
   , testCase "slingshot_basic timing window" $ do
-      let lands late = (last (run slingScene [if e.evTime `elem` [640, 650] then e{evTime = e.evTime + late} else e | e <- slingScript] 4)).checkpoint == 1
+      let lands late = (atEnd (run slingScene [if e.evTime `elem` [640, 650] then e{evTime = e.evTime + late} else e | e <- slingScript] 4)).checkpoint == 1
       check "a window wider than 50 ms" ((>= 3) . length) (filter lands [-200, -175 .. 300])
   , testCase "hold_after_launch" $ do
-      let reach events = maximum [hdist p.pos 0 | p <- run (safeScene [] [V3 0 12 (-10)]) ([lookAt 0 0 45 (Press GA), at 500 (Press Jump)] ++ events) 3, p.pos.y > 0.01 || p.vel.y /= 0]
+      let reach events = highest [hdist p.pos 0 | p <- run (safeScene [] [V3 0 12 (-10)]) ([lookAt 0 0 45 (Press GA), at 500 (Press Jump)] ++ events) 3, p.pos.y > 0.01 || p.vel.y /= 0]
       check "holding goes clearly farther" (> 1.15 * reach [at (500 + 2 * tickMs) (Release GA)]) (reach [])
   , -- Logged: letting go of GA after a launch is final.
     testCase "pressing_ga_again_keeps_no_speed" $ do
@@ -544,33 +558,33 @@ launchTests =
   , testCase "ga_pressed_during_a_boost_keeps_the_next_launch_fast" $ do
       let events = [lookAt 0 0 25 (Press GA), lookAt 300 0 80 (Press Jump), at 330 (Release Jump), at 400 (Release GA), lookAt 600 0 25 (Press GA), lookAt 3300 0 17 (Press Jump)]
           speeds = [norm (horizontal p.vel) | p <- drop (round (3.31 * simRate)) (run (safeScene [] [V3 0 12 (-25)]) events 5), p.boost > 0]
-      check "launched above the running speed" (> runSpeed + 2) (head speeds)
-      check "keeps its speed" (< 1e-9) (maximum speeds - minimum speeds)
+      check "launched above the running speed" (> runSpeed + 2) (lastOr 0 (take 1 speeds))
+      check "keeps its speed" (< 1e-9) (highest speeds - lowest speeds)
   , testCase "a_toggled_ga_launches_as_far" $ do
       let states let' = run (safeScene [] [V3 0 12 (-10)]) ([lookAt 0 0 45 (Press GA), at 500 (Press Jump)] <> [at (500 + 2 * tickMs) LetGoGa | let']) 5
       assertEqual "same flight" (map (.pos) (take 150 (states False))) (map (.pos) (take 150 (states True)))
-      assertBool "GA isn't held" (Set.notMember GA (last (states True)).held)
+      assertBool "GA isn't held" (Set.notMember GA (atEnd (states True)).held)
   , testCase "late_sling_gain" $ do
-      let speed t = norm (head [p.vel | p <- run (safeScene [] [V3 0 8 (-25)]) [lookAt 0 0 15 (Press GA), lookAt t 0 15 (Press Jump)] 3, p.boost > 0])
+      let speed t = norm (fromMaybe 0 (listToMaybe [p.vel | p <- run (safeScene [] [V3 0 8 (-25)]) [lookAt 0 0 15 (Press GA), lookAt t 0 15 (Press Jump)] 3, p.boost > 0]))
       check "later launches are stronger" (all (uncurry (<=)) . steps) (map speed [300, 500 .. 1100])
   , -- Logged: the charge, the pitch and the speed.
     testCase "launch_speeds_match_overwatch" . forM_ [(0.31, 0, 12.86), (0.31, 88, 13.648), (0.71, 0, 15.26), (0.71, 45, 16.356), (0.71, 88, 17.403), (1, 30, 18.146), (1, -75, 19.865), (1, 90, 20.4)] $ \(charge, pitch, logged) ->
-      check (printf "%.3f at %.0f degrees" logged pitch) ((< 0.001) . abs . subtract logged) (norm (launchVelocity charge (dirOf 0 (radians pitch))))
+      check (show logged <> " at " <> show pitch <> " degrees") ((< 0.001) . abs . subtract logged) (norm (launchVelocity charge (dirOf 0 (radians pitch))))
   , -- Logged: GA stays active for a moment on the ground, and a launch out of the ground is no landing.
     testCase "launches_from_the_ground" $ do
       let ga target events = run (safeScene [] [target]) (at 0 (Press GA) : events) 1.5
           landed = length (takeWhile (not . (.grounded)) (drop 2 (ga (V3 0 0.9 (-8)) []))) + 4
           late = ga (V3 0 0.9 (-8)) [lookAt (fromIntegral landed * tickMs) 0 10 (Press Jump)]
           speeds = [norm (horizontal p.vel) | p <- ga (V3 0 0.1 (-20)) [lookAt 900 0 10 (Press Jump)], p.boost > 0.5]
-      check "still launches" (> 14.5) (maximum [norm p.vel | p <- drop landed late])
-      check "keeps its speed" (< 1e-9) (maximum speeds - minimum speeds)
+      check "still launches" (> 14.5) (highest [norm p.vel | p <- drop landed late])
+      check "keeps its speed" (< 1e-9) (highest speeds - lowest speeds)
   , testCase "superjump_vs_upward_sling" $ do
-      let peak key t = maximum [p.pos.y | p <- run (safeScene [] [V3 0 6 (-25)]) [lookAt 0 0 12 (Press GA), lookAt t 0 89 (Press key)] 4]
+      let peak key t = highest [p.pos.y | p <- run (safeScene [] [V3 0 6 (-25)]) [lookAt 0 0 12 (Press GA), lookAt t 0 89 (Press key)] 4]
           superjumps = map (peak Crouch) [200, 600, 1000]
       check "higher when charged" (and . drop 1 . zipWith (>) superjumps) (map (peak Jump) [200, 600, 1000])
       check "grows with charge" (all (uncurry (<)) . steps) superjumps
   , testCase "backwards_sling" $ do
-      let sling keys pitch = head [p.vel | p <- run (safeScene [] [V3 0 8 (-25)]) ([lookAt 0 0 15 (Press GA)] <> [lookAt 500 0 15 (Press key) | key <- keys] <> [lookAt 600 0 pitch (Press Jump)]) 1, p.boost > 0]
+      let sling keys pitch = fromMaybe 0 $ listToMaybe [p.vel | p <- run (safeScene [] [V3 0 8 (-25)]) ([lookAt 0 0 15 (Press GA)] <> [lookAt 500 0 15 (Press key) | key <- keys] <> [lookAt 600 0 pitch (Press Jump)]) 1, p.boost > 0]
           (forward, back) = (sling [] 0, sling [Back] 0)
       check "the opposite way, and slower" (near (backwardsSling *^ V3 (-forward.x) forward.y (-forward.z))) back
       check "looking down launches up" (> 12) (sling [Back] (-80)).y
@@ -578,32 +592,32 @@ launchTests =
   , testCase "cancel_launches" $ do
       let states key late = run (safeScene [] [V3 0 8 (-25)]) ([lookAt 100 0 15 (Press GA)] <> [lookAt 600 0 20 (Release GA) | late >= 0] <> [lookAt (600 + max 0 late) 0 20 (Press key)]) 1
           launched key late = listToMaybe [p.vel | p <- states key late, p.boost > 0]
-          Just normal = launched Jump (-1)
+      normal <- maybe (assertFailure "no launch") pure (launched Jump (-1))
       forM_ [0, 16, 32] $ \late -> do
         check "a slingshot, slower over the ground" (maybe False (near (withY normal.y (cancelKept *^ horizontal normal)))) (launched Jump late)
         assertEqual "a superjump as high" (launched Crouch (-1)) (launched Crouch late)
       assertEqual "not any later" Nothing (launched Jump 48)
-      assertBool "keeps the bhop" (last (states Jump 0)).bhopStored
+      assertBool "keeps the bhop" (atEnd (states Jump 0)).bhopStored
   , testCase "no_superjump_after_releasing_ga" $ do
       let states = drop 40 (run (safeScene [] [V3 0 6 (-25)]) [lookAt 0 0 12 (Press GA), lookAt 600 0 12 (Release GA), lookAt 660 0 89 (Press Crouch)] 1.5)
       assertBool "no crouch in the air" (not (any (\p -> p.crouched && not p.grounded) states))
-      check "no upward launch" (< 12) (maximum [p.vel.y | p <- states])
+      check "no upward launch" (< 12) (highest [p.vel.y | p <- states])
   , testCase "propjump_height" $ do
       -- Beam a crystal, step behind a wall, GA into the wall, crouch on contact.
       let level = safeScene [(Ground, box (V3 4 4 (-5)) (V3 2.5 4 0.3))] [V3 3 3 (-12)]
           states = run level [lookAt 0 (-14) 6 (Press Beam), lookAt 10 (-23) 0 (Press StrafeRight), lookAt 500 (-23) 0 (Release StrafeRight), at 520 (Press GA), at 1200 (Press Crouch)] 3
-          contact = states !! (round (1.19 * simRate) - 1)
-      assertBool "beam attached" (isJust (head states).beam)
+          contact = atTime (1.19 - tickDt) states
+      assertBool "beam attached" (isJust (atTime 0 states).beam)
       assertBool "pushing into the wall in GA" (flying contact && hdist contact.pos (V3 3 0 (-4.2)) < 1)
       check "charged on contact" (> Just 0) (chargeOf . (.gaTime) <$> contact.ga)
-      check "large vertical gain" (> 4) (maximum [p.pos.y | p <- states])
+      check "large vertical gain" (> 4) (highest [p.pos.y | p <- states])
   , testCase "air_control_after_launch" $ do
-      let sideways events = (last (run (safeScene [] [V3 0 6 (-25)]) ([lookAt 0 0 12 (Press GA), lookAt 600 0 20 (Press Jump), lookAt 700 0 20 (Release GA)] ++ events) 1.6)).pos.x
+      let sideways events = (atEnd (run (safeScene [] [V3 0 6 (-25)]) ([lookAt 0 0 12 (Press GA), lookAt 600 0 20 (Press Jump), lookAt 700 0 20 (Release GA)] ++ events) 1.6)).pos.x
       check "steers" (> 2) (sideways [lookAt 710 0 20 (Press StrafeRight)] - sideways [])
   , testCase "ga_held_through_a_launch" $ do
       let launched = [at 0 (Press GA), lookAt 500 180 60 (Press Jump), lookAt 700 0 (-10) Look]
           starts events = [i | (i, (a, b)) <- zip [1 :: Int ..] (steps (run (safeScene [] [V3 0 1 (-25)]) events 5)), not (flying a), flying b]
-      check "after the boost and the cooldown" ((< 0.05) . abs . subtract (0.5 + boostTime + gaCooldown)) (fromIntegral (head (starts launched)) * tickDt)
+      check "after the boost and the cooldown" (any ((< 0.05) . abs . subtract (0.5 + boostTime + gaCooldown) . (* tickDt) . fromIntegral) . take 1) (starts launched)
       assertEqual "not after a respawn" [] (starts (launched ++ [at 1000 Respawn]))
   ]
   where
@@ -616,8 +630,8 @@ bhopTests =
     testCase "bunnyhop_speed" $ do
       let level = (safeScene [(Ground, box (V3 0 1 0) (V3 2 1 2))] []){checkpoints = [circle 1000 Unlimited (V3 0 2 0)]}
           states = run level [at 0 (Press Forward), at 700 (Press Jump)] 3
-          landing = head [i | (i, (a, b)) <- zip [0 ..] (steps states), a.vel.y < 0, b.vel.y > 0]
-          speed i = norm (horizontal (states !! i).vel)
+          landing = length (takeWhile (\(a, b) -> a.vel.y >= 0 || b.vel.y <= 0) (steps states))
+          speed i = norm (horizontal (atEnd (take (i + 1) states)).vel)
       check "speed kept" (>= 0.9 * speed landing) (speed (landing + 3))
       assertBool "without jump held, no hop" (all (\p -> p.vel.y <= 0) (run level [at 0 (Press Forward)] 2))
   , testCase "ga_cancel_bhop" $ do
@@ -625,16 +639,16 @@ bhopTests =
           hops = landingJumps states
       assertBool "bhopped on landing" (not (null hops))
       assertEqual "the feedback comes on that tick only" (take 1 hops) [i | (i, (a, b)) <- zip [0 ..] (steps states), bhopped a b]
-      assertEqual "no death on that landing" 0 (states !! (head hops + 1)).deaths
+      assertEqual "no death on that landing" [0] [(atEnd (take (i + 2) states)).deaths | i <- take 1 hops]
   , testCase "one_bhop_only" $ do
       let states = run (course []) cancelled 6
       assertEqual "one bhop" 1 (length (landingJumps states))
-      assertBool "the landing after it is a death" ((last states).deaths >= 1)
+      assertBool "the landing after it is a death" ((atEnd states).deaths >= 1)
   , testCase "jump_before_ga_no_bhop" $ do
       let states = run (course []) [lookAt 300 0 8 (Press Jump), lookAt 400 0 8 (Press GA), lookAt 800 0 8 (Release GA)] 3.5
       assertEqual "no bhop" [] (landingJumps states)
       assertBool "no bhop feedback for a jump off the ground" (not (any (uncurry bhopped) (steps states)))
-      assertBool "died on landing" ((last states).deaths >= 1)
+      assertBool "died on landing" ((atEnd states).deaths >= 1)
   , -- Logged: landings less than a second after a slingshot, with jump held.
     testCase "no_bhop_while_ga_is_held_after_a_launch" $ do
       let hops release = length (landingJumps (run (safeScene [] [V3 0 0.9 (-20)]) ([at 100 (Press GA), lookAt 500 0 (-30) (Press Jump)] <> [at 600 (Release GA) | release]) 1.4))
@@ -645,10 +659,10 @@ bhopTests =
           states keys = runFrom level (placed level (V3 0 1 0)) (lookAt 20 0 5 (Press GA) : keys) 12
           touch = length (takeWhile (not . (.grounded)) (states []))
           tried early late = states [at (tickMs * (fromIntegral (touch + k) + 0.5)) key | (k, key) <- [(-early, Release GA), (late - early, Press Crouch), (late - early + 2, Press Jump)]]
-          results early late = let ps = tried early late in (length (filter (uncurry bhopped) (steps ps)), (ps !! (touch + 20)).deaths)
+          results early late = let ps = tried early late in (length (filter (uncurry bhopped) (steps ps)), (atEnd (take (touch + 21) ps)).deaths)
       map (uncurry results) [(-1, 0), (-1, 2), (1, 2)] @?= [(1, 0), (1, 0), (1, 0)]
       assertEqual "not from high above the ground" (0, 0) (results 12 0)
-      check "without the superjump the ground kills" (> 0) (last (states [at (tickMs * fromIntegral (touch + 2)) (Release GA)])).deaths
+      check "without the superjump the ground kills" (> 0) (atEnd (states [at (tickMs * fromIntegral (touch + 2)) (Release GA)])).deaths
   , testCase "no_bhop_from_slippery" $ do
       let hops solids = length (filter (uncurry bhopped) (steps (run (course solids) (cancelled <> [lookAt 1000 0 8 (Press Forward)]) 6)))
       assertEqual "a slippery slab stores no bhop" (hops []) (hops [(Slippery, box (V3 0 0.25 (-21.25)) (V3 3 0.25 1.75))])
@@ -668,22 +682,22 @@ checkpointTests =
           held = states []
       assertEqual "reached during the GA" [True] [flying b | (_, b) <- reached held]
       assertBool "the GA ended" (not (all flying (dropWhile (not . flying) held)))
-      assertEqual "no cooldown after it" 0 (maximum [p.cooldown | p <- held, not (flying p)])
+      assertEqual "no cooldown after it" 0 (highest [p.cooldown | p <- held, not (flying p)])
       assertEqual "reached on cooldown" [(True, 0)] [(a.cooldown > 0, b.cooldown) | (a, b) <- reached (states [lookAt 400 0 3 (Release GA)])]
   , testCase "not_below_or_above_a_checkpoint" $ do
       let platform = box (V3 0 6 (-6)) (V3 3 0.3 3)
           level height = (scene [ground, (Ground, platform)] [] []){checkpoints = [circle 4 Unlimited 0, circle 3 Unlimited (V3 0 height (-6))]}
-          lands height y = (last (runFrom (level height) (placed (level height) (V3 0 y (-6))) [] 0.5)).checkpoint
+          lands height y = (atEnd (runFrom (level height) (placed (level height) (V3 0 y (-6))) [] 0.5)).checkpoint
       assertEqual "on the platform, under it" [1, 0] [lands 6.3 6.5, lands 6.3 0.2]
       assertEqual "on the ground, on the roof" [1, 0] [lands 0 0.2, lands 0 6.5]
   , testCase "respawn_key" $ do
-      let final = last (run threeCircles [at 0 (Press Forward), at 1000 Respawn] 1.01)
+      let final = atEnd (run threeCircles [at 0 (Press Forward), at 1000 Respawn] 1.01)
       assertEqual "reached the second checkpoint" 1 final.checkpoint
       assertEqual "not a death" 0 final.deaths
       assertBool "back at it" (hdist final.pos (V3 0 0 (-6)) < 0.2)
       assertBool "the timer kept running" (final.ticks >= round simRate)
   , testCase "timer_resets_on_first_section" $
-      check "restarted" (<= round (0.2 * simRate)) (last (run threeCircles [at 500 Respawn] 0.6)).ticks
+      check "restarted" (<= round (0.2 * simRate)) (atEnd (run threeCircles [at 500 Respawn] 0.6)).ticks
   , testCase "required_orb_resets" $ do
       let walk orbAt = run (scene [ground] [] [0, V3 0 0 (-6), V3 0 0 (-60)]){orbs = [orb (RequiredFor 1) 1 orbAt]} [at 0 (Press Forward)] 1.2
           without = walk (V3 20 1 0)
@@ -696,7 +710,7 @@ checkpointTests =
   , testCase "free_mode_after_finish" $ do
       let level = (scene [ground] [] []){checkpoints = map (circle 3.5 (Uses 1)) [0, V3 0 0 (-6)]}
           states = run level [at 0 (Press Forward), at 3500 Respawn] 4
-          final = last states
+          final = atEnd states
       assertBool "finished" (isJust final.finishedAt)
       assertBool "walked far past the finish" (any (\p -> p.grounded && hdist p.pos (V3 0 0 (-6)) > 6) states)
       assertEqual "no deaths" 0 final.deaths
@@ -705,20 +719,20 @@ checkpointTests =
       let states = run threeCircles [at 0 (Press Forward), at 800 (Release Forward), at 1000 (Skip 1), at 2000 (Skip (-1))] 2.5
           (before, later) = break (isJust . (.skippedFrom)) states
           (skipped, resumed) = span (isJust . (.skippedFrom)) later
-      assertEqual "checkpoints" [0, 1, 2, 1] (map head (group (map (.checkpoint) states)))
-      assertEqual "the timer stood still" [(last before).ticks] (map head (group (map (.ticks) skipped)))
-      assertEqual "and went on" ((last before).ticks + length resumed) (last resumed).ticks
+      assertEqual "checkpoints" [0, 1, 2, 1] (map head (NonEmpty.group (map (.checkpoint) states)))
+      assertEqual "the timer stood still" [(atEnd before).ticks] (map head (NonEmpty.group (map (.ticks) skipped)))
+      assertEqual "and went on" ((atEnd before).ticks + length resumed) (atEnd resumed).ticks
   , testCase "skipping_back_and_playing_on" $ do
       let states = run threeCircles [at 0 (Press Forward), at 1000 (Skip (-1)), at 1000 (Skip (-1))] 2.2
-          final = last states
+          final = atEnd states
       assertBool "skipped" (any (isJust . (.skippedFrom)) states)
       assertEqual "back in the run" (1, True) (final.checkpoint, isNothing final.skippedFrom)
   , testCase "skipped_runs_dont_count" $ do
       let level = (scene [ground] [] []){checkpoints = map (circle 2 (Uses 1)) [0, V3 0 0 (-10), V3 0 0 (-13)]}
           states = run level [at 0 (Press Forward), lookAt 1000 90 0 (Skip 1), at 1800 Look] 3
-          final = last states
-          died = (last (takeWhile (isNothing . (.skippedFrom)) states)).deaths
-          returned = last (runFrom level final [at 0 (Skip (-1)), at 0 (Skip (-1)), at 0 (Release Forward)] 0.1)
+          final = atEnd states
+          died = (atEnd (takeWhile (isNothing . (.skippedFrom)) states)).deaths
+          returned = atEnd (runFrom level final [at 0 (Skip (-1)), at 0 (Skip (-1)), at 0 (Release Forward)] 0.1)
       assertBool "died before and after skipping" (0 < died && died < final.deaths)
       assertBool "in free mode at the end" (isJust final.finishedAt)
       assertBool "still not in the run" (isJust final.skippedFrom)
@@ -743,15 +757,15 @@ crystalTests =
               }
           states = run level [at 0 (Press Forward), at 1450 Respawn] 3
       -- Start, checkpoint 2, its orb, R, the orb again; checkpoint 3 has no place of its own.
-      assertEqual "places in order" [1, 2, 3, 2, 3] (map head (group [round c.x :: Int | [c] <- map (activeCrystals level) states]))
-      assertEqual "went on to checkpoint 3" 2 (last states).checkpoint
+      assertEqual "places in order" [1, 2, 3, 2, 3] (map head (NonEmpty.group [round c.x :: Int | [c] <- map (activeCrystals level) states]))
+      assertEqual "went on to checkpoint 3" 2 (atEnd states).checkpoint
   , testCase "each_player_has_a_crystal" $ do
-      let level = (scene [ground] [] [0, V3 0 0 (-6), V3 0 0 (-60)]){crystals = [Crystal first (Turn 0 0), Crystal second (Turn 1 0)]}
-          (first, second) = (V3 0 4 (-8), V3 0 4 (-20))
+      let level = (scene [ground] [] [0, V3 0 0 (-6), V3 0 0 (-60)]){crystals = [Crystal earlier (Turn 0 0), Crystal later (Turn 1 0)]}
+          (earlier, later) = (V3 0 4 (-8), V3 0 4 (-20))
           -- The first player walks to the next checkpoint; the second beams and waits.
           inputs = [[at 0 (Press Forward)], [lookAt 0 0 15 (Press Beam)]]
-          game = iterate (step level []) (step level inputs (newGame level 2)) !! round simRate
-      assertEqual "crystals" [[second], [first]] (map (activeCrystals level) game.players)
+          game = flipfoldl' (step level) (newGame level 2) (inputs : replicate (round simRate) [])
+      assertEqual "crystals" [[later], [earlier]] (map (activeCrystals level) game.players)
       assertEqual "the waiting player's beam" [False, True] (map (isJust . (.beam)) game.players)
   , -- A GA flies to the place it targeted, also when it goes through an orb that moves the crystal.
     testCase "ga_keeps_its_goal" $ do
@@ -766,24 +780,24 @@ crystalTests =
           states = run level [lookAt 0 0 10 (Press Beam), lookAt 10 0 10 (Press Forward), lookAt 1200 0 10 (Press GA)] 1.7
       assertBool "the crystal moved" (any (\p -> activeCrystals level p == [far]) states)
       assertBool "the beam never broke" (all (isJust . (.beam)) states)
-      assertBool "GA flew toward the new place" (flying (last states) && (last states).vel.x > 5)
+      assertBool "GA flew toward the new place" (flying (atEnd states) && (atEnd states).vel.x > 5)
   , -- A beam already out of range for 1 s breaks 0.5 s later, though an orb moves the
     -- crystal (to another place out of range) in between.
     testCase "beam_timer_runs_on" $ do
       let (start, far) = (V3 0 4 (-40), V3 40 4 0)
           level = (safeScene [] [start, far]){orbs = [orb Refresh 0.5 (V3 0 1 (-1.5))]}
           beamed = takeWhile (isJust . (.beam)) (runFrom level (newPlayer level){beam = Just (start, 1)} [at 0 (Press Forward)] 1)
-      assertEqual "the crystal moved while beamed" [[start], [far]] (map (activeCrystals level) [head beamed, last beamed])
+      assertEqual "the crystal moved while beamed" [[start], [far]] (map (activeCrystals level) [atTime 0 beamed, atEnd beamed])
       check "broke after half a second" ((< 0.02) . abs . subtract 0.5) (fromIntegral (length beamed) * tickDt)
   , testCase "free_mode_crystals" $ do
-      let (first, second) = (V3 0 4 (-16), V3 10 4 (-6))
-          level = scene [ground] [first, second] [0, V3 0 0 (-6)]
+      let (earlier, later) = (V3 0 4 (-16), V3 10 4 (-6))
+          level = scene [ground] [earlier, later] [0, V3 0 0 (-6)]
           states = run level [at 0 (Press Forward), at 1000 (Release Forward), lookAt 1100 (-90) 12 (Press Beam), lookAt 1200 0 12 Look, lookAt 1300 0 12 (Press GA)] 1.5
-          final = last states
-      assertEqual "one before the finish" [first] (activeCrystals level (head states))
-      assertEqual "all after it" [first, second] (activeCrystals level final)
-      assertEqual "beam on the second" (Just second) (fst <$> final.beam)
-      assertEqual "GA to the first" (Just first) ((.gaGoal) <$> final.ga)
+          final = atEnd states
+      assertEqual "one before the finish" [earlier] (activeCrystals level (atTime 0 states))
+      assertEqual "all after it" [earlier, later] (activeCrystals level final)
+      assertEqual "beam on the second" (Just later) (fst <$> final.beam)
+      assertEqual "GA to the first" (Just earlier) ((.gaGoal) <$> final.ga)
   ]
 
 -- | A test for each case, so that they run at the same time.
@@ -793,25 +807,25 @@ eachOf cases test = [testCase (show c) (test c) | c <- cases]
 proceduralTests :: [TestTree]
 proceduralTests =
   [ testCase ("every section can be passed the way it was made, map " <> show recipe.mapNumber) $ do
-      let whole = head (filter playable (buildMap recipe))
+      whole <- maybe (assertFailure "never playable") pure (find playable (buildMap recipe))
       forM_ (zip [0 ..] (reverse whole.made)) $ \(n, stage) ->
-        assertBool (show n <> ": " <> describe stage.route.way) (stage.route.way.after `elem` launches whole.soFar.level n stage)
+        assertBool (show (n :: Int) <> ": " <> toString (describe stage.route.way)) (stage.route.way.after `elem` launches whole.soFar.level n stage)
   | recipe <- [defaultRecipe{mapNumber = 2, easiest = 10, hardest = 25}, defaultRecipe{mapNumber = 3, turns = 2, obstacles = 2}, endlessRecipe 4]
   ]
     ++ [ testCase "infinite mode starts out into the fog, and what it adds later is out of sight" $ do
            let course = [m.soFar.level.checkpoints | m <- buildMap (endlessRecipe 1), playable m, m.steps == 0]
                far a b = norm ((.cpCentre) b - a.cpCentre)
-           assertBool "into the fog" (all (> fogFar) [far a b | first <- take 1 course, a <- take 1 first, b <- take 1 (reverse first)])
+           assertBool "into the fog" (all (> fogFar) [far a b | start <- take 1 course, a <- take 1 start, b <- take 1 (reverse start)])
            assertBool "out of sight" (all (> outOfSight) [far a b | longer <- take 1 (filter ((> lead + 3) . length) course), (a, b) <- zip longer (drop lead longer)])
        , testGroup "a launch works for no longer than the menu says" . eachOf [10, 25] $ \n ->
            forM_ (sectionsFrom 3 n n) $ \(level, stage) ->
-             assertBool (describe stage.route.way) (fromIntegral (length (launches level 0 stage)) * tickMs <= fst (marginsOf defaultRecipe n))
+             assertBool (toString (describe stage.route.way)) (fromIntegral (length (launches level 0 stage)) * tickMs <= fst (marginsOf defaultRecipe n))
        , testGroup "hard maps use many different jumps" . eachOf [1 .. 4] $ \mapNumber -> do
-           let tricks = map (.trick) (catMaybes (sectionsOf defaultRecipe{sections = 10, easiest = 15, hardest = 25, mapNumber}))
-           assertBool (unlines (map show tricks)) (length (nub tricks) >= 7 && all ((== 1) . length) (group tricks))
+           let tricks = map (show . (.trick)) (catMaybes (sectionsOf defaultRecipe{sections = 10, easiest = 15, hardest = 25, mapNumber}))
+           assertBool (toString (unlines tricks)) (length (ordNub tricks) >= 7 && all ((== 1) . length) (group tricks))
        , testCase "in hard maps, no other GA gets the orb that is on GA" $
            forM_ (sectionsFrom 8 18 22) $ \(level, stage) ->
-             assertEqual (describe stage.route.way) [] $
+             assertEqual (toString (describe stage.route.way)) [] $
                [ start
                | not (leaps stage.route.way.start)
                , start <- [Mparkour.Ways.plain, crouchGa, reverseCrouchGa]
@@ -826,24 +840,24 @@ proceduralTests =
                  where
                    flight = concat (drop 1 s.route.trail)
                    under p = any (\poly -> or [distanceTo poly (p + V3 0 y 0) <= 0 | y <- [standHeight, standHeight + 0.5 .. standHeight + 4]]) (map (.poly) s.blocks <> s.red)
-               said = unlines (map (describe . (.route.way)) sections)
+               said = toString (unlines (map (describe . (.route.way)) sections))
            assertBool ("roofs: " <> said) (length (filter roofed sections) * 2 < length sections)
            assertBool "up and down" (length (filter (\s -> s.to.cpCentre.y > s.from.cpCentre.y + 1) sections) <= 4)
            assertBool "short" (all (\s -> s.route.seconds - tickDt * fromIntegral (begins s.route.way.start) < 2.8) sections)
        , testCase "sections with an orb beside the checkpoint need the bhop back" $
            forM_ regaining $ \(level, stage) -> do
              let way = stage.route.way
-             assertEqual (describe way) [] $
+             assertEqual (toString (describe way)) [] $
                [ tick
                | (tick, p) <- pulledBy level 0 stage
                , any (\(yaw, forward, end) -> isJust (arrives (playedKeys level yaw (pitchOf way.move) (launchKeys way.move <> [(0, Press Forward), (forward, Release Forward), (end, Release Jump)]) p{bhopStored = False}))) (steering stage tick)
                ]
-       , testGroup "a map can be made whatever is allowed" . eachOf (Set.empty : map Set.singleton (range (minBound, maxBound))) $ \allowed ->
+       , testGroup "a map can be made whatever is allowed" . eachOf (Set.empty : map one (range (minBound, maxBound))) $ \allowed ->
            length (catMaybes (sectionsOf defaultRecipe{sections = 8, easiest = 10, allowed})) @?= 8
        , testGroup "the ways only need what is allowed" . eachOf [(Slingshot, "SJ"), (SuperJump, "sling"), (CancelGa, "sling")] $ \(tech, other) ->
            [ describe s.route.way
-           | Just s <- sectionsOf defaultRecipe{sections = 3, allowed = Set.singleton tech}
-           , any (`isInfixOf` describe s.route.way) [other, "crouch", "bhop"]
+           | Just s <- sectionsOf defaultRecipe{sections = 3, allowed = one tech}
+           , any (`T.isInfixOf` describe s.route.way) [other, "crouch", "bhop"]
            ]
              @?= []
        ]
@@ -880,12 +894,12 @@ wayTests =
       let times = map (.seconds) (found [] (V3 0 0 (-25)))
       assertBool "several" (length times > 3)
       assertBool "in order" (and (zipWith (<=) times (drop 1 times)))
-  , testCase "a tall tower takes a superjump" $ filter (not . isInfixOf "SJ") (map (describe . (.way)) (found [tower 16] (V3 0 16 (-22)))) @?= []
+  , testCase "a tall tower takes a superjump" $ filter (not . T.isInfixOf "SJ") (map (describe . (.way)) (found [tower 16] (V3 0 16 (-22)))) @?= []
   , testCase "none is too far" $ map (describe . (.way)) (found [] (V3 0 0 (-200))) @?= []
   , testCase "none goes through a wall" $ map (describe . (.way)) (found [box (V3 0 20 (-19)) (V3 100 20 1)] (V3 0 0 (-25))) @?= []
   ]
   where
-    found solids to = last (waysThrough (scene (map (Ground,) solids <> [ground]) [V3 0 5 (-14)] [0, to]){checkpoints = map (circle 2.5 (Uses 1)) [0, to]} 0)
+    found solids to = lastOr [] (waysThrough (scene (map (Ground,) solids <> [ground]) [V3 0 5 (-14)] [0, to]){checkpoints = map (circle 2.5 (Uses 1)) [0, to]} 0)
     tower high = box (V3 0 (high / 2) (-22)) (V3 3 (high / 2) 3)
 
 -- | Tries at the ways of hard sections, each with one thing off.
@@ -907,9 +921,9 @@ feedbackTests =
   ]
     ++ [testCase "nothing is off" $ [describe w | (level, w) <- sections <> map (fmap (.route.way)) regaining, isJust (failure level w id)] @?= []]
   where
-    sections = [(level, s.route.way) | (level, s) <- sectionsFrom 8 17 20 <> sectionsMade defaultRecipe{sections = 2, easiest = 17, hardest = 17, allowed = Set.singleton SuperJump}, s.route.way.start `elem` [Mparkour.Ways.plain, crouchGa]]
+    sections = [(level, s.route.way) | (level, s) <- sectionsFrom 8 17 20 <> sectionsMade defaultRecipe{sections = 2, easiest = 17, hardest = 17, allowed = one SuperJump}, s.route.way.start `elem` [Mparkour.Ways.plain, crouchGa]]
     isSj w = techOf w == "SJ"
-    launchName w = case techOf w of c : rest -> toUpper c : rest; [] -> []
+    launchName = capital . techOf
     launchTime w = fromIntegral (begins w.start + w.after) * tickMs
     later by e = e{evTime = e.evTime + by}
     fromLaunch w f = map (\e -> if e.evTime > launchTime w then f e else e)
@@ -931,24 +945,24 @@ feedbackTests =
 ghostFollows :: Level -> Assertion
 ghostFollows course = forM_ [6, 300] $ \size -> do
   let parts = [(if from == 0 then Just start else Nothing, Seq.take size (Seq.drop from whole.inputs)) | from <- [0, size .. 299]]
-      ghost = foldl' (\g (new, inputs) -> play <$> hear "" new inputs g) Nothing parts
-  ((.now) <$> ghost) @?= Just end
+      ghost = foldl' (\g (new, inputs) -> play =<< hear "" new inputs g) Nothing parts
+  ((.now) <$> ghost) @?= Just final
   where
-    (whole, end) = runsOf course !! 300
+    (whole, final) = runOf course 300
     start = whole.start
-    play g = until (\g' -> g'.played == length g.heard.inputs) (follow 16 (Just course)) g
+    play g = find (\g' -> g'.played == length g.heard.inputs) (iterate (follow 16 (Just course)) g)
 
 -- | It is where the run was after as many ticks, also when the timer goes back.
 ghostRaces :: Level -> Assertion
-ghostRaces course = zipWithM_ (@?=) (mapMaybe (fmap (.now)) (drop 1 (scanl (\g at -> race at course <$> g) ghost times))) [snd (runsOf course !! ceiling at) | at <- times]
+ghostRaces course = zipWithM_ (@?=) (mapMaybe (fmap (.now)) (drop 1 (scanl (\g at -> race at course <$> g) ghost times))) [snd (runOf course (ceiling at)) | at <- times]
   where
-    (whole, _) = runsOf course !! 300
+    (whole, _) = runOf course 300
     ghost = hear "" (Just whole.start) whole.inputs Nothing
     times = [0, 0.4 .. 100] <> [0.7, 1.2 .. 50]
 
--- | A run and where it is, after each of its ticks.
-runsOf :: Level -> [(Log, PlayerState)]
-runsOf course = iterate tick (Log start mempty, standing course start)
+-- | A run of so many ticks and where it ends.
+runOf :: Level -> Int -> (Log, PlayerState)
+runOf course ticks = foldl' (\now _ -> tick now) (Log start mempty, standing course start) [1 .. ticks]
   where
     start = Start{number = 1, origin = FromFile "", yaw = 0.3, pitch = 0, held = Set.fromList [Forward]}
     tick (l, p) = (record now l, tickPlayer course now p)

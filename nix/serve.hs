@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE NoImplicitPrelude #-}
 
 -- | Serves the site on localhost for `nix run`: serve [--dev MAPS] DIRECTORY [PORT]
 --
@@ -10,7 +11,7 @@ import Data.Text (isSuffixOf)
 import Network.Wai (Application, mapResponseHeaders, pathInfo)
 import Network.Wai.Application.Static (defaultFileServerSettings, ssMaxAge, staticApp)
 import Network.Wai.Handler.Warp (defaultSettings, runSettings, setHost, setPort)
-import System.Environment (getArgs)
+import Relude
 import WaiAppStatic.Types (MaxAge (NoStore))
 
 main :: IO ()
@@ -21,8 +22,8 @@ main = do
     _ -> pure (Nothing, args)
   (directory, port) <- case rest of
     [directory] -> pure (directory, 8000)
-    [directory, port] -> pure (directory, read port)
-    _ -> fail "usage: serve [--dev MAPS] DIRECTORY [PORT]"
+    [directory, port] | Just number <- readMaybe port -> pure (directory, number)
+    _ -> die "usage: serve [--dev MAPS] DIRECTORY [PORT]"
   putStrLn ("Serving on http://localhost:" <> show port)
   mapM_ (\dir -> putStrLn ("Development: maps from " <> dir <> ", reloaded when they change")) maps
   runSettings (setHost "127.0.0.1" (setPort port defaultSettings)) (maybe id dev maps (files directory))

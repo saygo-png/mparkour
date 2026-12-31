@@ -38,7 +38,7 @@ endless recipe = recipe.sections == maxBound
 data Tech = Slingshot | SlingDown | SuperJump | CancelGa | CrouchGa | ReverseCrouchGa | BunnyHop
   deriving stock (Show, Read, Eq, Ord, Ix, Bounded)
 
-techName :: Tech -> String
+techName :: Tech -> Text
 techName = \case
   Slingshot -> "Slingshot"
   SlingDown -> "Slingdown"

@@ -13,7 +13,7 @@
       # The native GHC the game's package set builds with; the default is
       # haskellPackages', which would mean downloading another GHC.
       inherit (haskellPackages) ghc;
-      libraries = p: [p.aeson p.base64-bytestring];
+      libraries = p: [p.aeson p.base64-bytestring p.relude];
     }
     ../web/SingleFile.hs;
 in

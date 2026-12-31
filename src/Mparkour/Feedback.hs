@@ -1,8 +1,8 @@
 -- | What went wrong when the player tried a way and didn't get there.
-module Mparkour.Feedback (Try, noTry, watch, mistake) where
+module Mparkour.Feedback (Try, noTry, watch, mistake, capital) where
 
-import Data.Bifunctor (first)
 import Data.Set qualified as Set
+import Data.Text qualified as T
 import Mparkour.Level
 import Mparkour.Prelude
 import Mparkour.Sim
@@ -49,9 +49,9 @@ watch tick now before after t0
       Release Crouch -> c{released = Just e.evTime}
       _other -> c
     launched = case t.launched of
-      Just l -> Just l{later = foldl' (flip (:)) l.later now}
+      Just l -> Just l{later = reverse now <> l.later}
       Nothing -> left <$ guard (isJust before.ga && isNothing after.ga)
-    left = Launched{tick, place = before.pos, event, later = foldl' (flip (:)) [Event at after.yaw after.pitch (Press a) | a <- Set.toList before.held] (sooner <> rest)}
+    left = Launched{tick, place = before.pos, event, later = reverse (sooner <> rest) <> [Event at after.yaw after.pitch (Press a) | a <- toList before.held]}
     (sooner, others) = break (leaves . (.evKind)) now
     (event, rest) = maybe (Nothing, others) (first Just) (uncons others)
     at = maybe (fromIntegral tick * tickMs) (.evTime) event
@@ -76,13 +76,13 @@ data Flight = Flight
 -- difference is played alone, with everything else as in the way. The worst one is that which ends the
 -- furthest from where the way does, first of those that miss the checkpoint. If the way works with all of
 -- them together, the steering was off.
-mistake :: Level -> Int -> Way -> Int -> Try -> Maybe String
+mistake :: Level -> Int -> Way -> Int -> Try -> Maybe Text
 mistake whole n w now t = do
   (gaTick, player, crouch) <- t.pulled
   goal <- level.checkpoints !? (n + 1)
   let
     bearing at = yawTo (goal.cpCentre - at)
-    launchOf f = let pulls = take f.launchAt (gaFrom level f.from f.begin) in (length pulls == f.launchAt, foldl' (\_ p -> p) f.from pulls)
+    launchOf f = let pulls = take f.launchAt (gaFrom level f.from f.begin) in (length pulls == f.launchAt, lastOr f.from pulls)
     -- If GA ends before the launch, there is none.
     fly f = let (inTime, q) = launchOf f in q : playedKeys level (bearing q.pos + f.turned) f.tilt (if inTime then f.keys else drop (launchKey + 1) f.keys) q
     launchKey = length (takeWhile (not . leaves . snd) (keysOf w))
@@ -96,10 +96,10 @@ mistake whole n w now t = do
       where
         states = take (2 * length flown' + ticksIn 1) (fly f)
         there = arrives states
-    endOf = foldl' (\_ p -> p.pos) 0
+    endOf = maybe 0 (.pos) . viaNonEmpty last
     beginning = if leaps w.start then [("GA from the wrong place", \f -> f{from = player, begin = plain})] else place <> crouching
       where
-        place = [(printf "GA from %.1f m off the middle" away, \f -> f{from = middle{pos = player.pos, vel = player.vel, grounded = player.grounded}}) | let away = norm (player.pos - middle.pos), away > 0.05]
+        place = [("GA from " <> decimals 1 away <> " m off the middle", \f -> f{from = middle{pos = player.pos, vel = player.vel, grounded = player.grounded}}) | let away = norm (player.pos - middle.pos), away > 0.05]
         crouching = [(said, \f -> f{begin = begun}) | let begun = startOf gaTick player crouch, Just said <- [crouchOff gaTick crouch w.start begun]]
     -- From the launch key on.
     differences l event = launching <> looking <> concat [keyOff l i key | (i, key) <- zip [0 ..] way.keys, i /= launchKey]
@@ -111,8 +111,8 @@ mistake whole n w now t = do
           _sling -> [(degrees up' "high" "low", \f -> f{tilt = event.evPitch}) | let { up' = event.evPitch - pitchOf w.move }, off up'] <> sideways event
         sideways e = [(degrees left "far left" "far right", \f -> f{turned = way.turned + left}) | let left = wrapped (e.evYaw - bearing l.place - way.turned), off left]
         off angle = abs angle > 0.002
-    degrees :: Double -> String -> String -> String
-    degrees angle more less = printf "aimed %.1f° too %s" (abs angle * 180 / pi) (if angle > 0 then more else less)
+    degrees :: Double -> Text -> Text -> Text
+    degrees angle more less = "aimed " <> decimals 1 (abs angle * 180 / pi) <> "° too " <> (if angle > 0 then more else less)
     keyOff l i (k, kind) = case sortOn (distance k) [e | e <- l.later, same e.evKind kind, all (\other -> distance k e <= distance other e) [k' | (k', kind') <- way.keys, kind' == kind]] of
       e : _ -> [(said, moved (floor (e.evTime / tickMs) - l.tick)) | Just said <- [timing name (l.tick + k) e.evTime]]
       [] -> case kind of
@@ -130,7 +130,7 @@ mistake whole n w now t = do
           Release Back -> "back release"
           _letGo -> "GA release"
     -- The worst of some differences.
-    worst found = listToMaybe (sortOn (Down . fst) [(m, said) | (said, change) <- found, let m = missed (change way), snd m > 0.01])
+    worst found = listToMaybe (sortWith (Down . fst) [(m, said) | (said, change) <- found, let m = missed (change way), snd m > 0.01])
     launch =
       t.launched >>= \l -> case l.event of
         Just event -> Just (l, event)
@@ -175,7 +175,7 @@ startOf gaTick player c
     since = maybe settled (\at -> min settled (gaTick - floor (at / tickMs) + 1))
 
 -- | What was off about the crouch before a GA, from how it should have been and how it was.
-crouchOff :: Int -> Crouching -> Start -> Start -> Maybe String
+crouchOff :: Int -> Crouching -> Start -> Start -> Maybe Text
 crouchOff gaTick c wanted was = case (wanted, was) of
   (Start down up', Start down' up'')
     | wanted == was -> Nothing
@@ -188,16 +188,14 @@ crouchOff gaTick c wanted was = case (wanted, was) of
   _leapt -> Nothing
 
 -- | How far a key was from the tick that it should have been in.
-timing :: String -> Int -> Double -> Maybe String
+timing :: Text -> Int -> Double -> Maybe Text
 timing name tick at
-  | at < from = Just (printf "%s %d ms early" name (ceiling (from - at) :: Int))
-  | at >= to = Just (printf "%s %d ms late" name (max 1 (ceiling (at - to)) :: Int))
+  | at < from = Just (name <> " " <> show (ceiling (from - at) :: Int) <> " ms early")
+  | at >= to = Just (name <> " " <> show (max 1 (ceiling (at - to)) :: Int) <> " ms late")
   | otherwise = Nothing
   where
     from = fromIntegral tick * tickMs
     to = from + tickMs
 
-capital :: String -> String
-capital = \case
-  c : rest -> toUpper c : rest
-  [] -> []
+capital :: Text -> Text
+capital text = T.toUpper (T.take 1 text) <> T.drop 1 text

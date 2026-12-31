@@ -2,7 +2,7 @@
 -- send theirs, and the player's own best run. So a ghost can only do what the rules allow (AGENTS.md section 12).
 module Mparkour.Ghosts where
 
-import Data.Sequence (Seq, (|>))
+import Data.Sequence ((|>))
 import Data.Sequence qualified as Seq
 import Mparkour.Level
 import Mparkour.Prelude
@@ -12,7 +12,7 @@ import Mparkour.Sim
 -- | Where a course comes from, so that everyone can make it.
 data Origin
   = -- | A map, by its file name. It is empty while there is no course.
-    FromFile String
+    FromFile Text
   | Made Recipe
   deriving stock (Eq, Show, Read)
 
@@ -29,11 +29,11 @@ data Log = Log
   deriving stock (Eq)
 
 -- | The inputs of a tick as text, to send or save them.
-tickToText :: [Event] -> String
+tickToText :: [Event] -> Text
 tickToText inputs = show [(e.evYaw, e.evPitch, e.evKind) | e <- inputs]
 
-tickFromText :: String -> [Event]
-tickFromText text = [Event 0 evYaw evPitch evKind | (evYaw, evPitch, evKind) <- concat (readMaybe text)]
+tickFromText :: Text -> [Event]
+tickFromText text = [Event 0 evYaw evPitch evKind | (evYaw, evPitch, evKind) <- concat (readText text)]
 
 standing :: Level -> Start -> PlayerState
 standing level s = (newPlayer level){yaw = s.yaw, pitch = s.pitch, held = s.held}
@@ -46,7 +46,7 @@ record events r = foldr seq r{inputs = r.inputs |> needed} needed
     needed = [e | (e, later) <- zip events (drop 1 (True <$ events) <> [False]), e.evKind /= Look || not later]
 
 data Ghost = Ghost
-  { name :: String
+  { name :: Text
   , heard :: Log
   , played :: Int
   , before :: PlayerState
@@ -59,7 +59,7 @@ data Ghost = Ghost
   }
 
 -- | A ghost after hearing the start of a run and its inputs so far, or without a start only new inputs.
-hear :: String -> Maybe Start -> Seq [Event] -> Maybe Ghost -> Maybe Ghost
+hear :: Text -> Maybe Start -> Seq [Event] -> Maybe Ghost -> Maybe Ghost
 hear name start inputs old = case (start, old) of
   (Nothing, Just g) -> Just g{heard = g.heard{inputs = g.heard.inputs <> inputs}}
   (Just s, Just g) | s == g.heard.start -> Just g{name, heard = g.heard{inputs}}

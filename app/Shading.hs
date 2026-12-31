@@ -10,7 +10,7 @@ import Web
 extendChunk :: MisoString -> (MisoString -> MisoString) -> IO ()
 extendChunk name f = do
   chunks <- jsg "THREE" ! "ShaderChunk"
-  setField chunks name . f . (<> "\n") =<< get chunks name
+  setField chunks name . f . (<> "\n") =<< prop chunks name
 
 -- | Call it once, before anything is drawn. The stars go before the fog, in the chunk that
 -- every material includes.
@@ -52,7 +52,7 @@ starFragment =
   """
 
 -- | A colour in GLSL, in sRGB.
-glslColour :: Colour -> String
+glslColour :: Colour -> MisoString
 glslColour c = "(vec3" <> show (round r :: Int, round g :: Int, round b :: Int) <> " / 255.0)"
   where
     V3 r g b = channels c

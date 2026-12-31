@@ -1,21 +1,29 @@
--- | What nearly every module uses.
-module Mparkour.Prelude (module X, every) where
+-- | What nearly every module uses, besides relude.
+module Mparkour.Prelude (module X, every, lastOr, isBlank, readText, decimals) where
 
-import Control.Applicative as X ((<|>))
-import Control.Monad as X (forM, forM_, guard, mfilter, unless, void, when, zipWithM, zipWithM_)
-import Data.Char as X (isSpace, isUpper, toLower, toUpper)
-import Data.Containers.ListUtils as X (nubOrd)
+import Data.Char as X (isSpace, isUpper)
 import Data.Ix as X (Ix)
 import Data.Ix qualified as Ix
-import Data.List as X (delete, find, intercalate, isPrefixOf, isSuffixOf, partition, sort, sortOn, stripPrefix, tails, uncons, unfoldr, (!?), (\\))
-import Data.Maybe as X (catMaybes, fromMaybe, isJust, isNothing, listToMaybe, mapMaybe, maybeToList)
-import Data.Ord as X (Down (..))
-import Data.Set as X (Set)
+import Data.List as X (delete, lookup, partition, (!?), (\\))
+import Data.Text qualified as T
 import Mparkour.Config as X
 import Mparkour.Math as X
-import Text.Printf as X (printf)
-import Text.Read as X (readMaybe)
+import Numeric (showFFloat)
 
 -- | All values of a type.
 every :: (Ix a, Bounded a) => [a]
 every = Ix.range (minBound, maxBound)
+
+-- | The last of some things, or else this.
+lastOr :: a -> [a] -> a
+lastOr x = fromMaybe x . viaNonEmpty last
+
+isBlank :: Text -> Bool
+isBlank = T.all isSpace
+
+readText :: (Read a) => Text -> Maybe a
+readText = readMaybe . toString
+
+-- | A number with so many decimals.
+decimals :: Int -> Double -> Text
+decimals n x = toText (showFFloat (Just n) x "")

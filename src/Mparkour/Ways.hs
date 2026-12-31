@@ -2,6 +2,7 @@
 module Mparkour.Ways where
 
 import Data.Map.Strict qualified as Map
+import GHC.Float (log)
 import Mparkour.Level
 import Mparkour.Prelude
 import Mparkour.Sim
@@ -98,7 +99,7 @@ gaKeys level p s = case s of
   Leap side run _ -> andThen (keysAt side 0 [(0, Press Forward), (run, Press Jump), (run + 1, Release Jump)]) [Release Forward]
   Relay launch yaw pitch _ -> andThen (aimed p [(0, Press GA)] ++ keysAt yaw pitch [(launch, Press Jump), (launch + 1, Release Jump)]) [Release GA]
   where
-    andThen keys done = keys ++ aimed (foldl' (\_ q -> q) p (runLog level p keys (begins s))) [(begins s, key) | key <- done ++ [Press GA]]
+    andThen keys done = keys ++ aimed (lastOr p (runLog level p keys (begins s))) [(begins s, key) | key <- done ++ [Press GA]]
     aimed q keys = concat [keysAt (yawTo toCrystal) (asin (normalize toCrystal).y) keys | toCrystal <- map (subtract (eyePos q)) (take 1 (activeCrystals level q))]
 
 -- | Keys by their ticks. They come in the middle of a tick, so that rounding can't move them to another.
@@ -143,8 +144,8 @@ routeOf way (started, pulled) flight = Route{way, seconds = tickDt * fromIntegra
       (a, b) -> (map fst a, if null b then [] else map snd b)
 
 -- | The techs of a way, and when to launch.
-describe :: Way -> String
-describe w = begun <> " + " <> techOf w <> angle <> concat [" + bhop" | isJust w.bhop] <> printf ", launch after %.2f s" (tickDt * fromIntegral w.after)
+describe :: Way -> Text
+describe w = begun <> " + " <> techOf w <> angle <> memptyIfFalse (isJust w.bhop) " + bhop" <> ", launch after " <> decimals 2 (tickDt * fromIntegral w.after) <> " s"
   where
     begun = case w.start of
       Start 0 _ -> "GA"
@@ -158,7 +159,7 @@ describe w = begun <> " + " <> techOf w <> angle <> concat [" + bhop" | isJust w
       _sling -> " " <> show (round (pitchOf w.move * 180 / pi) :: Int) <> "°"
 
 -- | The name of a way's launch.
-techOf :: Way -> String
+techOf :: Way -> Text
 techOf w = case w.move of
   Sling pitch -> if w.end <= 1 && pitch < 0 then "slingdown" else "sling"
   BackSling _ -> "backwards sling"

@@ -25,6 +25,11 @@
       url = "https://registry.npmjs.org/@bjorn3/browser_wasi_shim/-/browser_wasi_shim-0.4.2.tgz";
       flake = false;
     };
+    # hlint's rules for relude.
+    relude-hints = {
+      url = "file+https://raw.githubusercontent.com/kowainik/relude/v1.2.2.2/.hlint.yaml";
+      flake = false;
+    };
     # Connects the players of a room.
     trystero = {
       url = "file+https://esm.sh/@trystero-p2p/nostr@0.27.0/es2022/nostr.bundle.mjs";
@@ -149,9 +154,10 @@
       hlint = pkgs.runCommand "mparkour-hlint" {nativeBuildInputs = [pkgs.hlint];} ''
         cd ${lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [./.hlint.yaml ./src ./app ./test ./web/SingleFile.hs];
+          fileset = lib.fileset.unions [./.hlint.yaml ./src ./app ./test ./nix ./web/SingleFile.hs];
         }}
-        hlint src app test web
+        ln -s ${inputs.relude-hints} $TMPDIR/relude.yaml # hlint wants that ending.
+        hlint --hint=.hlint.yaml --hint=$TMPDIR/relude.yaml app nix src test web
         touch $out
       '';
 

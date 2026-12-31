@@ -72,19 +72,19 @@ frameTiming :: FrameStats -> View a b model action
 frameTiming s =
   div_
     [class_ "frames"]
-    [ row (printf "budget %.2f ms (%.0f Hz)" b (1000 / b))
-    , row (printf "worst in 1 s %.2f ms" worst)
-    , row (printf "draw %.2f ms" s.drawMs)
-    , row (printf "%d missed in 10 s, %d in all" (length s.missed) s.missedTotal)
+    [ row ("budget " <> decimals 2 b <> " ms (" <> decimals 0 (1000 / b) <> " Hz)")
+    , row ("worst in 1 s " <> decimals 2 worst <> " ms")
+    , row ("draw " <> decimals 2 s.drawMs <> " ms")
+    , row (show (length s.missed) <> " missed in 10 s, " <> show s.missedTotal <> " in all")
     , -- The gaps of the last 2 s, oldest on the left; the line is the budget.
       svg_
-        [viewBox_ ("0 0 " <> ms (show width) <> " 30"), fill_ "none"]
+        [viewBox_ ("0 0 " <> show width <> " 30"), fill_ "none"]
         [ polyline_ [points_ (line [(0, b), (width, b)]), stroke_ "var(--fg4)"]
         , polyline_ [points_ (line (zip [width, width - 1 ..] (map snd s.gaps))), stroke_ "var(--yellow)"]
         ]
     ]
   where
-    row content = div_ [] [text (ms (content :: String))]
+    row content = div_ [] [text (ms (content :: Text))]
     b = budget s
     worst = foldl' max 0 [g | (at, g) <- s.gaps, at > maybe 0 fst (listToMaybe s.gaps) - 1000]
     width = 300 :: Int

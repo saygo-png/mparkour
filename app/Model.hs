@@ -2,10 +2,6 @@
 -- Each frame runs the fixed-rate sim up to the frame's time.
 module Model where
 
-import Control.Monad ((<$!>))
-import Data.Bifunctor (first)
-import Data.Function (on)
-import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Map.Strict qualified as Map.Strict
 import Data.Set qualified as Set
@@ -21,6 +17,7 @@ import Mparkour.Procedural
 import Mparkour.Sim
 import Mparkour.Track (Track (..))
 import Mparkour.Ways (Route (way), waysThrough)
+import Relude.Extra.Tuple (traverseToSnd)
 import Sound (Sound (..))
 import Storage (Options (..))
 import System.Random (StdGen, randomR)
@@ -65,7 +62,7 @@ data Model = Model
   , guide :: Maybe Guide
   -- ^ For the player who asks for the fastest way.
   , try :: Try
-  , wrong :: Maybe String
+  , wrong :: Maybe Text
   -- ^ What was the most off when the player last failed at a way.
   , mine :: Log
   -- ^ The run here.
@@ -149,7 +146,7 @@ data GameMap = GameMap
   }
 
 -- | A completed run: how long it took, and when it was finished ("" if that wasn't saved).
-data Run = Run {seconds :: Double, date :: String}
+data Run = Run {seconds :: Double, date :: Text}
   deriving stock (Eq, Show, Read)
 
 -- | Whether the menu shows them the same (levels can't be compared).
@@ -205,7 +202,7 @@ initialModel phone options seed bestScore =
 
 -- | The run that was just finished, with the date. It is the best to race unless the ghost was as fast. A ghost
 -- that never finishes, as the map or the rules have changed since, loses too.
-addRun :: String -> Model -> Model
+addRun :: Text -> Model -> Model
 addRun date m = m{maps = Map.adjust (\g -> g{runs = Run{seconds = runSeconds m.cur, date} : g.runs, best = if beaten then Just m.mine else g.best}) m.mapName m.maps}
   where
     beaten = null [() | Just Ghost{now} <- [m.rival], isJust now.finishedAt, runSeconds now <= runSeconds m.cur]
@@ -313,8 +310,8 @@ mapProblem file why m = m{problem = Just ("The map didn't load: " <> file <> ": 
 
 -- | Swaps in a new version of a map. If it is being played, the place in the run stays unless its checkpoint is gone.
 -- If it doesn't load, the course stays.
-changeMap :: MisoString -> MisoString -> Model -> Model
-changeMap file src m = case parseMap (fromMisoString src) of
+changeMap :: MisoString -> Text -> Model -> Model
+changeMap file src m = case parseMap src of
   Left err -> mapProblem file (ms err) m
   Right level
     | file /= m.mapName -> loaded
@@ -343,7 +340,7 @@ nextFrame t raws camera made m0 = case m0.planned of
     seekWays . moveGhosts frameMs . runTicks maxTicksPerFrame $
       m1{lastFrame = Just t, menuPages = if m0.menuPages == 0 then 0 else min 5 (m0.menuPages + 1), camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
   where
-    withMade m = foldl' (flip grown) m made
+    withMade m = flipfoldl' grown m made
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = withMade $ takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
 
@@ -395,7 +392,7 @@ seekWays m
 
 -- | The way that the player looks at, by its place in the list.
 pickedWay :: Guide -> Maybe (Int, Route)
-pickedWay g = (\i -> (i,) <$> known !? i) =<< if null known then Nothing else Just (g.choice `mod` length known)
+pickedWay g = traverseToSnd (known !?) =<< if null known then Nothing else Just (g.choice `mod` length known)
   where
     known = concat (take 1 g.ways)
 
@@ -475,12 +472,12 @@ runTick m =
 
 -- | With a toggled GA, a press lets go of it if it is on. That is only known in the press's own tick: GA can end just before.
 toggled :: Bool -> [Event] -> [Event]
-toggled on = \case
+toggled isOn = \case
   [] -> []
   e : later -> case e.evKind of
-    Press GA | on -> e{evKind = LetGoGa} : toggled False later
+    Press GA | isOn -> e{evKind = LetGoGa} : toggled False later
     Press GA -> e : toggled True later
-    kind -> e : toggled (on && kind `notElem` [LetGoGa, Release GA, Respawn]) later
+    kind -> e : toggled (isOn && kind `notElem` [LetGoGa, Release GA, Respawn]) later
 
 -- | Follows the player's try, and once it fails, says what was the most off about it. Takes the game before
 -- the tick, the tick's events, and the game after it.

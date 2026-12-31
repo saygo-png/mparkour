@@ -1,9 +1,6 @@
 -- | Random obstacles for procedural sections, around the flights that get through.
 module Mparkour.Scenery (Draw, within, oneOf, chance, attempts, splits, Look (..), gate, touches) where
 
-import Control.Monad.State.Strict (StateT, evalStateT, lift, state)
-import Data.Foldable (asum)
-import Data.Functor ((<&>))
 import Mparkour.Geometry
 import Mparkour.Player
 import Mparkour.Prelude

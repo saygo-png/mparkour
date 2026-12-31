@@ -8,20 +8,21 @@ module Mparkour.MapFile (parseMap, parseAbout) where
 import Data.Char (digitToInt, isDigit)
 import Data.List (elemIndex)
 import Data.Ratio ((%))
+import Data.Text qualified as T
 import Mparkour.Level
 import Mparkour.Prelude
 
 -- | Reads a map, or says what is wrong and on which line.
-parseMap :: String -> Either String Level
+parseMap :: Text -> Either Text Level
 parseMap src = do
   (file, _) <- block (emptyBlock 0) numbered
   toLevel file.blocks
   where
     numbered = filter (not . skipped . snd) (zip [1 ..] (lines src))
-    skipped l = all isSpace l || "//" `isPrefixOf` l
+    skipped l = isBlank l || "//" `T.isPrefixOf` l
 
 -- | Reads only what the start of a map says of it: a level with nothing but its name, description and difficulty.
-parseAbout :: String -> Either String Level
+parseAbout :: Text -> Either Text Level
 parseAbout src = about (emptyBlock 0){keys = mapMaybe keyValue (takeWhile (`notElem` ["{", "}"]) (drop 1 (dropWhile (/= "{") (lines src))))}
 
 -- * Blocks
@@ -30,8 +31,8 @@ parseAbout src = about (emptyBlock 0){keys = mapMaybe keyValue (takeWhile (`notE
 -- is one too, on line 0.
 data Block = Block
   { line :: Int
-  , keys :: [(String, String)]
-  , faces :: [(Plane, String)]
+  , keys :: [(Text, Text)]
+  , faces :: [(Plane, Text)]
   -- ^ Each with its texture.
   , blocks :: [Block]
   }
@@ -39,11 +40,11 @@ data Block = Block
 emptyBlock :: Int -> Block
 emptyBlock line = Block{line, keys = [], faces = [], blocks = []}
 
-at :: Int -> String -> String
+at :: Int -> Text -> Text
 at n msg = "line " <> show n <> ": " <> msg
 
 -- | Reads the rest of a block from the numbered lines, and gives the lines after it.
-block :: Block -> [(Int, String)] -> Either String (Block, [(Int, String)])
+block :: Block -> [(Int, Text)] -> Either Text (Block, [(Int, Text)])
 block b = \case
   []
     | b.line == 0 -> Right (b, [])
@@ -58,11 +59,11 @@ block b = \case
     | otherwise -> Left (at n ("can't read " <> show l <> ". Is the map saved in the Quake or Valve 220 format?"))
 
 -- | Two quoted strings.
-keyValue :: String -> Maybe (String, String)
-keyValue l = listToMaybe [(k, v) | (k, l') <- reads l, (v, end) <- reads l', all isSpace end]
+keyValue :: Text -> Maybe (Text, Text)
+keyValue l = listToMaybe [(k, v) | (k, rest) <- reads (toString l), (v, end) <- reads rest, all isSpace end]
 
 -- | Three points (clockwise from outside) and a texture; alignment is skipped.
-face :: String -> Maybe (Plane, String)
+face :: Text -> Maybe (Plane, Text)
 face l = do
   ("(" : x0 : y0 : z0 : ")" : "(" : x1 : y1 : z1 : ")" : "(" : x2 : y2 : z2 : ")" : texture : _) <- Just (words l)
   p0 <- position [x0, y0, z0]
@@ -72,35 +73,33 @@ face l = do
   guard (norm n >= 1e-9)
   Just (Plane (normalize n) (dot (normalize n) p0), texture)
 
-position :: [String] -> Maybe Vec
+position :: [Text] -> Maybe Vec
 position s = do
   [x, y, z] <- traverse number s
   Just (V3 x z (negate y) ^/ 32)
 
--- | Also reads "-.5" and "1.", and is much faster than 'readMaybe', which is left with exponents.
-number :: String -> Maybe Double
-number = \case
-  '-' : rest -> negate <$> number rest
-  s
-    | null digits || not (all isDigit digits) -> readMaybe s
-    -- Doubles hold both of these exactly.
-    | value < 2 ^ (53 :: Int) && places <= 22 -> Just (value / 10 ^ places)
-    | otherwise -> Just (fromRational (value % 10 ^ places))
-    where
-      (whole, rest) = break (== '.') s
-      decimals = drop 1 rest
-      digits = whole <> decimals
-      places = length decimals
-      value :: (Num a) => a
-      value = foldl' (\n d -> 10 * n + fromIntegral (digitToInt d)) 0 digits
+-- | Also reads "-.5" and "1.", and is much faster than 'readText', which is left with exponents.
+number :: Text -> Maybe Double
+number s
+  | Just rest <- T.stripPrefix "-" s = negate <$> number rest
+  | T.null digits || not (T.all isDigit digits) = readText s
+  -- Doubles hold both of these exactly.
+  | value < 2 ^ (53 :: Int) && scale <= 10 ^ (22 :: Int) = Just (value / scale)
+  | otherwise = Just (fromRational (value % scale))
+  where
+    (whole, fraction) = T.drop 1 <$> T.breakOn "." s
+    digits = whole <> fraction
+    value, scale :: (Num a) => a
+    value = T.foldl' (\n d -> 10 * n + fromIntegral (digitToInt d)) 0 digits
+    scale = T.foldl' (\n _ -> 10 * n) 1 fraction
 
 -- * The level
 
-toLevel :: [Block] -> Either String Level
+toLevel :: [Block] -> Either Text Level
 toLevel es = do
-  world <- maybe (Left "the first entity must be worldspawn") Right (find ((== "worldspawn") . textOf "classname") (take 1 es))
+  world <- maybeToRight "the first entity must be worldspawn" (find ((== "worldspawn") . textOf "classname") (take 1 es))
   forM_ es $ \e ->
-    check e (textOf "classname" e `elem` ["trigger_kill", "checkpoint", "crystal", "orb_refresh", "orb_required"] ++ groups) $
+    check e (textOf "classname" e `elem` (["trigger_kill", "checkpoint", "crystal", "orb_refresh", "orb_required"] <> groups)) $
       "unknown entity " <> show (textOf "classname" e) <> " (editor/mparkour/mparkour.fgd lists the ones the game knows)"
 
   level <- about world
@@ -110,14 +109,14 @@ toLevel es = do
   -- A section is a layer with a checkpoint in it, and the order of the layers is the course's.
   placed <- forM (named ["checkpoint"]) $ \e -> do
     layer <- needed e "a checkpoint must be in a layer of its own, not in the default one. Each section is a layer" (layerOf e)
-    place <- optional layer "_tb_layer_sort_index" (readMaybe @Int)
+    place <- given layer "_tb_layer_sort_index" (readText @Int)
     pure ((place, layer.line), e)
-  let ordered = sortOn fst placed
+  let ordered = sortWith fst placed
       sections = map (snd . fst) ordered
   distinct placed $ \other -> "the checkpoint on line " <> show other <> " is in the same layer. Each section needs its own"
   checkpoints <- forM ordered $ \(_, e) -> do
     (centre, radius, lowest) <- extent e
-    ga <- optional e "ga" $ \s -> if map toLower s == "unlimited" then Just Unlimited else Uses <$> readMaybe s
+    ga <- given e "ga" $ \s -> if T.toLower s == "unlimited" then Just Unlimited else Uses <$> readText s
     pure (Checkpoint (withY lowest centre) radius (fromMaybe (Uses 1) ga) (textOf "hint" e))
   let sectionOf e = needed e ("this " <> textOf "classname" e <> " must be in a layer with a checkpoint") (layerOf e >>= (`elemIndex` sections) . (.line))
 
@@ -128,8 +127,8 @@ toLevel es = do
     check e (not required || section + 1 < length checkpoints) "this orb_required is in the last section, so there is no checkpoint for it to open"
     pure (Orb centre radius (if required then RequiredFor (section + 1) else Refresh) section)
   crystalsBy <- forM (named ["crystal"]) $ \e -> do
-    pos <- needed e "this crystal needs an origin" =<< optional e "origin" (position . words)
-    turn <- Turn <$> sectionOf e <*> (fromMaybe 0 <$> optional e "orbs" readMaybe)
+    pos <- needed e "this crystal needs an origin" =<< given e "origin" (position . words)
+    turn <- Turn <$> sectionOf e <*> (fromMaybe 0 <$> given e "orbs" readText)
     check e (turn.turnOrbs >= 0) "crystal's orbs can't be negative"
     pure (Crystal pos turn, e)
   -- The crystal can't be in two places at once.
@@ -149,43 +148,43 @@ toLevel es = do
       n <- lookup kind e.keys
       find (\g -> textOf "_tb_type" g == kind && textOf "_tb_id" g == n) es
 
-about :: Block -> Either String Level
+about :: Block -> Either Text Level
 about world = do
-  difficulty <- optional world "difficulty" $ \s -> find ((== map toLower s) . map toLower . difficultyName) every
+  difficulty <- given world "difficulty" $ \s -> find ((== T.toLower s) . T.toLower . difficultyName) every
   Right emptyLevel{levelName = fromMaybe "Untitled" (lookup "name" world.keys), description = textOf "description" world, difficulty}
 
 -- | What there must be, or else an error about a block.
-needed :: Block -> String -> Maybe a -> Either String a
-needed b msg = maybe (Left (at b.line msg)) Right
+needed :: Block -> Text -> Maybe a -> Either Text a
+needed b msg = maybeToRight (at b.line msg)
 
 -- | Checks that no two blocks have the same key. The message is given the line of the first.
-distinct :: (Ord k) => [(k, Block)] -> (Int -> String) -> Either String ()
+distinct :: (Ord k) => [(k, Block)] -> (Int -> Text) -> Either Text ()
 distinct keyed msg =
   forM_ (zip sorted (drop 1 sorted)) $ \((k, a), (k', b)) -> check b (k /= k') (msg a.line)
   where
-    sorted = sortOn fst keyed
+    sorted = sortWith fst keyed
 
-check :: Block -> Bool -> String -> Either String ()
+check :: Block -> Bool -> Text -> Either Text ()
 check b ok msg = needed b msg (guard ok)
 
-textOf :: String -> Block -> String
+textOf :: Text -> Block -> Text
 textOf k = fromMaybe "" . lookup k . (.keys)
 
 -- | An entity's key, unless it is missing or blank.
-optional :: Block -> String -> (String -> Maybe a) -> Either String (Maybe a)
-optional e k rd
-  | all isSpace v = Right Nothing
+given :: Block -> Text -> (Text -> Maybe a) -> Either Text (Maybe a)
+given e k rd
+  | isBlank v = Right Nothing
   | otherwise = Just <$> needed e ("can't read " <> k <> " " <> show v) (rd v)
   where
     v = textOf k e
 
-solid :: Block -> Either String Solid
+solid :: Block -> Either Text Solid
 solid b = Solid material <$> needed b "this brush doesn't close a solid" (brushPoly (map fst b.faces))
   where
-    material = if any (("slippery" `isSuffixOf`) . map toLower . snd) b.faces then Slippery else Ground
+    material = if any (("slippery" `T.isSuffixOf`) . T.toLower . snd) b.faces then Slippery else Ground
 
 -- | The middle of an entity's brushes, half their width across x and z, and their lowest height.
-extent :: Block -> Either String (Vec, Double, Double)
+extent :: Block -> Either Text (Vec, Double, Double)
 extent e =
   traverse solid e.blocks >>= \case
     [] -> Left (at e.line ("this " <> textOf "classname" e <> " needs a brush: its size is the size in the game"))

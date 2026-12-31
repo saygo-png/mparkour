@@ -3,7 +3,6 @@
 -- | How a section starts: where it goes, and the GA to its crystal. Ways out of that GA are played in the sim.
 module Mparkour.Pull where
 
-import Control.Monad.State.Strict (lift)
 import Data.Set qualified as Set
 import Mparkour.Gate
 import Mparkour.Geometry
@@ -90,7 +89,7 @@ data Pull = Pull
 pullOf :: Site -> Trick -> Draw Pull
 pullOf site trick = do
   yaw <- (site.recipe.turns *) <$> upTo (harder 0.4 1.1 1.3 h)
-  let around = ground : [o | s <- site.before, o <- s.platform <> s.blocks, isBeside 8 [from + far *^ dirOf yaw 0 | far <- [if trick.exit == Backwards then -20 else 0, 40]] o.poly]
+  let around = ground <> [o | s <- site.before, o <- s.platform <> s.blocks, isBeside 8 [from + far *^ dirOf yaw 0 | far <- [if trick.exit == Backwards then -20 else 0, 40]] o.poly]
       pulled start crystals orbs = played Pull{site, trick, yaw, start, crystals, orbs, gates = [], around, states = []}
       -- A crystal from a place, so far away and so much higher.
       crystalFrom place near far low high = do
@@ -114,8 +113,8 @@ pullOf site trick = do
       -- Too high to walk into, and too far away to come back from.
       pure (pulled start [crystal] [orbTo 0.5 (from + ((startOf site).cpRadius + 2.8) *^ dirOf side 0 + V3 0 2.5 0)])
     Relayed -> do
-      first <- crystalFrom from 7 12 3 6
-      let pull = pulled plain [first] []
+      relay <- crystalFrom from 7 12 3 6
+      let pull = pulled plain [relay] []
       launch <- oneOf [ticksIn 0.3 .. length pull.states]
       way <- (\pitch -> (wayOut pull launch (Sling pitch)){end = 1}) <$> within 0 0.7
       flight <- lift (flown (levelWith pull [] [] Nothing) pull.states way)
@@ -123,9 +122,9 @@ pullOf site trick = do
       later' <- (+ caught) <$> oneOf [4 .. 10]
       place <- lift (flight !? caught)
       again <- lift (flight !? later')
-      second <- crystalFrom again.pos 6 13 (-2) 4
+      goal <- crystalFrom again.pos 6 13 (-2) 4
       let start = Relay launch way.heading (pitchOf way.move) (launch + later')
-      pure (pulled start [first, second] [refreshOrb 0.8 (place.pos + V3 0 0.9 0)])
+      pure (pulled start [relay, goal] [refreshOrb 0.8 (place.pos + V3 0 0.9 0)])
   where
     played pull = let level = levelWith pull [] [] Nothing in pull{states = gaFrom level (standingAt level 0) pull.start}
     -- With a gate across the middle of the GA that only this kind of GA gets through.
@@ -139,7 +138,7 @@ pullOf site trick = do
       pure (played gated)
     h = site.h
     from = (startOf site).cpCentre
-    ground = maybe (error "no ground") obstacle (cuboid 0 (withY (-1) from) (V3 200 1 200))
+    ground = map obstacle (maybeToList (cuboid 0 (withY (-1) from) (V3 200 1 200)))
     upTo most = within (-most) most
 
 -- | A way out of a GA: a launch after so many ticks, and then a glide without an end.
@@ -206,5 +205,5 @@ landsOn :: Double -> Int -> [PlayerState] -> Maybe (Int, Vec)
 landsOn high after flight = case break (\(_, p) -> p.pos.y < high + landingReach) (drop after (zip [0 ..] flight)) of
   (_ : _, (n, p) : _) | p.vel.y <= 0 -> Just (n, p.pos)
   -- The ground ends it.
-  (before, []) | high <= 0 -> fmap (.pos) <$> listToMaybe (reverse before)
+  (before, []) | high <= 0 -> fmap (.pos) <$> viaNonEmpty last before
   _never -> Nothing

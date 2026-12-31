@@ -3,6 +3,7 @@
 {-# LANGUAGE MultilineStrings #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE NoImplicitPrelude #-}
 
 -- | Turns the built site into one HTML file that runs from file:// (CI attaches
 -- it to PRs). The module script is bundled with esbuild and inlined; fetched
@@ -11,23 +12,16 @@
 -- Usage: @nix run .#single-file -- SITE_DIR OUT.html@
 module Main (main) where
 
-import Control.Monad (filterM, forM)
 import Data.Aeson (encode, object, (.=))
 import Data.ByteString qualified as BS
 import Data.ByteString.Base64 qualified as Base64
-import Data.ByteString.Lazy qualified as BL
-import Data.List (intercalate)
 import Data.Map.Strict qualified as Map
-import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Text.Encoding qualified as T
-import Data.Text.IO qualified as T
+import Numeric (showFFloat)
+import Relude
 import System.Directory (doesDirectoryExist, listDirectory)
-import System.Environment (getArgs)
-import System.Exit (die)
 import System.FilePath (makeRelative, takeExtension, (</>))
 import System.Process (cwd, proc, readCreateProcess)
-import Text.Printf (printf)
 
 main :: IO ()
 main = do
@@ -35,18 +29,18 @@ main = do
     getArgs >>= \case
       [site, out] -> pure (site, out)
       _ -> die "usage: single-file SITE_DIR OUT.html"
-  html <- T.readFile (site </> "index.html")
+  html <- decodeUtf8 <$> readFileBS (site </> "index.html")
   (before, entry, after) <- maybe (die "index.html has no module script") pure (moduleScript html)
   -- esbuild resolves stdin imports from its working directory: the site.
   bundle <-
-    T.pack
+    toText
       <$> readCreateProcess
         (proc "esbuild" ["--bundle", "--format=esm", "--minify", "--log-level=warning", "--alias:three=./vendor/three/three.module.js"]){cwd = Just site}
-        (T.unpack entry)
+        (toString entry)
   files <- embedded site
   let page =
-        T.concat
-          [ Map.foldrWithKey inlineFont (T.unlines (filter (not . ("preload" `T.isInfixOf`)) (T.lines before))) files
+        mconcat
+          [ Map.foldrWithKey inlineFont (unlines (filter (not . ("preload" `T.isInfixOf`)) (lines before))) files
           , "<script>"
           , inline (shim files)
           , "</script>\n    <script type=\"module\">"
@@ -54,18 +48,14 @@ main = do
           , "</script>"
           , after
           ]
-      bytes = T.encodeUtf8 page
-  BS.writeFile out bytes
-  printf
-    "%s: %.1f MB, embeds %s\n"
-    out
-    (fromIntegral (BS.length bytes) / 1e6 :: Double)
-    (intercalate ", " (Map.keys files))
+      bytes = encodeUtf8 page
+  writeFileBS out bytes
+  putStrLn (out <> ": " <> showFFloat (Just 1) (fromIntegral (BS.length bytes) / 1e6 :: Double) " MB, embeds " <> intercalate ", " (Map.keys files))
 
 -- | Puts a font in the style that names it: CSS doesn't load through @fetch@.
 inlineFont :: FilePath -> File -> Text -> Text
 inlineFont path f
-  | f.mime == "font/woff2" = T.replace (T.pack path) ("data:font/woff2;base64," <> T.decodeUtf8 (Base64.encode f.bytes))
+  | f.mime == "font/woff2" = T.replace (toText path) ("data:font/woff2;base64," <> decodeUtf8 (Base64.encode f.bytes))
   | otherwise = id
 
 -- | The text before the module script, the script, and the text after it.
@@ -80,24 +70,24 @@ moduleScript html = do
     open = "<script type=\"module\">"
     close = "</script>"
 
-data File = File {mime :: Text, bytes :: BS.ByteString}
+data File = File {mime :: Text, bytes :: ByteString}
 
 -- | Every file the page fetches at run time, by site-relative path.
-embedded :: FilePath -> IO (Map.Map FilePath File)
+embedded :: FilePath -> IO (Map FilePath File)
 embedded site = Map.fromList <$> walk site
   where
     walk dir = do
       paths <- map (dir </>) <$> listDirectory dir
       dirs <- filterM doesDirectoryExist paths
-      here <- forM [(path, t) | path <- paths, path `notElem` dirs, Just t <- [lookup (takeExtension path) types]] $ \(path, t) ->
-        (makeRelative site path,) . File t <$> BS.readFile path
-      (here <>) . concat <$> mapM walk dirs
-    types = [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"), (".glb", "model/gltf-binary"), (".json", "application/json"), (".map", "text/plain"), (".woff2", "font/woff2")]
+      here <- forM [(path, t) | path <- paths, path `notElem` dirs, Just t <- [Map.lookup (takeExtension path) types]] $ \(path, t) ->
+        (makeRelative site path,) . File t <$> readFileBS path
+      (here <>) <$> foldMapM walk dirs
+    types = Map.fromList [(".wasm", "application/wasm"), (".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg"), (".glb", "model/gltf-binary"), (".json", "application/json"), (".map", "text/plain"), (".woff2", "font/woff2")]
 
-shim :: Map.Map FilePath File -> Text
+shim :: Map FilePath File -> Text
 shim files =
   "const files = "
-    <> T.decodeUtf8 (BL.toStrict (encode (fmap file files)))
+    <> decodeUtf8 (encode (fmap file files))
     <> ";\n"
     <> """
        const realFetch = globalThis.fetch;
@@ -113,7 +103,7 @@ shim files =
        };
        """
   where
-    file f = object ["type" .= f.mime, "data" .= T.decodeUtf8 (Base64.encode f.bytes)]
+    file f = object ["type" .= f.mime, "data" .= decodeUtf8 @Text (Base64.encode f.bytes)]
 
 -- | Inline JS: "</script" in it would end its script element early.
 inline :: Text -> Text
