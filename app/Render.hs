@@ -10,7 +10,7 @@ import Miso.Canvas qualified as Canvas
 import Miso.FFI qualified
 import Mparkour.Level
 import Mparkour.Options (Options (..))
-import Mparkour.Player (Ga (..), PlayerState (..))
+import Mparkour.Player (Ga (..), PlayerState (..), orbActive)
 import Mparkour.Scheme
 import Mparkour.Ways (Route (..))
 import Shading
@@ -254,7 +254,7 @@ buildLevel paints branch before level = do
   -- After the ways, which would be hidden behind them.
   shapes (concatMap (.pFaces) (added (.killZones))) (addMerged branch 4 paints.killZone)
   mapM (dissolving paints branch) $
-    zipWith (orbLook paints) [length before.orbs ..] (added (.orbs))
+    concat (zipWith (orbLooks paints) [length before.orbs ..] (added (.orbs)))
       ++ concatMap (crystalLooks paints) (added (.crystals))
       ++ concat (zipWith (checkpointLooks paints) [length before.checkpoints ..] (added (.checkpoints)))
   where
@@ -289,13 +289,14 @@ data Look = Look
 plain :: Role -> Geometry -> Vec -> Vec -> (Frame -> Bool) -> Look
 plain role geometry middle size wanted = Look{fields = [], opacity = 1, order = 0, spread = 1.2, flying = 1, rate = 1, ..}
 
-orbLook :: Paints -> Int -> Orb -> Look
--- The player is inside it, and has to see where to go next.
-orbLook paints number o = (plain role paints.sphere o.orbCentre (V3 r r r) wanted){flying = 0.3}
+-- | An orb: gray, and coloured while it is active.
+orbLooks :: Paints -> Int -> Orb -> [Look]
+orbLooks paints number o = [orb Gray 0 (onTheWay o.orbSection), orb lit 0.3 (\f -> orbActive f.player o)]
   where
-    role = if o.orbKind == Refresh then Blue else Purple
+    lit = if o.orbKind == Refresh then Blue else Purple
+    -- The player is inside it when it goes, and has to see where to go next. So only the colour flies.
+    orb role flying wanted = (plain role paints.sphere o.orbCentre (V3 r r r) (\f -> wanted f && Set.notMember number f.player.collected)){flying}
     r = o.orbRadius
-    wanted f = onTheWay o.orbSection f && Set.notMember number f.player.collected
 
 -- | One place of the crystal: gray, and yellow while it is there.
 crystalLooks :: Paints -> Crystal -> [Look]

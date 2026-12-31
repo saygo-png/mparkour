@@ -349,8 +349,11 @@ Still open:
 - Refresh orbs give one GA use back. The cooldown goes on as without them, so the next GA waits for it. [USER]
 - Required orbs must be collected before the next checkpoint counts: landing in it without them resets you, and the
   top half of the screen says "Pick up the orb. 0/1" (collected / needed) for 3 s. [USER]
+- Only the orbs of the section that starts at the current checkpoint are active: coloured, and possible to pick up. The
+  others are the gray of the inactive crystals (unless hidden, see above). [USER]
 - Free mode: after the last checkpoint, the ground no longer returns you, deaths stop counting and GA is
-  unlimited until the run is restarted. All crystals are active: yellow, and usable for GA and beam. [USER]
+  unlimited until the run is restarted. All crystals are active: yellow, and usable for GA and beam. So
+  are all orbs. [USER]
 - Skipping goes to the checkpoint before or after the current one, with everything as after a respawn. The run
   then stands still: its timer is paused, and the checkpoint the player skipped from is remembered. They can play on
   from anywhere, also to the end, but neither the time nor the deaths count and the map isn't completed. The run goes
