@@ -19,7 +19,7 @@ import Mparkour.Procedural qualified as Procedural
 import Mparkour.Scheme (Scheme, builtIn, roles)
 import Mparkour.Sim hiding (pulling)
 import Mparkour.Sim qualified as Sim
-import Mparkour.Track (Obstacle (..), Track (..), crystalOf, cuboid, outOfSight)
+import Mparkour.Track (Obstacle (..), crystalOf, cuboid, outOfSight)
 import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
 import PlayTests (playTests)
@@ -168,7 +168,7 @@ mapTests =
       map rated ["", "low intermediate", "Super Expert", "Eazy"] @?= ["none", "Low Intermediate", "Super Expert", "error"]
   , testCase "brush_planes_make_the_box" $ do
       level <- parsed (testMap [defaultBrush "mparkour/ground"] [])
-      case level.solids of
+      case drawn level of
         [s] -> do
           assertBool ("min " <> show s.poly.polyMin) (near s.poly.polyMin (V3 (-2) (-0.5) (-2)))
           assertBool ("max " <> show s.poly.polyMax) (near s.poly.polyMax (V3 2 0.5 2))
@@ -191,7 +191,7 @@ mapTests =
               , entity [("classname", "trigger_kill")] [defaultBrush "mparkour/kill"]
               ]
           )
-      assertEqual "material" [Slippery] (map (.material) level.solids)
+      assertEqual "material" [Slippery] (map (.material) (drawn level))
       -- A checkpoint's circle is on its brush's bottom, as wide as the brush.
       assertEqual "checkpoints" [(V3 0 0 0, 1, Uses 1, ""), (V3 0 0 10, 4, Unlimited, "Go")] [(c.cpCentre, c.cpRadius, c.cpGa, c.cpHint) | c <- level.checkpoints]
       assertEqual "crystals" [(V3 1 4 5, Turn 1 1)] [(c.crystalPos, c.crystalTurn) | c <- level.crystals]
@@ -210,7 +210,7 @@ mapTests =
   , testCase "valve_220_faces" $ do
       let valve = map (\l -> if "(" `T.isPrefixOf` l then unwords (take 16 (words l)) <> " [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1" else l) (lines (defaultBrush "mparkour/ground"))
       level <- parsed (testMap [unlines valve] [])
-      assertEqual "one solid" 1 (length level.solids)
+      assertEqual "one solid" 1 (length (drawn level))
   , testCase "map_errors_say_where" $ do
       let fails what src want = case parseMap src of
             Left err -> assertBool (what <> ": " <> toString err) (want `T.isInfixOf` err)
@@ -270,6 +270,10 @@ entity kvs brushes = unlines (["{"] ++ ["\"" <> k <> "\" \"" <> v <> "\"" | (k, 
 
 parsed :: Text -> IO Level
 parsed = either (assertFailure . toString) pure . parseMap
+
+-- | The solids of a map without the pillars of its checkpoints, which come last.
+drawn :: Level -> [Solid]
+drawn level = take (length level.solids - length level.checkpoints) level.solids
 
 bindingTests :: [TestTree]
 bindingTests =
@@ -736,6 +740,14 @@ checkpointTests =
           lands height y = (atEnd (runFrom (level height) (placed (level height) (V3 0 y (-6))) [] 0.5)).checkpoint
       assertEqual "on the platform, under it" [1, 0] [lands 6.3 6.5, lands 6.3 0.2]
       assertEqual "on the ground, on the roof" [1, 0] [lands 0 0.2, lands 0 6.5]
+  , testCase "a_fall_beside_a_pillar_returns_you" $ do
+      level <- parsed (testMap [] [])
+      let fallen = atEnd (runFrom level (placed level (V3 0 0 3)) [] 1.5)
+      assertEqual "died" 1 fallen.deaths
+      assertBool "back on the pillar" (hdist fallen.pos 0 < 0.1 && fallen.grounded)
+      let finished = atEnd (run level{checkpoints = level.checkpoints <> [circle 1 Unlimited (V3 0 0 (-1.5))]} [at 0 (Press Forward)] 3)
+      assertEqual "no deaths in free mode" (0, True) (finished.deaths, isJust finished.finishedAt)
+      assertBool "but it returns the player" (finished.pos.y >= level.abyss)
   , testCase "respawn_key" $ do
       let final = atEnd (run threeCircles [at 0 (Press Forward), at 1000 Respawn] 1.01)
       assertEqual "reached the second checkpoint" 1 final.checkpoint
@@ -860,18 +872,18 @@ proceduralTests =
   [ testCase ("every section can be passed the way it was made, map " <> show recipe.mapNumber) $ do
       whole <- maybe (assertFailure "never playable") pure (find playable (buildMap recipe []))
       forM_ (zip [0 ..] (reverse whole.made)) $ \(n, stage) ->
-        assertBool (show (n :: Int) <> ": " <> toString (describe stage.route.way)) (stage.route.way.after `elem` launches whole.soFar.level n stage)
+        assertBool (show (n :: Int) <> ": " <> toString (describe stage.route.way)) (stage.route.way.after `elem` launches whole.soFar n stage)
   | recipe <- [defaultRecipe{mapNumber = 2, easiest = 10, hardest = 25}, defaultRecipe{mapNumber = 3, turns = 2, obstacles = 2}, endlessRecipe 4]
   ]
     ++ [ testCase "the tries that worked give the same map again, much faster" $ do
            let recipe = defaultRecipe{easiest = 5, hardest = 20}
                searched = buildMap recipe []
                again = buildMap recipe (concatMap (.tries) (viaNonEmpty last searched))
-               shape these = [(map (.cpCentre) m.soFar.level.checkpoints, map (polyFaces . (.poly)) m.soFar.level.solids, map (.route) m.made, m.tries) | Just m <- [viaNonEmpty last these]]
+               shape these = [(map (.cpCentre) m.soFar.checkpoints, map (polyFaces . (.poly)) m.soFar.solids, map (.route) m.made, m.tries) | Just m <- [viaNonEmpty last these]]
            assertBool "the same" (shape searched == shape again)
            assertBool "faster" (length again * 5 < length searched)
        , testCase "infinite mode starts out into the fog, and what it adds later is out of sight" $ do
-           let course = [m.soFar.level.checkpoints | m <- buildMap (endlessRecipe 1) [], playable m, m.steps == 0]
+           let course = [m.soFar.checkpoints | m <- buildMap (endlessRecipe 1) [], playable m, m.steps == 0]
                far a b = norm ((.cpCentre) b - a.cpCentre)
            assertBool "into the fog" (all (> fogFar) [far a b | start <- take 1 course, a <- take 1 start, b <- take 1 (reverse start)])
            assertBool "out of sight" (all (> outOfSight) [far a b | longer <- take 1 (filter ((> lead + 3) . length) course), (a, b) <- zip longer (drop lead longer)])
@@ -938,7 +950,7 @@ sectionsMade recipe =
   [ (level{crystals = [crystalOf 0 stage.crystal], checkpoints = [stage.from, stage.to], orbs = map ($ 0) stage.orbs}, stage)
   | m <- buildMap recipe []
   , m.steps == 0
-  , let level = m.soFar.level
+  , let level = m.soFar
   , stage : _ <- [m.made]
   ]
 

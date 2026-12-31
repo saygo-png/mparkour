@@ -1,30 +1,23 @@
 -- | What procedural maps are built of.
 module Mparkour.Track where
 
-import Data.Set qualified as Set
 import Mparkour.Level
 import Mparkour.Prelude
 
--- | A level that grows at its end, and the tiles of ground that are under it.
-data Track = Track {level :: Level, paved :: Set (Int, Int)}
-
--- | One that only has its first checkpoint, in the middle.
-begun :: Checkpoint -> Level -> Track
-begun start level = pave start.cpCentre Track{level = level{checkpoints = [start]}, paved = Set.empty}
+-- | A level that only has its first checkpoint.
+begun :: Checkpoint -> Level -> Level
+begun start level = level{checkpoints = [start], solids = [Solid Ground (standOf start)]}
 
 -- | Adds a section: its solids, what kills there, its crystal, its orbs, and the checkpoint at its end.
-extended :: [Obstacle] -> [Poly] -> Vec -> [Int -> Orb] -> Checkpoint -> Track -> Track
-extended obstacles red crystal orbs to t = pave to.cpCentre t{level = longer}
-  where
-    l = t.level
-    longer =
-      l
-        { solids = l.solids ++ map (Solid Ground . (.poly)) obstacles
-        , killZones = l.killZones ++ red
-        , crystals = l.crystals ++ [crystalOf (length l.checkpoints - 1) crystal]
-        , orbs = l.orbs ++ map ($ (length l.checkpoints - 1)) orbs
-        , checkpoints = l.checkpoints ++ [to]
-        }
+extended :: [Obstacle] -> [Poly] -> Vec -> [Int -> Orb] -> Checkpoint -> Level -> Level
+extended obstacles red crystal orbs to l =
+  l
+    { solids = l.solids ++ map (Solid Ground) (standOf to : map (.poly) obstacles)
+    , killZones = l.killZones ++ red
+    , crystals = l.crystals ++ [crystalOf (length l.checkpoints - 1) crystal]
+    , orbs = l.orbs ++ map ($ (length l.checkpoints - 1)) orbs
+    , checkpoints = l.checkpoints ++ [to]
+    }
 
 -- | The crystal of the section with a number.
 crystalOf :: Int -> Vec -> Crystal
@@ -33,19 +26,6 @@ crystalOf n place = Crystal place (Turn n 0)
 -- | An orb of the section with a number: one that the player needs for its checkpoint.
 orbTo :: Double -> Vec -> Int -> Orb
 orbTo orbRadius orbCentre n = Orb{orbCentre, orbRadius, orbKind = RequiredFor (n + 1), orbSection = n}
-
--- | Makes ground around a point, further than the player can see. It is made of tiles,
--- since the GPU is too imprecise for one that is large enough for a whole course.
-pave :: Vec -> Track -> Track
-pave (V3 x _ z) t = t{paved = t.paved <> around, level = t.level{solids = t.level.solids ++ map (Solid Ground) new}}
-  where
-    new = mapMaybe tile (Set.toList (around Set.\\ t.paved))
-    around = Set.fromList [(a, b) | a <- inSight x, b <- inSight z]
-    inSight c = [index (c - outOfSight) .. index (c + outOfSight)]
-    index c = round (c / tileSize)
-    tile (a, b) = cuboid 0 (V3 (tileSize * fromIntegral a) (-1) (tileSize * fromIntegral b)) (V3 (tileSize / 2) 1 (tileSize / 2))
-    -- Some lines of its grid (2 m).
-    tileSize = 120
 
 -- | What gets built this far away can't be seen from anywhere near. The fog hides what is
 -- 'fogFar' in front of the camera, which is further from the eye at the edges of the screen:
@@ -83,6 +63,14 @@ column corners yaw wide top tall =
       where
         out = dirOf (yaw + 2 * pi * fromIntegral k / fromIntegral corners) 0
         n = normalize out
+
+-- | A pillar with a flat top, as wide as this, whose foot is out of sight.
+pillarOf :: Double -> Vec -> Poly
+pillarOf wide top = fromMaybe (Poly [] top top) (column 12 0 wide top outOfSight)
+
+-- | What a checkpoint is on: a pillar just as wide as its circle.
+standOf :: Checkpoint -> Poly
+standOf c = pillarOf c.cpRadius c.cpCentre
 
 -- | A solid, and what checks need to know about it: its heights, and which way its
 -- sides face with how far out they are. It is grown by the player's size, so that they are

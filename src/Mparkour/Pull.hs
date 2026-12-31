@@ -17,7 +17,7 @@ import Mparkour.Ways
 data Opening
   = -- | A GA from the checkpoint, maybe out of a crouch.
     From Start
-  | -- | The player jumps off for an orb, which uses the bhop, and gets it back with a one-tick slingshot off the ground.
+  | -- | The player jumps off for an orb, which uses the bhop, and gets it back with a one-tick slingshot off a pillar.
     Regained
   deriving stock (Show, Eq)
 
@@ -37,8 +37,6 @@ data Stage = Stage
   , orbs :: [Int -> Orb]
   -- ^ By the number of the section.
   , to :: Checkpoint
-  , platform :: [Obstacle]
-  -- ^ What its checkpoint stands on, if that isn't the ground.
   , blocks :: [Obstacle]
   -- ^ What is in the way.
   , red :: [Poly]
@@ -77,7 +75,9 @@ data Pull = Pull
   , gates :: [Gate]
   -- ^ Across the GA.
   , around :: [Obstacle]
-  -- ^ What was there before and could be in the way, and the ground.
+  -- ^ What was there before and could be in the way, and the pillars of the checkpoints.
+  , pads :: [Obstacle]
+  -- ^ What there is to touch in GA.
   , states :: [PlayerState]
   -- ^ The player after each tick of it.
   }
@@ -85,9 +85,9 @@ data Pull = Pull
 pullOf :: Site -> Trick -> Draw Pull
 pullOf site trick = do
   yaw <- (site.recipe.turns *) <$> upTo (turnAt h)
-  let around = ground <> [o | s <- site.before, o <- s.platform <> s.blocks, isBeside 8 reach o.poly]
+  let around = map (obstacle . standOf) (startOf site : map (.from) site.before) <> [o | s <- site.before, o <- s.blocks, isBeside 8 reach o.poly]
       reach = [from + far *^ dirOf yaw 0 | far <- [if trick.exit == Backwards then -20 else 0, 40]]
-      pulled start crystal orbs = playedFrom start Pull{site, trick, yaw, start, crystal, orbs, gates = [], around, states = []}
+      pulled start crystal orbs pads = playedFrom start Pull{site, trick, yaw, start, crystal, orbs, gates = [], around, pads, states = []}
       -- A crystal between so far from a place and so much higher.
       crystalFrom place (near, far) (low, high) = do
         aside <- upTo (asideAt h)
@@ -100,15 +100,15 @@ pullOf site trick = do
           | trick.exit == Downwards -> crystalFrom from (9, 17) (4, 9)
           | start == crouchGa -> crystalFrom from (8, 17) (2, 4)
           | otherwise -> crystalFrom from (8, 20) (2, 7)
-      let pull = pulled start crystal []
+      let pull = pulled start crystal [] []
       if hasGates h then lift (gatedBy start pull) else pure pull
     Regained -> do
       side <- within 1.8 4.5
       start <- Leap side (max 1 (ticksIn (((startOf site).cpRadius - 0.4) / runSpeed))) <$> oneOf [24 .. 34]
-      -- Low enough for the end of GA to touch the ground.
+      -- Low enough for the end of GA to touch the pillar under it.
       crystal <- crystalFrom (withY 0 from) (7, 14) (0.9, 1.3)
       -- Too high to walk into, and too far away to come back from.
-      pure (pulled start crystal [orbTo 0.5 (from + ((startOf site).cpRadius + 2.8) *^ dirOf side 0 + V3 0 2.5 0)])
+      pure (pulled start crystal [orbTo 0.5 (from + ((startOf site).cpRadius + 2.8) *^ dirOf side 0 + V3 0 2.5 0)] [obstacle (pillarOf 2.5 (withY 0 crystal))])
   where
     playedFrom start pull = let level = levelWith pull [] [] Nothing in pull{states = gaFrom level (standingAt level 0) start}
     -- With a gate across the middle of the GA that only this kind of GA gets through.
@@ -122,7 +122,6 @@ pullOf site trick = do
       pure (playedFrom start gated)
     h = site.h
     from = (startOf site).cpCentre
-    ground = map obstacle (maybeToList (cuboid 0 (withY (-1) from) (V3 200 1 200)))
     upTo most = within (-most) most
 
 -- | A way out of a GA: a launch after so many ticks, and then a glide without an end.
@@ -135,7 +134,7 @@ wayOut pull after move = Way{start = pull.start, after, heading = pull.yaw + (if
 levelWith :: Pull -> [Poly] -> [Obstacle] -> Maybe Checkpoint -> Level
 levelWith pull red solids to =
   emptyLevel
-    { solids = map (Solid Ground . (.poly)) (solids <> pull.around)
+    { solids = map (Solid Ground . (.poly)) (solids <> pull.pads <> pull.around)
     , killZones = red <> map (.bar) pull.gates <> concatMap (.red) pull.site.before
     , Level.crystals = [crystalOf 0 pull.crystal]
     , Level.orbs = map ($ 0) (pull.orbs <> map orbOf pull.gates)
@@ -183,6 +182,4 @@ peakAt = length . takeWhile ((> 0) . (.vel.y))
 landsOn :: Double -> Int -> [PlayerState] -> Maybe (Int, Vec)
 landsOn high after flight = case break (\(_, p) -> p.pos.y < high + landingReach) (drop after (zip [0 ..] flight)) of
   (_ : _, (n, p) : _) | p.vel.y <= 0 -> Just (n, p.pos)
-  -- The ground ends it.
-  (before, []) | high <= 0 -> fmap (.pos) <$> viaNonEmpty last before
   _never -> Nothing

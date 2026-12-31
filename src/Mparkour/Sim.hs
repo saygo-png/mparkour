@@ -112,7 +112,7 @@ tickPlayer level events start =
     -- 7. Landing jump.
     landed = timers (landingJump accelerated moved)
    in
-    if died then respawn level landed{deaths = landed.deaths + 1} else landed
+    if died then respawn level landed{deaths = landed.deaths + (if isJust landed.finishedAt then 0 else 1)} else landed
 
 applyEvent :: Level -> PlayerState -> Event -> PlayerState
 applyEvent level p0 e = case e.evKind of
@@ -412,9 +412,10 @@ slideOff c p =
     bounce = if not (walkable c || slope) && -into > bounceThreshold then 1 + restitution else 1
 
 -- | Checkpoints, orbs and kill zones (9), for whether the player is on the ground and was in
--- the air before this tick. Returns whether the player died. After the finish nothing kills.
+-- the air before this tick. Returns whether the player died. After the finish only a fall does.
 triggers :: Level -> Capsule -> Bool -> Bool -> PlayerState -> (PlayerState, Bool)
 triggers level body onGround landing p
+  | p.pos.y < level.abyss = (p, True)
   | isJust p.finishedAt = (withOrbs, False)
   | any (isJust . capsuleContact body) level.killZones = (p, True)
   | not onGround = (withOrbs, False)

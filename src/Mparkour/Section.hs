@@ -44,8 +44,8 @@ sectionAt site trick = do
   scenery <- sceneryFor pull plan circles tried
   guard (isExact pull plan scenery)
   let level = levelOf pull plan scenery
-      blocks = plan.pillar <> scenery
-      solid = plan.stand <> blocks
+      blocks = pull.pads <> plan.pillar <> scenery
+      solid = plan.stand : blocks
       started = startedFrom level (standingAt level 0) plan.way.start
       untilLaunch = map (.pos) . take plan.way.after
       isInTheWay s = any (touches 0 (solid <> map obstacle red)) s.flights
@@ -57,18 +57,15 @@ sectionAt site trick = do
   flight <- lift (listToMaybe flights)
   let route = routeOf plan.way started flight
       orbs = pull.orbs <> map orbOf gates
-      stage = Stage{trick, from, crystal = pull.crystal, orbs, to, platform = plan.stand, blocks, red, route, flights = map (map (.pos)) (uncurry (<>) started : flights)}
+      stage = Stage{trick, from, crystal = pull.crystal, orbs, to, blocks, red, route, flights = map (map (.pos)) (uncurry (<>) started : flights)}
   pure (stage, easierWays pull plan level)
   where
     from = startOf site
     circles = from : map (.from) site.before
 
--- | Whether a GA ends where it should: in the air, as the ground leaves no time to see why a late launch failed. But a
--- bhop is only regained on the ground.
+-- | Whether a GA does what it should: a bhop is only regained by touching something.
 endsWell :: Pull -> Bool
-endsWell pull
-  | pull.trick.opening == Regained = any (.grounded) pull.states
-  | otherwise = maybe False ((> 0.3) . (.pos.y)) (viaNonEmpty last pull.states)
+endsWell pull = pull.trick.opening /= Regained || any (.grounded) pull.states
 
 -- | Whether launches fail that are off by more than they may be.
 isExact :: Pull -> Plan -> [Obstacle] -> Bool

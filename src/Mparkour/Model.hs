@@ -17,7 +17,6 @@ import Mparkour.Options
 import Mparkour.Prelude
 import Mparkour.Procedural
 import Mparkour.Sim
-import Mparkour.Track (Track (..))
 import Mparkour.Ways (Route (way), waysThrough)
 import Relude.Extra.Tuple (traverseToSnd)
 import System.Random (StdGen, randomR)
@@ -348,7 +347,7 @@ grown now m = m{course, making = newer <$> m.making, next = map newer m.next}
     course
       | m.course.origin == Made now.plan
       , length now.made > length m.course.routes || null m.course.routes =
-          m.course{level = now.soFar.level, routes = map (.route) (reverse now.made), tries = now.tries}
+          m.course{level = now.soFar, routes = map (.route) (reverse now.made), tries = now.tries}
       | otherwise = m.course
 
 -- | The maps to make in the background, the most urgent first, and for how many ms to work on them at a time. While

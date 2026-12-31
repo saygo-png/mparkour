@@ -5,7 +5,7 @@
 Mercy parkour is a community-made game type from Overwatch: obstacle courses crossed with Mercy's movement kit,
 mainly her GA dash.
 
-- A course is a series of checkpoints on flat ground. Standing on the ground anywhere except inside the
+- A course is a series of checkpoints. Standing on the ground anywhere except inside the
   current or next checkpoint circle returns you to the last checkpoint, and so do kill zones.
 - GA locks onto a target and flies you to it. In parkour the target is a "crystal" that moves to the next spot
   on the course as you progress.
@@ -320,7 +320,7 @@ Still open:
 ## 10. Checkpoints and levels
 
 - Surfaces come in two kinds. [USER]
-  - Ground: the floor and most obstacles (walls, pillars, roofs). Standing on Ground outside the current or
+  - Ground: the checkpoints' pillars and most obstacles (walls, pillars, roofs). Standing on Ground outside the current or
     next checkpoint circle returns you to the last checkpoint, also on top of a wall. Touching it from the
     side is safe. Old, completed checkpoints count as ground.
   - Slippery: holds you up but never returns you. You stay in the air state on it: no friction, no jump,
@@ -332,7 +332,10 @@ Still open:
   Touching Ground while a GA is active (flight or coast), or can still launch (6.3), never returns you. Only standing
   on it after that does. Checkpoints and required orbs work as usual. [USER]
   Kill zones also return you, anywhere. They are see-through, and never add up where they overlap. [USER]
-- Checkpoint: a flat circle on the ground, radius per checkpoint (2.8 m on the main course). It counts only
+- There is no floor. Each checkpoint is the top of a pillar just as wide as its circle, which the game adds and which is so
+  long that the fog hides its foot. A player who falls 4 m below the lowest checkpoint is returned, in free mode too,
+  where it is no death. [USER]
+- Checkpoint: a flat circle on its pillar, radius per checkpoint (2.8 m on the main course). It counts only
   when you land on the ground inside it, not while passing above it, and not on a roof over it or under its
   platform. It is drawn as the circle plus a short cylinder wall whose colour fades upward to 10% opacity. [USER]
 - Checkpoint colours: the next one is green and the one after it aqua. The current and the completed ones are
@@ -391,7 +394,7 @@ Still open:
 - Sections need different techs of 7.1. [USER] The generator picks how a section starts, how the player leaves GA,
   and whether there is a bhop, and builds the section around that. It picks what is the least like the sections before.
   - Starts: GA, crouch GA, reverse crouch GA, or a jump off the checkpoint for an orb. That jump uses the bhop, and
-    a one-tick slingshot off the ground at the end of GA gives it back. [USER]
+    a one-tick slingshot off a pillar at the end of GA gives it back. [USER]
   - Ways out of GA: slingshot, backwards slingshot, slingdown, superjump, or a cancel.
   - No section needs a cancelled slingshot, since its numbers aren't measured in Overwatch yet. [USER]
 - Gates make inputs count. A gate is a red bar to go over or under, with an orb in it that the player needs. The orb
@@ -470,8 +473,9 @@ Still open:
 - Logo: the favicons are made from `web/logo.svg` when the site is built. A link to the game on social media,
   Discord above all, shows the preview of a map as a large picture. On Discord it also has a Play button, which opens the
   tutorial instead of the menu. [USER] The first click then starts it, as browsers only lock the pointer after one.
-- Look: a grid on the ground, all in the colours of one colorscheme. There is no lighting: floors, walls, the wand
-  and its leaf each have one flat colour, and walls are darker than floors. The tops of slippery
+- Look: a grid on floors and walls, all in the colours of one colorscheme. There is no lighting: floors,
+  walls, the wand and its leaf each have one flat colour, and walls are darker than floors. Kill zones have edges of the same
+  red, but less see-through, so that their shape shows. The tops of slippery
   surfaces are brighter than their sides. [USER] Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
