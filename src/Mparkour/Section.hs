@@ -19,7 +19,8 @@ import Mparkour.Ways
 tricksAt :: Site -> [Trick]
 tricksAt site = [Trick{opening, exit, bhops} | opening <- openings, exit <- exits, bhops <- [False] <> [True | has site BunnyHop], opening /= Regained || bhops && exit == Forwards]
   where
-    openings = From plain : [From crouchGa | has site CrouchGa] <> [From reverseCrouchGa | has site ReverseCrouchGa] <> [Regained | has site BunnyHop, has site Slingshot, site.h > 0.5]
+    openings = map From (plain : [crouchGa | has site CrouchGa] <> [reverseCrouchGa | has site ReverseCrouchGa]) <> regained
+    regained = [Regained | has site BunnyHop, has site Slingshot, site.h > 0.5]
     exits = if null launches then [LetGo] else launches
     launches = concat [[Forwards, Backwards] | has site Slingshot] <> [Downwards | has site SlingDown] <> [Upwards | has site SuperJump] <> [LetGo | has site CancelGa]
 
@@ -55,7 +56,9 @@ sectionAt site trick = do
   guard (not (any isInTheWay site.before || any hidesCrystal site.before))
   flights <- lift (flightsOf pull plan scenery)
   flight <- lift (listToMaybe flights)
-  let stage = Stage{trick, from, crystal = pull.crystal, orbs = pull.orbs <> map orbOf gates, to, platform = plan.stand, blocks, red, route = routeOf plan.way started flight, flights = map (map (.pos)) (uncurry (<>) started : flights)}
+  let route = routeOf plan.way started flight
+      orbs = pull.orbs <> map orbOf gates
+      stage = Stage{trick, from, crystal = pull.crystal, orbs, to, platform = plan.stand, blocks, red, route, flights = map (map (.pos)) (uncurry (<>) started : flights)}
   pure (stage, easierWays pull plan level)
   where
     from = startOf site
@@ -94,7 +97,8 @@ easierWays pull plan level =
   where
     -- A bhop that the player gets back should be needed.
     much = if pull.trick.opening == Regained then 1 else beyond pull.site + 3
-    launches = [(moves, end) | end <- [ticksIn 0.2, ticksIn 0.4, maxBound], moves <- [Superjump 1] : [Cancel] : [[Sling pitch, Sling (pitch + 0.035)] | pitch <- [-1, -0.93 .. 1.4]]]
+    launches = [(moves, end) | end <- [ticksIn 0.2, ticksIn 0.4, maxBound], moves <- [Superjump 1] : [Cancel] : slings]
+    slings = [[Sling pitch, Sling (pitch + 0.035)] | pitch <- [-1, -0.93 .. 1.4]]
 
 -- | Random obstacles around the flights of a plan, that aren't in their way.
 sceneryFor :: Pull -> Plan -> [Checkpoint] -> [[PlayerState]] -> Draw [Obstacle]
@@ -108,9 +112,11 @@ sceneryFor pull@Pull{site} plan circles tried = do
     onWay = [p | p <- concat (take 1 tried), norm (horizontal p.vel) > 3, all (\c -> norm (horizontal (p.pos - c.cpCentre)) > c.cpRadius + 1.5) (to : take 1 circles)]
     to = circleAt site.h plan.ring
     harmless new = not (null new) && all leavesRoom new && not (any (touches (roomAt site.h) new . map (.pos)) (pull.states : tried))
-    leavesRoom o = all (`clearOf` o) (to : circles) && not (any (\(eyes, there) -> segmentHitsPoly eyes there o.poly) sights) && all (\g -> distanceTo o.poly g.orb > 0.5) (pull.gates <> plan.across)
+    leavesRoom o = all (`clearOf` o) (to : circles) && not (hides o) && all (\g -> distanceTo o.poly g.orb > 0.5) (pull.gates <> plan.across)
+    hides o = any (\(eyes, there) -> segmentHitsPoly eyes there o.poly) sights
     -- What they look at, and where the next crystals can be.
-    sights = sightsOf (startOf site).cpCentre pull.crystal <> [(eyes, eyes + 12 *^ dirOf (site.recipe.turns * a) b) | let eyes = plan.ring + V3 0 crouchHeight 0, a <- [-1, 0, 1], b <- [0.2, 0.7]]
+    sights = sightsOf (startOf site).cpCentre pull.crystal <> [(eyes, eyes + 12 *^ dirOf (site.recipe.turns * a) b) | a <- [-1, 0, 1], b <- [0.2, 0.7]]
+    eyes = plan.ring + V3 0 crouchHeight 0
 
 -- | From where to where a player looks who starts a GA in a checkpoint, crouched or not.
 sightsOf :: Vec -> Vec -> [(Vec, Vec)]

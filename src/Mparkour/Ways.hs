@@ -135,8 +135,9 @@ arrives states = case break ((> maybe 0 (.checkpoint) (listToMaybe states)) . (.
 
 -- | A way that works, from the player after each tick before its GA, of that and of its flight.
 routeOf :: Way -> ([PlayerState], [PlayerState]) -> [PlayerState] -> Route
-routeOf way (started, pulled) flight = Route{way, seconds = tickDt * fromIntegral (begins way.start + way.after + length flight), trail = map (map (.pos)) (started <> take way.after pulled : if null later then [flight] else [before ++ take 1 later, later])}
+routeOf way (started, pulled) flight = Route{way, seconds = tickDt * fromIntegral (begins way.start + way.after + length flight), trail}
   where
+    trail = map (map (.pos)) (started <> take way.after pulled : if null later then [flight] else [before ++ take 1 later, later])
     (before, later) = case break (uncurry bhopped) (zip flight (drop 1 flight)) of
       (a, b) -> (map fst a, if null b then [] else map snd b)
 

@@ -328,8 +328,9 @@ nextFrame t raws camera made m0 = case m0.planned of
   [] | isJust m0.making -> worked t (withMade (takeInput t raws m0))
   [] ->
     seekWays . moveGhosts frameMs . runTicks maxTicksPerFrame $
-      m1{lastFrame = Just t, menuPages = if m0.menuPages == 0 then 0 else min 5 (m0.menuPages + 1), camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
+      m1{lastFrame = Just t, menuPages, camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
   where
+    menuPages = if m0.menuPages == 0 then 0 else min 5 (m0.menuPages + 1)
     withMade m = flipfoldl' grown m made
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = withMade $ takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
@@ -346,7 +347,9 @@ grown now m = m{course, making = newer <$> m.making, next = map newer m.next}
   where
     newer old = if old.plan == now.plan then now else old
     course
-      | m.course.origin == Made now.plan, length now.made > length m.course.routes || null m.course.routes = m.course{level = now.soFar.level, routes = map (.route) (reverse now.made)}
+      | m.course.origin == Made now.plan
+      , length now.made > length m.course.routes || null m.course.routes =
+          m.course{level = now.soFar.level, routes = map (.route) (reverse now.made)}
       | otherwise = m.course
 
 -- | The maps to make in the background, the most urgent first, and for how many ms to work on them at a time. While

@@ -321,7 +321,8 @@ checkpointLooks paints number c =
     circle = part paints.circle [] 0.03 1
     wall = part paints.wall ["alphaMap" := paints.wallFade] 0.245 0.49
     part geometry fields height tall role opacity ahead =
-      (plain role geometry (c.cpCentre + height *^ up) (V3 c.cpRadius tall c.cpRadius) (\f -> ahead (number - f.player.checkpoint))){fields, opacity, spread = 0, rate = checkpointSpeed}
+      let look = plain role geometry (c.cpCentre + height *^ up) (V3 c.cpRadius tall c.cpRadius) (\f -> ahead (number - f.player.checkpoint))
+       in look{fields, opacity, spread = 0, rate = checkpointSpeed}
     -- Players have to know where to land. It shows only where something is in front of it (GreaterDepth). It is blended, but
     -- drawn with what is solid (CustomBlending) and after it, so that the wand can be drawn over it.
     throughWalls l = l{fields = ["depthFunc" := (6 :: Int), "transparent" := False, "blending" := (5 :: Int)] ++ l.fields, order = 1}
@@ -409,7 +410,7 @@ scattering colour fields = basic colour (["transparent" := True, "side" := doubl
 -- are three.js's NotEqualStencilFunc and ReplaceStencilOp.
 merging :: Colour -> [Field] -> IO Paint
 merging colour fields =
-  basic colour (["transparent" := True, "forceSinglePass" := True, "depthWrite" := False, "alphaTest" := (0.001 :: Double), "stencilWrite" := True, "stencilFunc" := (517 :: Int), "stencilZPass" := (7681 :: Int)] ++ fields)
+  sheer colour (["forceSinglePass" := True, "alphaTest" := (0.001 :: Double), "stencilWrite" := True, "stencilFunc" := (517 :: Int), "stencilZPass" := (7681 :: Int)] ++ fields)
 
 -- | Adds a see-through mesh that never adds up with others of the same order, nor with itself:
 -- where they overlap, only the nearest shows. It hides what is behind it and drawn later.
@@ -1070,7 +1071,8 @@ makeAlbum :: Scene3D -> IO Album
 makeAlbum s = do
   (stage, lookout) <- foggy s.colour
   setLens lookout previewSize 73
-  Obj sheet <- new "WebGLRenderTarget" . (fst previewSize,snd previewSize,) =<< object ["samples" := (4 :: Int), "stencilBuffer" := True, "colorSpace" := ("srgb" :: MisoString), "internalFormat" := ("RGBA8" :: MisoString)]
+  colours <- object ["samples" := (4 :: Int), "stencilBuffer" := True, "colorSpace" := ("srgb" :: MisoString), "internalFormat" := ("RGBA8" :: MisoString)]
+  Obj sheet <- new "WebGLRenderTarget" (fst previewSize, snd previewSize, colours)
   -- So that three.js draws the same colours as on the screen, with the same shaders.
   setField sheet "isXRRenderTarget" True
   stars <- makeStars (s.colour Fg) 0.18
