@@ -11,7 +11,7 @@ import Miso.Html hiding (label_)
 import Miso.Html qualified as Html
 import Miso.Html.Property
 import Miso.Property (textProp)
-import Miso.Svg.Element (path_, polyline_, svg_)
+import Miso.Svg.Element (path_, polyline_)
 import Miso.Svg.Property (d_, fill_, points_, strokeWidth_, stroke_, viewBox_)
 import Mparkour.Bindings
 import Mparkour.FrameStats
@@ -132,17 +132,12 @@ line content = div_ [] [text content]
 
 -- | Only for touch screens. "Input" reads the commands from the ids.
 touchButtons :: View c () m Msg
-touchButtons =
-  box
-    "touch"
-    ( button_ [id_ "pause", onClick (open Settings)] [text "☰"]
-        : button_ [id_ "joystick"] [text "Move"]
-        : [ button_ [id_ (show c)] [text label]
-          | (c, label) <- [(BackToCheckpoint, "Reset"), (Act Beam, "Beam"), (Act Crouch, "Crouch"), (Act GA, "GA"), (Act Jump, "Jump")]
-          ]
-    )
+touchButtons = box "touch" (button_ [id_ "pause", onClick (open Settings)] [text "☰"] : touched "joystick" "Move" : [touched (show c) label | (c, label) <- buttons])
+  where
+    touched name label = button_ [id_ name] [text label]
+    buttons = [(BackToCheckpoint, "Reset"), (Act Beam, "Beam"), (Act Crouch, "Crouch"), (Act GA, "GA"), (Act Jump, "Jump")]
 
--- | What the HUD shows, but for what 'showLive' does. The last three only while playing: in the
+-- | What the HUD shows, but for what 'showLive' does. Most of it only while playing: in the
 -- menu the HUD would hold up the answer to a click.
 data Hud = Hud
   { gaReady :: Bool
@@ -150,8 +145,6 @@ data Hud = Hud
   -- ^ What is above the time, with its class, and what is below it.
   , notices :: [(MisoString, MisoString)]
   -- ^ Boxes, each with its class.
-  , hint :: Maybe (Text, Bindings)
-  -- ^ With the keys to put in it.
   , ways :: Maybe ([(MisoString, Bool)], [MisoString])
   -- ^ The ways to the next checkpoint, with the one the player looks at, and more about them.
   , wrong :: Maybe Text
@@ -173,7 +166,6 @@ hudOf m =
     { gaReady = canGa m.course.level p
     , score
     , notices
-    , hint = (hint, m.options.bindings) <$ guard m.playing
     , ways = waysOf m.options.bindings <$> (guard m.playing >> m.guide)
     , wrong = guard m.playing >> m.run.wrong
     , friends = [name <> ": " <> place | (name, place, _) <- friendsOf m]
@@ -192,17 +184,22 @@ hudOf m =
       [("gaunlimited", "∞") | p.gaLeft == Unlimited]
         ++ [("orbnotice", missingOrbs n) | Just n <- [p.orbNotice]]
         ++ [("problem", ms e) | Just e <- [m.problem]]
-        ++ [("hint", finished <> freeMode) | m.playing, isJust p.finishedAt]
+        ++ [("hint", hint) | m.playing, hint /= ""]
     missingOrbs n = "Pick up the " <> (if n.orbsNeed == 1 then "orb" else "orbs") <> ". " <> ms n.orbsHave <> "/" <> ms n.orbsNeed
+    hint
+      | isJust p.finishedAt = finished <> freeMode
+      | isEndless m, p.checkpoint > 0 = ""
+      | isEndless m = maybe "" (\n -> "You reached " <> ms (checkpointCount n) <> ". ") m.lastScore <> "How far can you get? One reset ends the run."
+      | otherwise = maybe "" (ms . unwords . map keyOr . words . (.cpHint)) (m.course.level.checkpoints !? p.checkpoint)
     finished
       | isJust p.skippedFrom = "Finished, but with skipped checkpoints. "
       | otherwise = "Finished in " <> ms (clock (runSeconds p)) <> ". "
     freeMode = "Free mode: the ground is safe and GA is unlimited. " <> keysFor RestartRun m.options.bindings <> " to run again"
-    hint
-      | isJust p.finishedAt = ""
-      | isEndless m, p.checkpoint > 0 = ""
-      | isEndless m = maybe "" (\n -> "You reached " <> checkpointCount n <> ". ") m.lastScore <> "How far can you get? One reset ends the run."
-      | otherwise = maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint)
+    -- The maps' hints call these keys by what they are at first.
+    keyOr = \case
+      "Shift" -> shortNames (Act GA) m.options.bindings
+      "Space" -> shortNames (Act Jump) m.options.bindings
+      word -> word
 
 waysOf :: Bindings -> Guide -> ([(MisoString, Bool)], [MisoString])
 waysOf bindings g = case pickedWay g of
@@ -222,7 +219,6 @@ hud h =
     , div_ [id_ "gameter"] [div_ [id_ "gafill"] []]
     ]
       ++ map notice h.notices
-      ++ [notice ("hint", ms (unwords (map (onKeys bindings) (words hint)))) | Just (hint, bindings) <- [h.hint], hint /= ""]
       ++ [box "ways" (map wayLine ways ++ maybe [] lastTry h.wrong ++ map (box "more" . pure . text) more) | Just (ways, more) <- [h.ways]]
       ++ [touchButtons | h.touch]
       ++ [button "invitation" (Play id) "Click to play" | h.invited]
@@ -234,10 +230,6 @@ hud h =
     loadingBar done = div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> show done <> ")")]] []]
     notice (class', content) = box class' [text content]
     (above, below) = h.score
-    onKeys bindings = \case
-      "Shift" -> shortNames (Act GA) bindings
-      "Space" -> shortNames (Act Jump) bindings
-      w -> w
 
 checkpointCount :: Int -> Text
 checkpointCount n = show n <> (if n == 1 then " checkpoint" else " checkpoints")
@@ -264,7 +256,7 @@ procedural pane =
             about = "Random sections that get harder and never end. One reset ends the run."
          in div_ [] [row "Infinite mode" [button "" start "Play", span_ [] [text ("Best " <> ms best)]], line about]
     , pane "recipe" (.options.recipe) recipeRows
-    , row "" [button "" (Change startProcedural) "Play"]
+    , row "" [button "" (Change (\m -> make m.options.recipe m)) "Play"]
     ]
 
 recipeRows :: Recipe -> View c () m Msg
@@ -407,14 +399,7 @@ difficultyLine g = div_ [] (text name : [span_ [class_ "completed"] [text " ✓"
     name = maybe "" (ms . difficultyName) g.about.difficulty
 
 settings :: Put c -> View c () m Msg
-settings pane =
-  optionsPage
-    pane
-    "settings"
-    Settings
-    settingsOptions
-    [ pane "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows
-    ]
+settings pane = optionsPage pane "settings" Settings settingsOptions [pane "schemes" (\m -> (m.options.scheme, m.options.ownSchemes)) schemeRows]
 
 -- | A page, by its name, with the rows of its options, then others, and a button that resets those options once the
 -- player has confirmed it.
@@ -462,7 +447,7 @@ schemeRows (chosen, own) =
     newName = fromMaybe "Custom" (find (`notElem` map fst own) ["Custom " <> show i | i <- [1 .. length own + 1]])
     recolour role hex = setSchemes chosen [(name, if name == chosen then (role, colour) : filter ((/= role) . fst) s else s) | (name, s) <- own]
       where
-        colour = fromMaybe 0 (readText ("0x" <> T.drop 1 (fromMisoString hex)))
+        colour = fromMaybe 0 (fromHex (T.drop 1 (fromMisoString hex)))
 
 -- | The controls: another page of the menu.
 controls :: Put c -> View c () m Msg

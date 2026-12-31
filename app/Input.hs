@@ -155,9 +155,8 @@ install phone = do
   onWindow "contextmenu" $ \_ e s -> s <$ call_ e "preventDefault" ()
   -- Keys released in another window are never seen.
   onWindow "blur" $ \_ _ s -> pure s{down = []}
-  onWindow "mousemove" $ \t e s -> do
-    (dx, dy) <- movement e
-    pure (if s.mode == Playing && not s.touch then turn t dx dy s else s)
+  onWindow "mousemove" $ \t e s ->
+    if s.mode == Playing && not s.touch then turn t <$> movementX e <*> movementY e <*> pure s else pure s
   onWindow "pointerdown" $ \t e s -> do
     device <- prop e "pointerType"
     finger <- prop e "pointerId"

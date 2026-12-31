@@ -31,10 +31,6 @@ object fields = do
 windowSize :: IO (Int, Int)
 windowSize = (,) <$> innerWidth <*> innerHeight
 
--- | How far a mouse event moved: @movementX@ and @movementY@.
-movement :: JSVal -> IO (Double, Double)
-movement e = (,) <$> movementX e <*> movementY e
-
 -- | Fetches a file of the site, with options: its response.
 fetch :: MisoString -> [Field] -> IO JSVal
 fetch path options = await =<< call (jsg "window") "fetch" . (path,) =<< object options
@@ -100,7 +96,7 @@ forget p = background (void (await p))
 -- | A three.js texture drawn once on a 2D canvas.
 canvasTexture :: Int -> Int -> Canvas () -> IO Three.Texture
 canvasTexture w h draw = do
-  canvas <- newCanvas
+  canvas <- call (jsg "document") "createElement" ("canvas" :: MisoString)
   setField canvas "width" w
   setField canvas "height" h
   runReaderT draw =<< call canvas "getContext" ("2d" :: MisoString)
@@ -112,9 +108,6 @@ dateNow = do
   date <- newJS "Date" ()
   -- Swedish dates are written like that, with the seconds after it.
   T.take 16 <$> (fromJSValUnchecked =<< call date "toLocaleString" ["sv" :: MisoString])
-
-newCanvas :: IO JSVal
-newCanvas = call (jsg "document") "createElement" ("canvas" :: MisoString)
 
 -- | Fills with a gradient from now on (miso 1.14's @fillStyle@ breaks gradients).
 fillGradient :: Gradient -> Canvas ()

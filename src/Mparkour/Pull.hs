@@ -5,9 +5,7 @@ module Mparkour.Pull where
 
 import Data.Set qualified as Set
 import Mparkour.Gate
-import Mparkour.Geometry
 import Mparkour.Level as Level
-import Mparkour.Player
 import Mparkour.Prelude hiding (look)
 import Mparkour.Recipe
 import Mparkour.Scenery
@@ -154,15 +152,9 @@ flown level pulled way = flownOn level way <$> pulled !? (way.after - 1)
 offsOf :: Site -> Way -> [Way]
 offsOf site way = way : [later t way | slack > 0, t <- [-slack, slack]] <> [way{heading = way.heading + a} | a <- [-aim, aim]] <> [tilted a way | a <- [-aim, aim]]
   where
-    slack = slackOf site
-    aim = aimOf site
-
--- | How far off the aim may be. A way that works with twice as much room to aim is too easy.
-aimOf :: Site -> Double
-aimOf site = aimAt site.h / 3
-
-slackOf :: Site -> Int
-slackOf site = min (beyond site - 1) (slackAt site.h)
+    slack = min (beyond site - 1) (slackAt site.h)
+    -- A way that works with twice as much room to aim is too easy.
+    aim = aimAt site.h / 3
 
 -- | By how many ticks a launch must be off to fail.
 beyond :: Site -> Int

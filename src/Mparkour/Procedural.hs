@@ -8,7 +8,6 @@ import Mparkour.Recipe
 import Mparkour.Scenery (splits)
 import Mparkour.Section
 import Mparkour.Track
-import Mparkour.Ways
 import System.Random (mkStdGen, randoms, splitGen)
 
 -- | A map in the making.

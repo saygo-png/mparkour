@@ -49,10 +49,6 @@ ticksIn time = round (time / tickDt)
 settled :: Int
 settled = ceiling (log 128 / (crouchEase * tickDt))
 
--- | From this tick of GA on, launches stay the same.
-charged :: Int
-charged = ceiling ((chargeDelay + chargeTime) / tickDt)
-
 -- | The usual starts.
 plain, crouchGa, reverseCrouchGa :: Start
 plain = Start 0 0
@@ -138,8 +134,7 @@ routeOf :: Way -> ([PlayerState], [PlayerState]) -> [PlayerState] -> Route
 routeOf way (started, pulled) flight = Route{way, seconds = tickDt * fromIntegral (begins way.start + way.after + length flight), trail}
   where
     trail = map (map (.pos)) (started <> take way.after pulled : if null later then [flight] else [before ++ take 1 later, later])
-    (before, later) = case break (uncurry bhopped) (zip flight (drop 1 flight)) of
-      (a, b) -> (map fst a, if null b then [] else map snd b)
+    (before, later) = bimap (map fst) (map snd) (break (uncurry bhopped) (zip flight (drop 1 flight)))
 
 -- | The techs of a way, and when to launch.
 describe :: Way -> Text

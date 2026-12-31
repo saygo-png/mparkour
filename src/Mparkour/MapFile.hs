@@ -196,10 +196,7 @@ solid b = Solid material <$> needed b "this brush doesn't close a solid" (brushP
 
 -- | The middle of an entity's brushes, half their width across x and z, and their lowest height.
 extent :: Block -> Either Text (Vec, Double, Double)
-extent e =
-  traverse solid e.blocks >>= \case
-    [] -> Left (at e.line ("this " <> textOf "classname" e <> " needs a brush: its size is the size in the game"))
-    s : ss ->
-      let lo = foldl' vmin s.poly.polyMin (map (.poly.polyMin) ss)
-          hi = foldl' vmax s.poly.polyMax (map (.poly.polyMax) ss)
-       in Right (0.5 *^ (lo + hi), (hi.x - lo.x + hi.z - lo.z) / 4, lo.y)
+extent e = do
+  check e (not (null e.blocks)) ("this " <> textOf "classname" e <> " needs a brush: its size is the size in the game")
+  (lo, hi) <- boxOf . concatMap (\s -> [s.poly.polyMin, s.poly.polyMax]) <$> traverse solid e.blocks
+  Right (0.5 *^ (lo + hi), (hi.x - lo.x + hi.z - lo.z) / 4, lo.y)

@@ -1,7 +1,6 @@
 -- | Gates across a flight, which only let a player through at the right height.
 module Mparkour.Gate (Gate (..), orbOf, gateAt, opens) where
 
-import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Player
 import Mparkour.Prelude

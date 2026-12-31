@@ -104,9 +104,9 @@ update devices name pick = \case
     secret <- if new then ("room=" <>) <$> (fromJSValUnchecked =<< call (jsg "crypto") "randomUUID" ()) else pure ""
     setField (jsg "location") "hash" (secret :: MisoString)
   CopyLink link -> sync $ do
-    clipboard <- jsg "navigator" ! ("clipboard" :: MisoString)
+    let copying = await =<< call (jsg "navigator" ! ("clipboard" :: MisoString)) "writeText" [link]
     -- 'await' is lazy.
-    (Heard (inRoom (\r -> r{copied = True})) <$ (evaluateWHNF =<< await =<< call clipboard "writeText" [link])) `orElse` pure Tell
+    (Heard (inRoom (\r -> r{copied = True})) <$ (evaluateWHNF =<< copying)) `orElse` pure Tell
   Changed t raws f -> modifyContext (\w -> w{now = respond t raws f w.now}) >> sync (pure Tell)
   where
     refresh w = do
@@ -156,13 +156,13 @@ makeMaps devices = go []
           made = concatMap (take 1) maps
       mapM_ evaluateWHNF_ made
       writeIORef devices.made made
-      case break (\(job, now, _) -> not (job.done now)) (zip3 wanted made maps) of
-        (_, []) -> threadDelay 50000 >> go maps
-        (enough, (_, _, rest) : later) -> do
+      case [rest | (job, now, rest) <- zip3 wanted made maps, not (job.done now)] of
+        [] -> threadDelay 50000 >> go maps
+        rest : _ -> do
           next <- workOn time rest
           hidden <- prop (jsg "document") "hidden"
           unless hidden $ threadDelay 4000
-          go (next : [others | (_, _, others) <- enough <> later])
+          go (next : maps)
 
 -- | Works on a list for so many ms, and gives the rest of it, at least the last one. One step can take longer than a frame, so the work also
 -- stops within one: it goes on from there the next time.
@@ -207,25 +207,17 @@ remember devices before m = do
   unless (m.options `same` before.options) $ applyOptions devices.input m.options >> Sound.setVolume devices.audio m.options.volume >> Storage.saveOptions m.options
   unless (m.maps `same` before.maps) $ forM_ (Map.lookup m.mapName m.maps) $ \g -> do
     Storage.save ("runs." <> ms g.file) g.runs
-    unless (any ((`same` g.best) . (.best)) (Map.lookup m.mapName before.maps)) $ mapM_ (background . saveRun (ms g.file) . Storage.runToText) g.best
+    unless (any ((`same` g.best) . (.best)) (Map.lookup m.mapName before.maps)) $ forM_ g.best $ \best ->
+      background (Storage.saveText ("best-run." <> ms g.file) =<< compressed =<< gradually (Storage.runToText best))
   when (m.bestScore /= before.bestScore) $ Storage.save "best.infinite" m.bestScore
   when (m.page /= before.page) $ sequence_ [Input.captureKeys devices.input | Rebinding _ <- [m.page]]
 
--- | Works something out in between the frames.
-gradually :: a -> IO a
-gradually x = go (Nothing : (x `seq` [Just x]))
-  where
-    go steps =
-      workOn 3 steps >>= \case
-        Just done : _ -> pure done
-        rest -> threadDelay 4000 >> go rest
-
--- | Works on a map's best run in between the frames, as a long one takes a while, and then saves it.
-saveRun :: MisoString -> [MisoString] -> IO ()
-saveRun file steps =
-  workOn 2 steps >>= \case
-    [text] -> Storage.saveText ("best-run." <> file) =<< compressed text
-    rest -> threadDelay 4000 >> saveRun file rest
+-- | The last of some steps of work, which are done in between the frames.
+gradually :: [a] -> IO a
+gradually steps =
+  workOn 3 steps >>= \case
+    [done] -> pure done
+    rest -> threadDelay 4000 >> gradually rest
 
 applyOptions :: Input -> Options -> IO ()
 applyOptions input o = do
@@ -291,9 +283,7 @@ preview file = do
       -- By then, everything has dissolved into the level.
       threadDelay 2000000
       url <- Render.picture scene shown
-      image <- newJS "Image" ()
-      setField image "src" url
-      call_ body "append" [image]
+      call_ body "append" [Miso.FFI.newImage url]
 
 -- | A map as a preview shows it after some seconds: past the start to the next checkpoint, from behind and above,
 -- from the side where nothing is in the way. If there is none, from the start itself. The camera sways around what
@@ -364,7 +354,8 @@ loadMap file = do
   pure
     ( GameMap{file = name, about, mapLevel = fromRight about level, runs = fromMaybe older runs, best = logFromText =<< bestRun}
     , \sink -> do
-        whenLeftM_ (gradually level) (sink . Change . mapProblem name)
+        -- The second step has the level once it is read.
+        whenLeftM_ (gradually (Left "" : (level `seq` [level]))) (sink . Change . mapProblem name)
         when dev (background (watchMap file text sink))
     )
 
