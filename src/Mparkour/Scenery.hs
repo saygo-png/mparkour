@@ -57,18 +57,18 @@ gate h style flights p = do
   corners <- oneOf [6, 4, 5, 8, 12]
   sweep <- oneOf [0.7, -0.7]
   deep <- case style of
-    Blocks -> within 1 (harder 4 3 2 h)
+    Blocks -> within 1 (blockDepthAt h)
     Beams -> pure 0.3
-    _broad -> within 0.3 (harder 1 1 0.4 h)
+    _broad -> within 0.3 (wallDepthAt h)
   -- The sides aren't all at the same place along the flight.
-  apart <- within (-0.5) 0.5 <&> (* harder 6 3 2 h)
+  apart <- within (-0.5) 0.5 <&> (* apartAt h)
   higher <- within 1 6
-  let spare = (+ (roomAt h + 0.01)) <$> within 0 (harder 2.5 0.6 0 h)
+  let spare = (+ (roomAt h + 0.01)) <$> within 0 (spareAt h)
       facing = yawTo p.vel + turned
       right = V3 (cos facing) 0 (-(sin facing))
-      wide = lerp 5 (harder 8 12 16 h) size / 2
-      round' = lerp 1 (harder 2.5 3.5 5 h) size
-      tall = harder 3 7 12 h
+      wide = lerp 5 (widthAt h) size / 2
+      round' = lerp 1 (thicknessAt h) size
+      tall = tallnessAt h
       reach = if style == Towers then round' else deep
       part room = \case
         OnLeft -> beside room (-1) apart

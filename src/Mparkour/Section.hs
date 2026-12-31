@@ -28,28 +28,31 @@ tricksAt site = [Trick{opening, exit, bhops} | opening <- openings, exit <- exit
 sectionAt :: Site -> Trick -> Draw (Stage, [Bool])
 sectionAt site trick = do
   pull <- pullOf site trick
-  -- A GA that ends on the ground leaves no time to see why a late launch failed. But only that regains a bhop.
-  guard (if trick.opening == Regained then any (.grounded) pull.states else maybe False ((> 0.3) . (.pos.y)) (viaNonEmpty last pull.states))
+  guard (endsWell pull)
   plan <- attempts 6 (planOf pull)
   let to = circleAt site.h plan.ring
       gates = pull.gates <> plan.across
       red = map (.bar) gates
-      apart c = norm (horizontal (c.cpCentre - to.cpCentre))
+      -- Checkpoints that are well above another one may be closer.
+      farEnough c = norm (horizontal (c.cpCentre - to.cpCentre)) > c.cpRadius + to.cpRadius + (if to.cpCentre.y > c.cpCentre.y + 3 then 3 else 6)
       safe c poly = distanceTo poly c.cpCentre > c.cpRadius
-  guard (all (\c -> apart c > c.cpRadius + to.cpRadius + (if to.cpCentre.y > c.cpCentre.y + 3 then 3 else 6)) circles)
+  guard (all farEnough circles)
   guard (all (\c -> all (safe c) red) (to : circles) && all (all (safe to) . (.red)) site.before)
   tried <- lift (flightsOf pull plan [])
-  guard (plan.way.after + sum (map length (take 1 tried)) < longest site)
+  let ticksTaken = plan.way.after + sum (map length (take 1 tried))
+  guard (ticksTaken < longest site)
   scenery <- sceneryFor pull plan circles tried
   guard (isExact pull plan scenery)
   let level = levelOf pull plan scenery
       blocks = plan.pillar <> scenery
+      solid = plan.stand <> blocks
+      started = startedFrom level (standingAt level 0) plan.way.start
+      untilLaunch = map (.pos) . take plan.way.after
+      isInTheWay s = any (touches 0 (solid <> map obstacle red)) s.flights
+      hidesCrystal s = or [segmentHitsPoly eyes crystal o.poly | (eyes, crystal) <- sightsOf s.from.cpCentre s.crystals, o <- solid]
   -- The GA and the sections before are as they were.
-  let started = startedFrom level (standingAt level 0) plan.way.start
-  guard (map (.pos) (take plan.way.after (snd started)) == map (.pos) (take plan.way.after pull.states))
-  let solid = plan.stand <> blocks
-  guard (not (any (any (touches 0 (solid <> map obstacle red)) . (.flights)) site.before))
-  guard (not (or [segmentHitsPoly eyes crystal o.poly | s <- site.before, (eyes, crystal) <- sightsOf s.from.cpCentre s.crystals, o <- solid]))
+  guard (untilLaunch (snd started) == untilLaunch pull.states)
+  guard (not (any isInTheWay site.before || any hidesCrystal site.before))
   flights <- lift (flightsOf pull plan scenery)
   flight <- lift (listToMaybe flights)
   let stage = Stage{trick, from, crystals = pull.crystals, orbs = pull.orbs <> map orbOf gates, to, platform = plan.stand, blocks, red, route = routeOf plan.way started flight, flights = map (map (.pos)) (uncurry (<>) started : flights)}
@@ -57,6 +60,13 @@ sectionAt site trick = do
   where
     from = startOf site
     circles = from : map (.from) site.before
+
+-- | Whether a GA ends where it should: in the air, as the ground leaves no time to see why a late launch failed. But a
+-- bhop is only regained on the ground.
+endsWell :: Pull -> Bool
+endsWell pull
+  | pull.trick.opening == Regained = any (.grounded) pull.states
+  | otherwise = maybe False ((> 0.3) . (.pos.y)) (viaNonEmpty last pull.states)
 
 -- | Whether launches fail that are off by more than they may be.
 isExact :: Pull -> Plan -> [Obstacle] -> Bool
@@ -90,7 +100,7 @@ easierWays pull plan level =
 sceneryFor :: Pull -> Plan -> [Checkpoint] -> [[PlayerState]] -> Draw [Obstacle]
 sceneryFor pull@Pull{site} plan circles tried = do
   look <- oneOf [Walls, Towers, Wings, Blocks, Beams]
-  count <- floor . (* site.recipe.obstacles) <$> within (harder 1.7 1 1 site.h) (harder 2.9 3 4 site.h)
+  count <- floor . (* site.recipe.obstacles) <$> uncurry within (obstaclesAt site.h)
   gates <- replicateM (4 * count) (gate site.h look (map (map (.pos)) tried) =<< oneOf onWay) <|> pure []
   pure (concat (take count (filter harmless (map (map obstacle) gates))))
   where
