@@ -36,15 +36,15 @@ commands =
   , (Act StrafeLeft, "Left", [["KeyA"]])
   , (Act Back, "Back", [["KeyS"]])
   , (Act StrafeRight, "Right", [["KeyD"]])
-  , (Act GA, "GA", [["ShiftLeft"], ["ShiftRight"]])
+  , (Act GA, "GA", [["ShiftLeft"]])
   , (Act Jump, "Jump", [["Space"]])
   , (TapJump, "Tap jump", [["Mouse3"]])
-  , (Act Crouch, "Crouch", [["KeyC"]])
+  , (Act Crouch, "Crouch", [["KeyC"], ["BracketLeft"]])
   , (Act Beam, "Beam", [["Mouse1"]])
   , (BackToCheckpoint, "Reset to checkpoint", [["KeyR"]])
-  , (RestartRun, "Restart run", [["ShiftLeft", "KeyF", "KeyE"], ["ShiftRight", "KeyF", "KeyE"]])
-  , (SkipBack, "Previous checkpoint", [["KeyC", "KeyF", "Mouse1"]])
-  , (SkipForward, "Next checkpoint", [["KeyC", "KeyF", "Mouse3"]])
+  , (RestartRun, "Restart run", [["ShiftLeft", "KeyF", "KeyE"], ["KeyF", "KeyE"]])
+  , (SkipBack, "Previous checkpoint", [["KeyC", "KeyF", "Mouse1"], ["KeyF", "Mouse1"]])
+  , (SkipForward, "Next checkpoint", [["KeyC", "KeyF", "Mouse3"], ["KeyF", "Mouse3"]])
   , (ShowWays, "Show or hide the fastest way", [["KeyT"]])
   , (NextWay, "Another way", [["KeyY"]])
   ]
@@ -89,9 +89,9 @@ shortNames c b = case ordNub (map (T.intercalate " + " . map (withoutSide . keyN
     withoutSide name = if T.take 1 (T.drop 1 name) == " " then T.drop 2 name else name
 
 keyName :: Key -> Text
-keyName key = fromMaybe key (asum (lookup key clicks : map (`T.stripPrefix` key) ["Key", "Digit"] <> map sided ["Shift", "Control", "Alt", "Meta"]))
+keyName key = fromMaybe key (asum (lookup key named : map (`T.stripPrefix` key) ["Key", "Digit"] <> map sided ["Shift", "Control", "Alt", "Meta"]))
   where
-    clicks = [("Mouse1", "Left click"), ("Mouse2", "Middle click"), ("Mouse3", "Right click")]
+    named = [("Mouse1", "Left click"), ("Mouse2", "Middle click"), ("Mouse3", "Right click"), ("BracketLeft", "[")]
     sided name = (\side -> T.take 1 side <> " " <> name) <$> T.stripPrefix name key
 
 -- * What the player does

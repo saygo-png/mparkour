@@ -276,7 +276,7 @@ bindingTests =
   [ testCase "any of a command's keys holds it" $
       map (heldCommands (bind (Act Jump) ["KeyV"] defaultBindings)) [["Space"], ["Space", "KeyV"], ["KeyV"], []] @?= [[Act Jump], [Act Jump], [Act Jump], []]
   , testCase "a chord needs all of its keys, in any order" $
-      map (heldCommands defaultBindings) [["KeyE", "ShiftLeft", "KeyF"], ["KeyE", "KeyF"]] @?= [[Act GA, RestartRun], []]
+      map (heldCommands defaultBindings) [["KeyE", "ShiftLeft", "KeyF"], ["ShiftLeft", "KeyF"]] @?= [[Act GA, RestartRun], [Act GA]]
   , testCase "shared keys are found" $
       map (isShared (bind (Act Crouch) ["Space"] (bind (Act Beam) ["KeyF", "Mouse1", "KeyC"] defaultBindings))) [["Space"], ["KeyC"], ["KeyC", "KeyF", "Mouse1"]] @?= [True, False, True]
   , testCase "saves keep unbound commands and get the new ones" $ do

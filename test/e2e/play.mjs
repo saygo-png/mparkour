@@ -128,7 +128,7 @@ async function bindGa(page) {
   await page.click("button:text-is('Controls')", { timeout: 30_000 });
   await row.locator(".key").first().waitFor();
   const keys = await row.locator(".key").allTextContents();
-  return keys.join() === "L Shift,R Shift,G";
+  return keys.join() === "L Shift,G";
 }
 
 /* Stops the page's clock, which then only moves when the test moves it. */
