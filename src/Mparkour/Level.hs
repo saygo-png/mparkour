@@ -9,7 +9,7 @@ import Mparkour.Prelude
 data Material
   = -- | Standing on it outside a checkpoint circle sends you back to the last checkpoint.
     Ground
-  | -- | Safe, but air physics: no friction, no jump or crouch. Stores a bhop.
+  | -- | Safe, but air physics: no friction, no jump, crouch or bhop.
     Slippery
   deriving stock (Show, Eq, Ord, Bounded, Ix)
 

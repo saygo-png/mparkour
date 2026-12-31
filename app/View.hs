@@ -186,7 +186,7 @@ hudOf m =
     score
       | isEndless m = (("score", ms p.checkpoint), "Best " <> ms m.bestScore)
       | otherwise = (("", "Checkpoint " <> ms (p.checkpoint + 1) <> skippedFrom <> " / " <> ms (length m.course.level.checkpoints)), "Deaths " <> ms p.deaths)
-    skippedFrom = maybe "" (\was -> " (" <> ms (was.checkpoint + 1) <> ")") p.skippedFrom
+    skippedFrom = maybe "" (\(checkpoint, _) -> " (" <> ms (checkpoint + 1) <> ")") p.skippedFrom
     notices =
       [("gaunlimited", "∞") | p.gaLeft == Unlimited]
         ++ [("orbnotice", missingOrbs n) | Just n <- [p.orbNotice]]

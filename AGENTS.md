@@ -532,8 +532,8 @@ The wand is gray for the others too after a skip. A ghost fades out from 2 m to 
   read state but never change it. Randomness comes from a seeded generator in the state.
 - **Inputs as timestamped commands:** the sim consumes an input log, not key states. Replays, ghosts, speedrun
   verification and tests share that one format.
-- **Per-player state:** one `PlayerState` holds everything that changes. Keep it as `players: [PlayerState]`
-  even with one player.
+- **Per-player state:** one `PlayerState` holds everything about a player that changes, so that ghosts are players
+  like any other.
 - **Immutable shared level:** moving elements (if any) are functions of run time.
 - **Time is the sim tick count.**
 - **Determinism where practical:** the same log replays the same run.

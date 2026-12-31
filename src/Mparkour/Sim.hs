@@ -1,5 +1,5 @@
 -- | The movement rules, as a pure fixed-tick step (AGENTS.md sections 4-6 and 12).
-module Mparkour.Sim (module Mparkour.Player, newPlayer, newGame, step, respawn, tickPlayer, runLog, launchVelocity, stopFrom, arrivalSpeed, bhopped) where
+module Mparkour.Sim (module Mparkour.Player, newPlayer, respawn, tickPlayer, runLog, launchVelocity, stopFrom, arrivalSpeed, bhopped) where
 
 import Data.Set qualified as Set
 import Mparkour.Level
@@ -43,9 +43,6 @@ unplaced =
     , skippedFrom = Nothing
     }
 
-newGame :: Level -> Int -> GameState
-newGame level n = GameState{tick = 0, players = replicate n (newPlayer level)}
-
 -- | Back to the current checkpoint. Only the look, the held keys and the run's
 -- progress stay. In the first section the timer restarts too.
 respawn :: Level -> PlayerState -> PlayerState
@@ -72,7 +69,7 @@ skip :: Level -> Int -> PlayerState -> PlayerState
 skip level by p
   | isJust (level.checkpoints !? to) =
       respawn level . resume $
-        p{checkpoint = to, finishedAt = p.ticks <$ guard (isLast level to), orbNotice = Nothing, skippedFrom = p.skippedFrom <|> Just p}
+        p{checkpoint = to, finishedAt = p.ticks <$ guard (isLast level to), orbNotice = Nothing, skippedFrom = p.skippedFrom <|> Just (p.checkpoint, p.deaths)}
   | otherwise = p
   where
     to = p.checkpoint + by
@@ -80,19 +77,13 @@ skip level by p
 -- | Goes on with the run if the player is back at the checkpoint that they skipped from.
 resume :: PlayerState -> PlayerState
 resume p = case p.skippedFrom of
-  Just was | was.checkpoint == p.checkpoint -> p{deaths = was.deaths, skippedFrom = Nothing}
+  Just (checkpoint, deaths) | checkpoint == p.checkpoint -> p{deaths, skippedFrom = Nothing}
   _other -> p
 
 isLast :: Level -> Int -> Bool
 isLast level i = i + 1 == length level.checkpoints
 
 -- * Stepping
-
--- | One tick for every player. Each player gets the events that fall inside
--- this tick, in timestamp order.
-step :: Level -> [[Event]] -> GameState -> GameState
-step level inputs g =
-  GameState{tick = g.tick + 1, players = zipWith (tickPlayer level) (inputs ++ repeat []) g.players}
 
 -- | The state after each of so many ticks of an input log.
 runLog :: Level -> PlayerState -> [Event] -> Int -> [PlayerState]
@@ -105,7 +96,7 @@ runLog level p0 events n = go 0 p0 events
         (now, later) = span ((< fromIntegral (k + 1) * tickMs) . (.evTime)) evs
         next = tickPlayer level now p
 
--- | The tick order of AGENTS.md section 5.
+-- | One tick, with the events that fall inside it, in timestamp order (the tick order of AGENTS.md section 5).
 tickPlayer :: Level -> [Event] -> PlayerState -> PlayerState
 tickPlayer level events start =
   let

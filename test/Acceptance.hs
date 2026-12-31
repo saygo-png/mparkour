@@ -796,9 +796,9 @@ crystalTests =
           (earlier, later) = (V3 0 4 (-8), V3 0 4 (-20))
           -- The first player walks to the next checkpoint; the second beams and waits.
           inputs = [[at 0 (Press Forward)], [lookAt 0 0 15 (Press Beam)]]
-          game = flipfoldl' (step level) (newGame level 2) (inputs : replicate (round simRate) [])
-      assertEqual "crystals" [[later], [earlier]] (map (activeCrystals level) game.players)
-      assertEqual "the waiting player's beam" [False, True] (map (isJust . (.beam)) game.players)
+          players = [atEnd (run level events 1) | events <- inputs]
+      assertEqual "crystals" [[later], [earlier]] (map (activeCrystals level) players)
+      assertEqual "the waiting player's beam" [False, True] (map (isJust . (.beam)) players)
   , -- A GA flies to the place it targeted, also when it goes through an orb that moves the crystal.
     testCase "ga_keeps_its_goal" $ do
       let level places = (safeScene [] places){orbs = [orb Refresh 1 (V3 0 2 (-6))]}
