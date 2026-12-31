@@ -49,10 +49,11 @@ Definitions [SITE]:
 - Cancel sling, cancel sj: release the GA key, then press JUMP or CROUCH right after it.
 - Glide: hold jump in the air to slow your fall.
 
-Default inputs (all rebindable): GA = Shift (hold to fly, release to cancel), jump/glide = Space, tap
-jump = right click (a jump held for one tick, however long the key is), crouch = C, beam = left click, move = WASD,
-look = mouse, R = back to the last checkpoint, Shift+F+E = restart the whole run, C+F+left click = skip to the
-previous checkpoint, C+F+right click = skip to the next one, T = show or hide the fastest way, Y = another way.
+Default inputs (all rebindable): GA = left Shift (hold to fly, release to cancel), jump/glide = Space, tap
+jump = right click (a jump held for one tick, however long the key is), crouch = C or [, beam = left click,
+move = WASD, look = mouse, R = back to the last checkpoint, F+E or left Shift+F+E = restart the whole run, F+left click
+or C+F+left click = skip to the previous checkpoint, F+right click or C+F+right click = skip to the next one, T = show
+or hide the fastest way, Y = another way. [USER]
 Ctrl is avoided because it collides with browser shortcuts such as Ctrl+W. [USER]
 A setting makes GA a toggle: one press starts or buffers it, the next cancels it. When GA
 ends, also with a launch, the toggle is off again, and the launch goes as far as with GA held, until a bhop, which
