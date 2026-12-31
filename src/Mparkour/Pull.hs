@@ -17,7 +17,7 @@ import Mparkour.Ways
 data Opening
   = -- | A GA from the checkpoint, maybe out of a crouch.
     From Start
-  | -- | The player jumps off for an orb, which uses the bhop, and gets it back by touching the ground in GA.
+  | -- | The player jumps off for an orb, which uses the bhop, and gets it back with a one-tick slingshot off the ground.
     Regained
   deriving stock (Show, Eq)
 
@@ -166,6 +166,7 @@ later ticks way = way{after = way.after + ticks}
 tilted :: Double -> Way -> Way
 tilted by way = case way.move of
   Sling pitch -> way{move = Sling (pitch + by)}
+  TapSling pitch -> way{move = TapSling (pitch + by)}
   BackSling pitch -> way{move = BackSling (pitch + by)}
   _other -> way
 

@@ -129,7 +129,7 @@ mistake whole n w now t = do
           Press Forward -> "forward"
           Press Back -> "back"
           Press _ -> if Just k == (snd <$> w.bhop) then "bhop" else "glide"
-          Release Jump -> "glide end"
+          Release Jump -> if k <= 1 then "jump release" else "glide end"
           Release Back -> "back release"
           _letGo -> "GA release"
     -- The worst of some differences.
@@ -157,6 +157,7 @@ mistake whole n w now t = do
     middle = standingAt whole n
     otherTech kind = case (kind, w.move) of
       (Press Jump, Sling _) -> Nothing
+      (Press Jump, TapSling _) -> Nothing
       (Press Jump, BackSling _) -> Nothing
       (Press Crouch, Superjump _) -> Nothing
       (Press Jump, _) -> Just "sling"

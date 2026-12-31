@@ -895,7 +895,7 @@ data LeafState = LeafState
   , falling :: Vec
   -- ^ How fast it falls, seen from the eye.
   , grown :: Double
-  -- ^ From 0 to 1.
+  -- ^ From 0 to 1, or above that while it shrinks.
   , fallen :: Double
   -- ^ How much of its fall has passed, from 0 (still on the wand) to 1 (gone).
   }
@@ -905,14 +905,18 @@ leafRoot :: Vec
 leafRoot = V3 0 0.275 (-0.05)
 
 -- | Moves the leaf on by some seconds, from the eye in the last frame and where its root is
--- on the wand. It grows in 0.35 s and falls for 0.8 s.
+-- on the wand. It grows in 0.35 s and falls for 0.8 s. A bhop that comes back in the air is there at once, much too
+-- large, and shrinks quickly.
 moveLeaf :: Double -> Frame -> Vec -> Vec -> LeafState -> LeafState
 moveLeaf dt f eyeWas root was
-  | f.player.bhopStored && was.fallen > 0 = LeafState{bend = resting root, from = root - f.eye, falling = 0, grown = 0, fallen = 0}
-  | f.player.bhopStored = was{bend = swaying leafSway dt root was.bend, from = root - f.eye, grown = min 1 (was.grown + step / 0.35)}
+  | f.player.bhopStored && was.fallen > 0 = LeafState{bend = resting root, from = root - f.eye, falling = 0, grown = if f.player.grounded then 0 else 4, fallen = 0}
+  | f.player.bhopStored = was{bend = swaying leafSway dt root was.bend, from = root - f.eye, grown}
   | otherwise = was{falling, from = was.from + step *^ falling, fallen = min 1 (was.fallen + step / 0.8)}
   where
     step = min 0.05 dt
+    grown
+      | was.grown > 1 = 1 + (was.grown - 1) * exp (-(step / 0.07))
+      | otherwise = min 1 (was.grown + step / 0.35)
     -- Mostly carried along with the player, or it would be gone at once.
     falling = was.falling + step *^ (V3 0 (-3) 0 - 0.25 *^ speedOf dt eyeWas f.eye - 2 *^ was.falling)
 
