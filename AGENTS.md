@@ -346,10 +346,9 @@ Still open:
   puts the orbs back. An attached beam stays on it when it moves (range and line of sight then count from the
   new place, but the move doesn't restart the 1.5 s timer, 6.4). A GA in progress keeps flying to the place it
   targeted. The other places are drawn as gray crystals (unless hidden, see above) and can't be targeted or beamed. [USER]
-- Refresh orbs give one GA use back and reset the GA cooldown mid-air. A GA that is still active then ends without a
-  cooldown. Required orbs must be collected
-  before the next checkpoint counts: landing in it without them resets you, and the top half of the screen
-  says "Pick up the orb. 0/1" (collected / needed) for 3 s. [USER]
+- Refresh orbs give one GA use back. The cooldown goes on as without them, so the next GA waits for it. [USER]
+- Required orbs must be collected before the next checkpoint counts: landing in it without them resets you, and the
+  top half of the screen says "Pick up the orb. 0/1" (collected / needed) for 3 s. [USER]
 - Free mode: after the last checkpoint, the ground no longer returns you, deaths stop counting and GA is
   unlimited until the run is restarted. All crystals are active: yellow, and usable for GA and beam. [USER]
 - Skipping goes to the checkpoint before or after the current one, with everything as after a respawn. The run
@@ -386,8 +385,8 @@ Still open:
   never about how far something is. [USER]
 - Sections need different techs of 7.1. [USER] The generator picks how a section starts, how the player leaves GA,
   and whether there is a bhop, and builds the section around that. It picks what is the least like the sections before.
-  - Starts: GA, crouch GA, reverse crouch GA, a slingshot through a refresh orb into a second GA, or a jump off the
-    checkpoint for an orb. That jump uses the bhop, and touching the ground in GA gives it back. [USER]
+  - Starts: GA, crouch GA, reverse crouch GA, or a jump off the checkpoint for an orb. That jump uses the bhop, and
+    touching the ground in GA gives it back. [USER]
   - Ways out of GA: slingshot, backwards slingshot, slingdown, superjump, or a cancel.
   - No section needs a cancelled slingshot, since its numbers aren't measured in Overwatch yet. [USER]
 - Gates make inputs count. A gate is a red bar to go over or under, with an orb in it that the player needs. The orb

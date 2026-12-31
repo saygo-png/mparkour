@@ -43,6 +43,6 @@
 	orbs(integer) : "Refresh orbs to pick up in the section before the crystal comes here" : 0
 ]
 
-@SolidClass = orb_refresh : "Refresh orb: a sphere in the middle of the brush, as wide as it. Gives a GA back and resets the cooldown. It is hidden until the player is one section away." []
+@SolidClass = orb_refresh : "Refresh orb: a sphere in the middle of the brush, as wide as it. Gives a GA back, which still waits for the cooldown. It is hidden until the player is one section away." []
 
 @SolidClass = orb_required : "Required orb: a sphere in the middle of the brush, as wide as it. Collect it before the next layer's checkpoint counts." []

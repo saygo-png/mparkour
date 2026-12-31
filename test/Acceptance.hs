@@ -18,7 +18,7 @@ import Mparkour.Procedural hiding (Stage (..), steps)
 import Mparkour.Procedural qualified as Procedural
 import Mparkour.Scheme (Scheme, builtIn, roles)
 import Mparkour.Sim hiding (pulling)
-import Mparkour.Track (Obstacle (..), Track (..), crystalsOf, cuboid, outOfSight)
+import Mparkour.Track (Obstacle (..), Track (..), crystalOf, cuboid, outOfSight)
 import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
 import PlayTests (playTests)
@@ -510,12 +510,13 @@ gaTests =
           gas orbs = length [() | (a, b) <- steps (run level{orbs} inputs 3), not (flying a), flying b]
       assertEqual "one GA without a refresh" 1 (gas [])
       assertEqual "a second GA after a refresh" 2 (gas [orb Refresh 1.5 (V3 0 4 (-9))])
-  , testCase "an_orb_picked_up_in_ga_resets_the_cooldown" $ do
-      let level = (safeScene [] [V3 0 4 (-12), V3 0 4 (-30)]){orbs = [orb Refresh 1 (V3 0 1.5 (-4))]}
-          states = run level [lookAt 0 0 8 (Press GA), lookAt 500 0 60 (Press Jump), lookAt 700 0 (-5) Look] 1.5
-          launched = dropWhile (\p -> p.boost <= 0) states
-      assertBool "picked up in GA" (any (\p -> flying p && not (null p.collected)) (takeWhile (\p -> p.boost <= 0) states))
-      assertBool "the next GA starts in the sling" (any flying launched)
+  , testCase "orbs_leave_the_cooldown" $ do
+      let states orbs = run (safeScene [] [V3 0 4 (-12)]){orbs} [lookAt 0 0 8 (Press GA), lookAt 500 0 20 (Press Jump)] 4
+          cooldowns = map (.cooldown) . states
+      forM_ [("in GA", V3 0 1.5 (-4)), ("in the sling", V3 0 4 (-9))] $ \(name, place) -> do
+        let with = [orb Refresh 1 place]
+        assertBool ("picked up " <> name) (not (null (atEnd (states with)).collected))
+        assertEqual name (cooldowns []) (cooldowns with)
   ]
 
 crouchTests :: [TestTree]
@@ -911,7 +912,7 @@ sectionsFrom sections easiest hardest = sectionsMade defaultRecipe{sections, eas
 
 sectionsMade :: Recipe -> [(Level, Procedural.Stage)]
 sectionsMade recipe =
-  [ (level{crystals = crystalsOf 0 stage.crystals, checkpoints = [stage.from, stage.to], orbs = map ($ 0) stage.orbs}, stage)
+  [ (level{crystals = [crystalOf 0 stage.crystal], checkpoints = [stage.from, stage.to], orbs = map ($ 0) stage.orbs}, stage)
   | m <- buildMap recipe
   , m.steps == 0
   , let level = m.soFar.level

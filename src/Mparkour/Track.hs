@@ -12,28 +12,27 @@ data Track = Track {level :: Level, paved :: Set (Int, Int)}
 begun :: Checkpoint -> Level -> Track
 begun start level = pave start.cpCentre Track{level = level{checkpoints = [start]}, paved = Set.empty}
 
--- | Adds a section: its solids, what kills there, its crystals, its orbs, and the checkpoint at its end.
-extended :: [Obstacle] -> [Poly] -> [Vec] -> [Int -> Orb] -> Checkpoint -> Track -> Track
-extended obstacles red crystals orbs to t = pave to.cpCentre t{level = longer}
+-- | Adds a section: its solids, what kills there, its crystal, its orbs, and the checkpoint at its end.
+extended :: [Obstacle] -> [Poly] -> Vec -> [Int -> Orb] -> Checkpoint -> Track -> Track
+extended obstacles red crystal orbs to t = pave to.cpCentre t{level = longer}
   where
     l = t.level
     longer =
       l
         { solids = l.solids ++ map (Solid Ground . (.poly)) obstacles
         , killZones = l.killZones ++ red
-        , crystals = l.crystals ++ crystalsOf (length l.checkpoints - 1) crystals
+        , crystals = l.crystals ++ [crystalOf (length l.checkpoints - 1) crystal]
         , orbs = l.orbs ++ map ($ (length l.checkpoints - 1)) orbs
         , checkpoints = l.checkpoints ++ [to]
         }
 
--- | The crystals of the section with a number. Each comes after an orb that gives a GA.
-crystalsOf :: Int -> [Vec] -> [Crystal]
-crystalsOf n places = [Crystal place (Turn n k) | (k, place) <- zip [0 ..] places]
+-- | The crystal of the section with a number.
+crystalOf :: Int -> Vec -> Crystal
+crystalOf n place = Crystal place (Turn n 0)
 
--- | An orb of the section with a number: one that the player needs for its checkpoint, or that gives a GA.
-orbTo, refreshOrb :: Double -> Vec -> Int -> Orb
+-- | An orb of the section with a number: one that the player needs for its checkpoint.
+orbTo :: Double -> Vec -> Int -> Orb
 orbTo orbRadius orbCentre n = Orb{orbCentre, orbRadius, orbKind = RequiredFor (n + 1), orbSection = n}
-refreshOrb orbRadius orbCentre n = Orb{orbCentre, orbRadius, orbKind = Refresh, orbSection = n}
 
 -- | Makes ground around a point, further than the player can see. It is made of tiles,
 -- since the GPU is too imprecise for one that is large enough for a whole course.

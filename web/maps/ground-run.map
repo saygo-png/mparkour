@@ -149,7 +149,7 @@
 {
 "classname" "checkpoint"
 "ga" "1"
-"hint" "Slingshot through the blue orb to refresh GA. Then GA to the next crystal while in the air."
+"hint" "Slingshot through the blue orb to get a GA back. Glide until its cooldown is over, then GA to the next crystal while in the air."
 "_tb_layer" "4"
 // brush 0
 {
