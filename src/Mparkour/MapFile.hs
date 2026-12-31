@@ -23,7 +23,7 @@ parseMap src = do
 
 -- | Reads only what the start of a map says of it: a level with nothing but its name, description and difficulty.
 parseAbout :: Text -> Either Text Level
-parseAbout src = about (emptyBlock 0){keys = mapMaybe keyValue (takeWhile (`notElem` ["{", "}"]) (drop 1 (dropWhile (/= "{") (lines src))))}
+parseAbout src = about (emptyBlock 0){keys = mapMaybe keyValue (takeWhile ((`notElem` [["{"], ["}"]]) . words) (drop 1 (dropWhile ((/= ["{"]) . words) (lines src))))}
 
 -- * Blocks
 
@@ -58,9 +58,20 @@ block b = \case
     | Just k <- keyValue l -> block b{keys = b.keys ++ [k]} rest
     | otherwise -> Left (at n ("can't read " <> show l <> ". Is the map saved in the Quake or Valve 220 format?"))
 
--- | Two quoted strings.
+-- | Two quoted strings. TrenchBroom writes a quote in one as \", and a backslash as it is.
 keyValue :: Text -> Maybe (Text, Text)
-keyValue l = listToMaybe [(k, v) | (k, rest) <- reads (toString l), (v, end) <- reads rest, all isSpace end]
+keyValue l = do
+  (k, rest) <- quoted l
+  (v, end) <- quoted rest
+  (k, v) <$ guard (isBlank end)
+  where
+    quoted = inside <=< T.stripPrefix "\"" . T.stripStart
+    inside s = do
+      let (before, after) = T.break (== '"') s
+      rest <- T.stripPrefix "\"" after
+      case T.stripSuffix "\\" before of
+        Just start -> first ((start <> "\"") <>) <$> inside rest
+        Nothing -> Just (before, rest)
 
 -- | Three points (clockwise from outside) and a texture; alignment is skipped.
 face :: Text -> Maybe (Plane, Text)
@@ -116,7 +127,7 @@ toLevel es = do
   distinct placed $ \other -> "the checkpoint on line " <> show other <> " is in the same layer. Each section needs its own"
   checkpoints <- forM ordered $ \(_, e) -> do
     (centre, radius, lowest) <- extent e
-    ga <- given e "ga" $ \s -> if T.toLower s == "unlimited" then Just Unlimited else Uses <$> readText s
+    ga <- given e "ga" $ \s -> if T.toLower s == "unlimited" then Just Unlimited else Uses <$> mfilter (>= 0) (readText s)
     pure (Checkpoint (withY lowest centre) radius (fromMaybe (Uses 1) ga) (textOf "hint" e))
   let sectionOf e = needed e ("this " <> textOf "classname" e <> " must be in a layer with a checkpoint") (layerOf e >>= (`elemIndex` sections) . (.line))
 

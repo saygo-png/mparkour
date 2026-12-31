@@ -12,7 +12,7 @@ import Mparkour.Bindings
 import Mparkour.Feedback
 import Mparkour.Ghosts
 import Mparkour.Level
-import Mparkour.MapFile (parseMap)
+import Mparkour.MapFile (parseAbout, parseMap)
 import Mparkour.Prelude
 import Mparkour.Procedural hiding (Stage (..), steps)
 import Mparkour.Procedural qualified as Procedural
@@ -198,6 +198,10 @@ mapTests =
       let named n = entity [("classname", "checkpoint"), ("hint", n), ("_tb_layer", n)] [defaultBrush "x"]
       level <- parsed (testMap [] [layer "3" "2" [], named "3", layer "4" "5" [], layer "2" "1" [], named "2"])
       map (.cpHint) level.checkpoints @?= ["", "2", "3"]
+  , testCase "maps_from_windows_keep_their_name" $
+      [either id (.levelName) (from (foldMap (<> "\r\n") (lines (testMap [] [])))) | from <- [parseAbout, parseMap]] @?= ["Test", "Test"]
+  , testCase "texts_can_have_quotes_and_backslashes" $
+      either id (.description) (parseMap (testMap ["\"description\" \"\\o/ \\\"up\\\" C:\\dir\""] [])) @?= "\\o/ \"up\" C:\\dir"
   , testCase "valve_220_faces" $ do
       let valve = map (\l -> if "(" `T.isPrefixOf` l then unwords (take 16 (words l)) <> " [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1" else l) (lines (defaultBrush "mparkour/ground"))
       level <- parsed (testMap [unlines valve] [])
@@ -212,6 +216,7 @@ mapTests =
       fails "a checkpoint in the default layer" (testMap [] [checkpointIn []]) "must be in a layer of its own"
       fails "two checkpoints in a layer" (testMap [] [checkpointIn inFirst]) "line 28: the checkpoint on line 14 is in the same layer"
       fails "a checkpoint without a brush" (testMap [] [layer "2" "1" [], entity [("classname", "checkpoint"), ("_tb_layer", "2")] []]) "needs a brush"
+      fails "a negative number of GAs" (testMap [] [layer "2" "1" [], entity [("classname", "checkpoint"), ("_tb_layer", "2"), ("ga", "-1")] [defaultBrush "x"]]) "can't read ga \"-1\""
       fails "an unknown entity" (testMap [] [entity [("classname", "monster_ogre"), ("origin", "0 0 0")] []]) "monster_ogre"
       fails "a crystal in the default layer" (testMap [] [crystalIn []]) "must be in a layer with a checkpoint"
       fails "a crystal in a layer without a checkpoint" (testMap [] [layer "2" "1" [], crystalIn [("_tb_layer", "2")]]) "must be in a layer with a checkpoint"
@@ -653,6 +658,14 @@ bhopTests =
     testCase "no_bhop_while_ga_is_held_after_a_launch" $ do
       let hops release = length (landingJumps (run (safeScene [] [V3 0 0.9 (-20)]) ([at 100 (Press GA), lookAt 500 0 (-30) (Press Jump)] <> [at 600 (Release GA) | release]) 1.4))
       map hops [False, True] @?= [0, 1]
+  , testCase "a_toggled_ga_bhops_as_far" $ do
+      -- Let go by the game after the launch, or by the player a tick before the landing: one tick of the drain.
+      let states = run (safeScene [] [V3 0 0.9 (-20)]) . ([at 100 (Press GA), lookAt 500 0 (-30) (Press Jump)] <>)
+          toggled = states [at (500 + tickMs) LetGoGa] 1.4
+          landing = fromIntegral (length (takeWhile (not . uncurry bhopped) (steps toggled)))
+          held = states [at ((landing + 0.1) * tickMs) (Release GA)] 1.4
+      map (length . landingJumps) [toggled, held] @?= [1, 1]
+      check "about as fast" ((< 0.15) . abs) (norm (atEnd toggled).vel - norm (atEnd held).vel)
   , -- Starts in the air without a bhop. The end of the GA dips to the ground, which kills.
     testCase "cancel_superjump_regains_the_bhop" $ do
       let level = (course []){crystals = [Crystal (V3 0 0.9 (-18)) (Turn 0 0)]}
@@ -912,6 +925,7 @@ feedbackTests =
   | (name, needs, change, said) <-
       [ ("an early launch", const True, \w -> fromLaunch w (later (-26)), (<> " 18 ms early") . launchName)
       , ("a late launch", const True, \w -> fromLaunch w (later 26), (<> " 18 ms late") . launchName)
+      , ("a late launch with a toggled GA", const True, \w es -> sortOn (.evTime) (at (launchTime w + 26 + 1.5 * tickMs) LetGoGa : fromLaunch w (later 26) es), (<> " 18 ms late") . launchName)
       , ("no launch", const True, \w -> filter ((< launchTime w) . (.evTime)), ("No " <>) . techOf)
       , ("another launch", isSj, \w -> fromLaunch w (\e -> if e.evKind == Press Crouch then e{evKind = Press Jump} else e), const "Sling instead of SJ")
       , ("no forward", isSj, const (filter ((/= Press Forward) . (.evKind))), const "No forward")

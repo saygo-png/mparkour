@@ -113,10 +113,12 @@ mistake whole n w now t = do
         off angle = abs angle > 0.002
     degrees :: Double -> Text -> Text -> Text
     degrees angle more less = "aimed " <> decimals 1 (abs angle * 180 / pi) <> "° too " <> (if angle > 0 then more else less)
-    keyOff l i (k, kind) = case sortOn (distance k) [e | e <- l.later, same e.evKind kind, all (\other -> distance k e <= distance other e) [k' | (k', kind') <- way.keys, kind' == kind]] of
+    keyOff l i (k, kind) = case sortOn (distance k) [e | e <- l.later, e.evKind == kind, all (\other -> distance k e <= distance other e) [k' | (k', kind') <- way.keys, kind' == kind]] of
       e : _ -> [(said, moved (floor (e.evTime / tickMs) - l.tick)) | Just said <- [timing name (l.tick + k) e.evTime]]
       [] -> case kind of
         _ | over <= l.tick + k -> []
+        -- A toggled GA is let go for the player.
+        Release GA | any ((== LetGoGa) . (.evKind)) l.later -> []
         Press _ -> [("no " <> name, moved maxBound)]
         _release -> [(said, moved maxBound) | Just said <- [timing name (l.tick + k) (fromIntegral over * tickMs)]]
       where
@@ -153,7 +155,6 @@ mistake whole n w now t = do
     over = fromMaybe now t.landed
     level = nearby whole n
     middle = standingAt whole n
-    same a b = a == b || a == LetGoGa && b == Release GA
     otherTech kind = case (kind, w.move) of
       (Press Jump, Sling _) -> Nothing
       (Press Jump, BackSling _) -> Nothing

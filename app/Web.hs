@@ -136,6 +136,8 @@ showNumbers time fps flying cooling fill = toJSVal time >>= \t -> jsShowNumbers 
 #endif
 JS("window.innerWidth", innerWidth, IO Int)
 JS("window.innerHeight", innerHeight, IO Int)
+-- | The screen's pixels in a CSS pixel. Zooming changes it, and moving the window to another screen.
+JS("window.devicePixelRatio", pixelRatio, IO Double)
 JS("$1.currentTime", currentTime, JSVal -> IO Double)
 JS("$1.movementX", movementX, JSVal -> IO Double)
 JS("$1.movementY", movementY, JSVal -> IO Double)

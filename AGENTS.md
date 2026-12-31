@@ -55,8 +55,8 @@ look = mouse, R = back to the last checkpoint, Shift+F+E = restart the whole run
 previous checkpoint, C+F+right click = skip to the next one, T = show or hide the fastest way, Y = another way.
 Ctrl is avoided because it collides with browser shortcuts such as Ctrl+W. [USER]
 A setting makes GA a toggle: one press starts or buffers it, the next cancels it. When GA
-ends, also with a launch, the toggle is off again, and the launch goes as far as with GA held. It is the default
-on phones. [USER]
+ends, also with a launch, the toggle is off again, and the launch goes as far as with GA held, until a bhop, which
+needs GA let go (5.2). It is the default on phones. [USER]
 
 ---
 
