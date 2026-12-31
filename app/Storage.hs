@@ -3,11 +3,10 @@
 -- | The options, and what the game remembers between visits.
 module Storage where
 
-import Data.Sequence qualified as Seq
 import Data.Text qualified as T
 import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
 import Mparkour.Bindings (Bindings, defaultBindings, fromSaved, toSave)
-import Mparkour.Ghosts (Log (..), tickFromText, tickToText)
+import Mparkour.Ghosts (Log (..), tickToText)
 import Mparkour.Procedural (Recipe, defaultRecipe)
 import Mparkour.Scheme (Scheme, builtIn, defaultScheme)
 import Text.Read (readsPrec)
@@ -146,15 +145,9 @@ loadText k = (fromJSValUnchecked =<< call (jsg "localStorage") "getItem" ["mpark
 saveText :: MisoString -> MisoString -> IO ()
 saveText k text = call_ (jsg "localStorage") "setItem" ("mparkour." <> k, text) `orElse` pass
 
--- | A run to save: its start, and a line for each tick. Each step of the work adds a line, and the last one has all.
+-- | A run to save, for 'logFromText': its start, and a line for each tick. Each step of the work adds a line, and the last one has all.
 runToText :: Log -> [MisoString]
 runToText run = scanl' (\text inputs -> text <> "\n" <> ms (tickToText inputs)) (show run.start) (toList run.inputs)
-
--- | A saved run. Its ticks are only read when they are played, as all of them take long.
-runFromText :: Text -> Maybe Log
-runFromText text = do
-  (start, ticks) <- uncons (lines text)
-  (`Log` Seq.fromList (map tickFromText ticks)) <$> readText start
 
 -- | Whether what is saved is there afterwards.
 works :: IO Bool

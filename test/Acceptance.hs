@@ -16,7 +16,7 @@ import Mparkour.MapFile (parseAbout, parseMap)
 import Mparkour.Prelude
 import Mparkour.Procedural hiding (Stage (..), steps)
 import Mparkour.Procedural qualified as Procedural
-import Mparkour.Scheme (builtIn, roles)
+import Mparkour.Scheme (Scheme, builtIn, roles)
 import Mparkour.Sim hiding (pulling)
 import Mparkour.Track (Obstacle (..), Track (..), crystalsOf, cuboid, outOfSight)
 import Mparkour.Ways hiding (Start (..), plain)
@@ -31,6 +31,7 @@ import Test.Tasty.HUnit
 main :: IO ()
 main = do
   course <- loadMap "web/maps/test-course.map"
+  saves <- map (T.breakOn " ") . lines . decodeUtf8 <$> readFileBS "test/saves.txt"
   gameMaps <- map ("web/maps/" <>) . filter (".map" `isSuffixOf`) <$> listDirectory "web/maps"
   defaultMain $
     testGroup
@@ -42,6 +43,7 @@ main = do
       , testGroup "game maps load" [testCase path (void (loadMap path)) | path <- gameMaps]
       , testGroup "map files" mapTests
       , testGroup "bindings" bindingTests
+      , testGroup "saves load" (saveTests saves)
       , testGroup "colorschemes" [testCase (toString name) (length s @?= length roles) | (name, s) <- builtIn]
       , testGroup "geometry" (geometryTests course)
       , testGroup "ground and air" groundTests
@@ -278,6 +280,23 @@ bindingTests =
       let unbound = filter ((/= Act Jump) . fst) defaultBindings
       fromSaved (toSave unbound) @?= unbound
       fromSaved unbound @?= unbound <> [(Act Jump, ["Space"])]
+  ]
+
+-- | Saves of players must load, with nothing missing. So test/saves.txt only gets new lines: a change that can't read
+-- its old ones would lose what players have.
+saveTests :: [(Text, Text)] -> [TestTree]
+saveTests saves =
+  [ testCase (toString name <> " " <> show n) (toString <$> again text @?= Just (toString text))
+  | (n, (name, rest)) <- zip [1 :: Int ..] saves
+  , let text = T.drop 1 rest
+        again = case name of
+          "keys" -> fmap show . readText @Bindings
+          "own-schemes" -> fmap show . readText @[(Text, Scheme)]
+          "recipe" -> fmap show . readText @Recipe
+          "runs" -> fmap show . readText @[Run]
+          "start" -> fmap show . readText @Start
+          "tick" -> Just . tickToText . tickFromText
+          _unknown -> const Nothing
   ]
 
 geometryTests :: Level -> [TestTree]

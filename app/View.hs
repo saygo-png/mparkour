@@ -17,7 +17,7 @@ import Miso.Svg.Element (path_, polyline_)
 import Miso.Svg.Property (d_, points_, strokeWidth_, stroke_, viewBox_)
 import Model
 import Mparkour.Bindings
-import Mparkour.Ghosts (Ghost (..), Log (..), Origin (..), Start (..))
+import Mparkour.Ghosts (Ghost (..), Log (..), Origin (..), Run (..), Start (..))
 import Mparkour.Level
 import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, endless, marginsOf, techName)
 import Mparkour.Scheme

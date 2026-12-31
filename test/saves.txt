@@ -1,0 +1,8 @@
+keys [(Act Forward,["KeyW"]),(Act StrafeLeft,["KeyA"]),(Act Back,["KeyS"]),(Act StrafeRight,["KeyD"]),(Act GA,["ShiftLeft"]),(Act GA,["ShiftRight"]),(Act Jump,["Space"]),(TapJump,["Mouse3"]),(Act Crouch,["KeyC"]),(Act Beam,["Mouse1"]),(BackToCheckpoint,["KeyR"]),(RestartRun,["ShiftLeft","KeyF","KeyE"]),(RestartRun,["ShiftRight","KeyF","KeyE"]),(SkipBack,["KeyC","KeyF","Mouse1"]),(SkipForward,["KeyC","KeyF","Mouse3"]),(ShowWays,["KeyT"]),(NextWay,["KeyY"])]
+own-schemes [("Mine",[(Wall,2304558),(Bg,2962747),(Bg1,3424068),(Bg2,4016205),(Bg3,5199966),(Gray,8753801),(Fg4,10332576),(Fg,13878954),(Red,15105664),(Orange,15112309),(Yellow,14400639),(Green,10993792),(Aqua,8634514),(Blue,8371123),(Purple,14064054),(Slick,3821917),(SlickTop,8371123),(Wood,15112309)])]
+recipe Recipe {mapNumber = 1, sections = 8, easiest = 1.0, hardest = 8.0, turns = 1.0, heights = 1.0, obstacles = 1.0, allowed = fromList [Slingshot,SlingDown,SuperJump,CancelGa,CrouchGa,ReverseCrouchGa,BunnyHop]}
+runs [Run {seconds = 61.52, date = "2026-12-31 23:59"},Run {seconds = 70.0, date = ""}]
+start Start {number = 3, origin = Made (Recipe {mapNumber = 512, sections = 8, easiest = 1.0, hardest = 8.0, turns = 1.0, heights = 1.0, obstacles = 1.0, allowed = fromList [Slingshot]}), yaw = -0.31, pitch = 2.0e-2, held = fromList [Forward,Back,StrafeLeft,StrafeRight,Jump,Crouch,GA,Beam]}
+start Start {number = 3, origin = FromFile "tutorial.map", yaw = -0.31, pitch = 2.0e-2, held = fromList [Forward]}
+tick [(0.1,-0.2,Press GA),(0.1,-0.2,Release GA),(0.1,-0.2,LetGoGa),(0.1,-0.2,Look),(0.1,-0.2,Respawn),(0.1,-0.2,Skip (-1))]
+tick []

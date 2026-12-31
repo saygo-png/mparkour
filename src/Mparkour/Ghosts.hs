@@ -28,12 +28,23 @@ data Log = Log
   }
   deriving stock (Eq)
 
+-- | A completed run: how long it took, and when it was finished ("" if that wasn't saved).
+data Run = Run {seconds :: Double, date :: Text}
+  deriving stock (Eq, Show, Read)
+
 -- | The inputs of a tick as text, to send or save them.
 tickToText :: [Event] -> Text
 tickToText inputs = show [(e.evYaw, e.evPitch, e.evKind) | e <- inputs]
 
 tickFromText :: Text -> [Event]
 tickFromText text = [Event 0 evYaw evPitch evKind | (evYaw, evPitch, evKind) <- concat (readText text)]
+
+-- | A run from its start and its ticks, each in a line. The ticks are only read when they are played, as all of them take
+-- long.
+logFromText :: Text -> Maybe Log
+logFromText text = do
+  (start, ticks) <- uncons (lines text)
+  (`Log` Seq.fromList (map tickFromText ticks)) <$> readText start
 
 standing :: Level -> Start -> PlayerState
 standing level s = (newPlayer level){yaw = s.yaw, pitch = s.pitch, held = s.held}

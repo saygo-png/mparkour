@@ -18,6 +18,7 @@ import Miso.FFI qualified
 import Miso.String qualified
 import Model hiding (jobs)
 import Model qualified
+import Mparkour.Ghosts (Run (..), logFromText)
 import Mparkour.Ghosts qualified as Ghosts (Ghost (..))
 import Mparkour.Level hiding (OrbKind (..))
 import Mparkour.MapFile (parseAbout, parseMap)
@@ -342,7 +343,7 @@ loadMap file = do
   -- Now, as a call to JS can't be stopped and then go on.
   evaluateWHNF_ text
   pure
-    ( GameMap{file, about, mapLevel = fromRight about level, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = Storage.runFromText =<< bestRun}
+    ( GameMap{file, about, mapLevel = fromRight about level, runs = fromMaybe [Run{seconds, date = ""} | seconds <- fromMaybe (maybeToList best) times] runs, best = logFromText =<< bestRun}
     , \sink -> do
         whenLeftM_ (gradually level) (sink . Change . mapProblem file . ms)
         when dev (background (watchMap file text sink))
