@@ -356,13 +356,14 @@ async function* rooms(browser, url) {
       if (type === "REQ") asked.push({ socket, id: first, topics: filters.flatMap((f) => f["#x"]) });
       if (type === "EVENT") for (const a of asked) if (first.tags.some((t) => a.topics.includes(t[1]))) a.socket.send(JSON.stringify(["EVENT", a.id, first]));
     });
-  const visit = async (address, name) => {
+  const visit = async (address, name, version) => {
     const context = await browser.newContext({ viewport: { width: 320, height: 180 } });
     await context.routeWebSocket(/^wss:/, relay);
     // The browsers here connect directly, without the service's servers.
     await context.route(/metered\.live/, (route) => route.fulfill({ json: [] }));
     const page = await context.newPage();
     await page.addInitScript(drawNothing);
+    if (version) await page.route(url, async (route) => route.fulfill({ body: (await (await route.fetch()).text()).replace(/(theirs === |send\()"\w+"/g, `$1"${version}"`), contentType: "text/html" }));
     await page.goto(address);
     await page.click("button:text-is('Multiplayer')", { timeout: 30_000 });
     await page.locator("input[type=text]").fill(name);
@@ -391,6 +392,11 @@ async function* rooms(browser, url) {
   await ben.click("button:text-is('Join')");
   await startMade(ben, (ms) => ben.waitForTimeout(ms));
   yield [(await shows(anna, "Ben: Checkpoint 1")) && (await shows(ben, "Anna: Checkpoint 1")), "joining a friend starts the same procedural map"];
+  const warned = (page) => page.getByText("another version").first().waitFor({ state: "attached", timeout: 20_000 }).then(() => true, () => false);
+  yield [(await ben.getByText("another version").count()) === 0, "friends with the same version aren't warned"];
+  const carl = await visit(anna.url(), "Carl", "older");
+  yield [(await warned(carl)) && (await warned(ben)), "players with different versions are told"];
+  yield [await shows(carl, "Anna: Procedural map"), "a friend who comes late hears of the run"];
   await strangerTries;
   yield [!(await stranger.evaluate(() => window.met)), "nobody joins a room without the link"];
   yield [seen.length > 0 && !new RegExp(`${secret}|typ (host|srflx)|a=ice`).test(seen.join()), "the relay sees neither the secret nor addresses"];

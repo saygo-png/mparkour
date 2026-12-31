@@ -974,15 +974,21 @@ feedbackTests =
     -- The keys of a way, in the middle of their ticks.
     keysFor level w = gaKeys level (standingAt level 0) w.start <> keysAt w.heading (pitchOf w.move) [(begins w.start + w.after + k, kind) | (k, kind) <- keysOf w, k < ticksIn 16]
 
--- | A run of 300 ticks, heard in parts of so many ticks.
+-- | A run of 300 ticks, first heard at some tick and then in parts of so many ticks.
 ghostFollows :: Level -> Assertion
-ghostFollows course = forM_ [6, 300] $ \size -> do
-  let parts = [(if from == 0 then Just start else Nothing, Seq.take size (Seq.drop from whole.inputs)) | from <- [0, size .. 299]]
-      ghost = foldl' (\g (new, inputs) -> play =<< hear "" new inputs g) Nothing parts
-  ((.now) <$> ghost) @?= Just final
+ghostFollows course = do
+  forM_ [(first, size) | first <- [0, 6, 120], size <- [6, 60]] $ \(first, size) -> do
+    -- Once it plays, it doesn't believe a state.
+    let messages = [(n, if n == first then Just (stateAt n) else newPlayer course <$ guard (n > first + size)) | n <- [first, first + size .. 300]]
+        heard = drop 1 (scanl (\g (n, state) -> play =<< hears state [n - size + 1 .. n] g) Nothing messages)
+    map (fmap (.now)) heard @?= [Just (stateAt n) | (n, _) <- messages]
+  -- Before that, it goes on from the latest.
+  ((.now) <$> hears (Just (stateAt 200)) [101 .. 200] (hears (Just (stateAt 100)) [] Nothing)) @?= Just (stateAt 200)
   where
-    (whole, final) = runOf course 300
-    start = whole.start
+    (whole, _) = runOf course 300
+    stateAt = snd . runOf course
+    -- Sent as text, with the inputs of these ticks.
+    hears state ticks = hear "" (readText . show . (whole.start,) =<< state) (Seq.fromList (mapMaybe (\t -> Seq.lookup (t - 1) whole.inputs) ticks))
     play g = find (\g' -> g'.played == length g.heard.inputs) (iterate (follow 16 (Just course)) g)
 
 -- | It is where the run was after as many ticks, also when the timer goes back.
@@ -990,7 +996,7 @@ ghostRaces :: Level -> Assertion
 ghostRaces course = zipWithM_ (@?=) (mapMaybe (fmap (.now)) (drop 1 (scanl (\g at -> race at course <$> g) ghost times))) [snd (runOf course (ceiling at)) | at <- times]
   where
     (whole, _) = runOf course 300
-    ghost = hear "" (Just whole.start) whole.inputs Nothing
+    ghost = Just (ghostOf "" (standing course whole.start) whole)
     times = [0, 0.4 .. 100] <> [0.7, 1.2 .. 50]
 
 -- | A run of so many ticks and where it ends.

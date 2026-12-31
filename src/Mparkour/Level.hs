@@ -36,7 +36,7 @@ data Checkpoint = Checkpoint
   }
 
 data GaLimit = Uses Int | Unlimited
-  deriving stock (Show, Eq)
+  deriving stock (Show, Read, Eq)
 
 addUses :: Int -> GaLimit -> GaLimit
 addUses k = \case

@@ -57,7 +57,7 @@ data Ga = Ga
   , gaTall :: Double
   -- ^ The height as GA started. Below it, crouching pulls the feet up. [measured]
   }
-  deriving stock (Show, Eq)
+  deriving stock (Show, Read, Eq)
 
 pulling :: Ga -> Bool
 pulling g = g.gaCoast <= 0
@@ -99,11 +99,11 @@ data PlayerState = PlayerState
   , skippedFrom :: Maybe (Int, Int)
   -- ^ The checkpoint and the deaths when they skipped. The run stands still until they are back at that checkpoint.
   }
-  deriving stock (Show, Eq)
+  deriving stock (Show, Read, Eq)
 
 -- | Landed in the next checkpoint with too few orbs.
 data OrbNotice = OrbNotice {orbsHave :: Int, orbsNeed :: Int, noticeLeft :: Double}
-  deriving stock (Show, Eq)
+  deriving stock (Show, Read, Eq)
 
 -- * Queries
 

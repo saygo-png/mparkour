@@ -15,22 +15,28 @@ import Web
 -- | What everyone in the room has been sent of the run here. Nothing if someone hasn't been sent anything.
 type Sent = IORef (Maybe Progress)
 
--- | How far a run is: the player's name, the number of the run, and how many ticks it has.
-data Progress = Progress {name :: Text, number :: Int, ticks :: Int}
+-- | How far a run is: the player's name, the number of the run, how many ticks it has, and how many it had when the
+-- player's state was last sent.
+data Progress = Progress {name :: Text, number :: Int, ticks :: Int, stateAt :: Int}
 
--- | The player's name, the 'Start' of the run if it is new to the others, and its new ticks as 'tickToText' writes them.
+-- | The player's name, sometimes the run's 'Start' and the player's state, and the new ticks as 'tickToText' writes
+-- them.
 type Message = (Text, Maybe Text, [Text])
+
+-- | Often enough that whoever starts the same course soon sees where the others are.
+ticksPerState :: Int
+ticksPerState = 600
 
 -- | Joins the room of a link's secret.
 enter :: Sent -> ((Model -> Model) -> IO ()) -> MisoString -> IO ()
 enter sent change secret = do
-  -- Whoever joins needs all of the run, so everyone gets it again.
-  onJoin <- asyncCallback (writeIORef sent Nothing)
+  -- Whoever joins needs the player's state.
+  onJoin <- asyncCallback (modifyIORef' sent (fmap (\p -> p{stateAt = -ticksPerState})))
   onHeard <- asyncCallback2 $ \peer text -> do
-    from <- fromJSValUnchecked peer
+    who <- fromJSValUnchecked peer
     message <- decode <$> fromJSValUnchecked text
-    forM_ (message :: Maybe Message) $ \(name, start, ticks) ->
-      others (Map.alter (hear (T.take maxNameLength name) (readText =<< start) (Seq.fromList (map tickFromText ticks))) from)
+    forM_ (message :: Maybe Message) $ \(name, latest, ticks) ->
+      others (Map.alter (hear (T.take maxNameLength name) (readText =<< latest) (Seq.fromList (map tickFromText ticks))) who)
   onLeave <- asyncCallback1 (fromJSValUnchecked >=> others . Map.delete)
   onTrouble <- asyncCallback1 (fromJSValUnchecked >=> \text -> change (\m -> m{problem = Just text}))
   mapM_ keepForever [onJoin, onHeard, onLeave, onTrouble]
@@ -42,15 +48,15 @@ enter sent change secret = do
 tell :: Sent -> Model -> IO ()
 tell sent m = when (isJust m.room) $ do
   before <- readIORef sent
-  let !now = Progress{name = m.options.playerName, number = run.start.number, ticks = length run.inputs}
-      message = case before of
-        Just b | (b.name, b.number) == (now.name, now.number) -> do
-          guard (now.ticks - b.ticks >= ticksPerMessage)
-          Just (Nothing, Seq.drop b.ticks run.inputs)
-        _newToThem -> Just (Just (show run.start), run.inputs)
-  forM_ message $ \(start, ticks) -> do
-    writeIORef sent (Just now)
-    jsg "window" >>= \w -> call_ w "tellRoom" [encode ((now.name, start, map tickToText (toList ticks)) :: Message)]
+  let known = find ((== number) . (.number)) before
+      new = maybe id (Seq.drop . (.ticks)) known run.inputs
+      needsState = maybe True (\b -> b.name /= name || ticks - b.stateAt >= ticksPerState) known
+  when (needsState || length new >= ticksPerMessage) $ do
+    writeIORef sent $! Just $! Progress{name, number, ticks, stateAt = if needsState then ticks else maybe 0 (.stateAt) known}
+    jsg "window" >>= \w -> call_ w "tellRoom" [encode ((name, show (run.start, m.cur) <$ guard needsState, map tickToText (toList new)) :: Message)]
   where
     run = m.mine
+    name = m.options.playerName
+    number = run.start.number
+    ticks = length run.inputs
     ticksPerMessage = 6

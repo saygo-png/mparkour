@@ -191,7 +191,13 @@
         const room = joinRoom({ appId: "saygo-png/mparkour", password: secret, identity: "none", turnConfig }, secret);
         const run = room.makeAction("run");
         run.onMessage((text, { peerId }) => onHeard(peerId, text));
-        room.onPeerJoin(onJoin);
+        // Other rules would play the same inputs in another way. web/build-site.sh writes the version here.
+        const version = room.makeAction("version");
+        version.onMessage((theirs) => theirs === "GAME_VERSION" || onTrouble("Someone here has another version of the game, so you see each other in wrong places. Reload the page, both of you."));
+        room.onPeerJoin((peerId) => {
+          version.send("GAME_VERSION").catch(console.error);
+          onJoin(peerId);
+        });
         room.onPeerLeave(({ peerId }) => onLeave(peerId));
         const troubles = {
           "relay-failed": "Can't look for the other players: no relay answers.",

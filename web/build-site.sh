@@ -37,6 +37,8 @@ done
 wasm-opt -O3 --enable-bulk-memory --enable-reference-types --enable-simd --enable-sign-ext \
   --enable-nontrapping-float-to-int --enable-mutable-globals --enable-multivalue --enable-extended-const \
   "$wasm" -o "$out/mparkour.wasm"
+# Players in a room compare it.
+sed -i "s/GAME_VERSION/$(sha256sum <"$out/mparkour.wasm" | head -c 16)/g" "$out/index.html"
 # Generates the JS half of the `foreign import javascript`s (miso's and the game's).
 "$(wasm32-wasi-ghc --print-libdir)/post-link.mjs" -i "$out/mparkour.wasm" -o "$out/ghc_wasm_jsffi.js"
 # GHC's code makes a lot of garbage, and the browser's pauses to collect it drop
