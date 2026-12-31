@@ -217,6 +217,11 @@
         ghc_wasm_jsffi: calls,
       });
 
+      // For app/Render.hs: as many pixels as the window has, but not too many to draw.
+      globalThis.fitRenderer = (renderer) => {
+        renderer.setPixelRatio(Math.min(1.5, devicePixelRatio));
+        renderer.setSize(innerWidth, innerHeight);
+      };
       // For app/Render.hs. Starting WebGL freezes the page for a while, so the first renderer is made while the
       // game still loads and there is nothing to freeze.
       const makeRenderer = () => {
@@ -224,8 +229,7 @@
         const context = canvas.getContext("webgl2", { antialias: true, stencil: true, desynchronized: true, powerPreference: "high-performance" });
         if (!context) return null;
         const renderer = new THREE.WebGLRenderer({ canvas, context });
-        renderer.setPixelRatio(Math.min(1.5, devicePixelRatio));
-        renderer.setSize(innerWidth, innerHeight);
+        fitRenderer(renderer);
         return renderer;
       };
       let first = makeRenderer();

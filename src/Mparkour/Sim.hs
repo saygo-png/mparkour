@@ -487,7 +487,7 @@ inCircle feet cp = norm (horizontal d) <= cp.cpRadius && abs d.y < 1
 -- | The landing jump (5.2).
 landingJump :: PlayerState -> PlayerState -> PlayerState
 landingJump before after
-  | after.grounded && not before.grounded && bhopReady after = after{vel = withY jumpVelocity after.vel, grounded = False, slipping = False, bhopStored = False}
+  | after.grounded && not before.grounded && bhopReady after = after{vel = withY jumpVelocity after.vel, grounded = False, slipping = False, bhopStored = False, boostKept = False}
   | otherwise = after
 
 -- | Whether a tick had a landing jump, from the states before and after it.

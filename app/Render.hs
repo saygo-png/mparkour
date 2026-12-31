@@ -45,8 +45,8 @@ data Props = Props
 
 -- | What the last frame drew.
 data Drawn = Drawn
-  { lens :: ((Int, Int), Double)
-  -- ^ The window and the FOV.
+  { lens :: ((Int, Int), Double, Double)
+  -- ^ The window, the FOV and the pixel ratio.
   , album :: Maybe Album
   -- ^ Once a preview has been drawn.
   , levelView :: Maybe LevelView
@@ -98,7 +98,7 @@ setupWith colour parent renderer = do
   props <- once (makeProps renderer scene camera colour)
   time <- (/ 1000) <$> Miso.FFI.now
   noWay <- new "Group" ()
-  drawn <- newIORef Drawn{lens = ((0, 0), 0), album = Nothing, levelView = Nothing, wayView = (Nothing, noWay), ghosts = [], nextDrop = Nothing, motion = motionless time}
+  drawn <- newIORef Drawn{lens = ((0, 0), 0, 0), album = Nothing, levelView = Nothing, wayView = (Nothing, noWay), ghosts = [], nextDrop = Nothing, motion = motionless time}
   pure Scene3D{..}
 
 -- | An action that only runs the first time, and gives the same from then on.
@@ -963,8 +963,8 @@ draw :: Scene3D -> Maybe [Preview] -> Frame -> IO ()
 draw s previews f = do
   old <- readIORef s.drawn
   window <- windowSize
-  let lens = (window, f.options.fov)
-  when (old.lens /= lens) $ call_ s.renderer "setSize" window >> setLens s.camera window f.options.fov
+  lens <- (window,f.options.fov,) <$> pixelRatio
+  when (old.lens /= lens) $ call_ (jsg "window") "fitRenderer" [s.renderer] >> setLens s.camera window f.options.fov
   time <- (/ 1000) <$> Miso.FFI.now
   place s.camera (Just still{at = f.eye, turn = f.view})
   nextDrop <- drawRain s.rainfall (f.picked && Just f.levelNumber /= ((.shown) <$> old.levelView)) f old.motion time old.nextDrop

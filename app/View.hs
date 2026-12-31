@@ -293,7 +293,7 @@ recipeRows r =
     difficultyRow name value set = sliderRowWith (ms (decimals 0 value <> ": ±" <> decimals 0 (window / 2) <> " ms error margin, checkpoint " <> decimals 1 width <> " m wide")) name (1, 25) 1 value (change . set)
       where
         (window, width) = marginsOf r value
-    percent name value set = sliderRow name (0, 200) 10 (100 * value) (change . set . (/ 100))
+    percent name value set = sliderRow name (0, 200) 10 (fromIntegral (round (100 * value) :: Int)) (change . set . (/ 100))
 
 -- | The others in the room: their names, where they are, and their course if it is another one.
 friendsOf :: Model -> [(MisoString, MisoString, Maybe Origin)]
