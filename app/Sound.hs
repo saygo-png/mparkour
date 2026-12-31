@@ -211,8 +211,7 @@ deathTone s = do
   call_ frequency "setValueAtTime" (300 :: Double, t)
   call_ frequency "exponentialRampToValueAtTime" (60 :: Double, t + 0.35)
   volume <- throughGain s tone 0
-  call_ volume "setValueAtTime" (0 :: Double, t)
-  call_ volume "linearRampToValueAtTime" (0.12 :: Double, t + 0.005)
+  fade volume t 0.12 0.005
   call_ volume "exponentialRampToValueAtTime" (0.0001 :: Double, t + 0.355)
   call_ tone "start" [t]
   call_ tone "stop" [t + 0.4]

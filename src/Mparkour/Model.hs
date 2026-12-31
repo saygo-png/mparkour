@@ -249,10 +249,7 @@ goTo = \case
 playMap :: Text -> Model -> Model
 playMap file m = maybe m (\g -> startOver (setLevel g.mapLevel m{mapName = file, problem = Nothing})) (Map.lookup file m.maps)
 
--- | Starts making a map from the player's options. Once all of it is there, a click starts it.
-startProcedural :: Model -> Model
-startProcedural m = make m.options.recipe m
-
+-- | Starts making a procedural map. Once all of it is there, a click starts it.
 make :: Recipe -> Model -> Model
 make recipe m = m{making = listToMaybe (buildMap recipe), loaded = 0}
 

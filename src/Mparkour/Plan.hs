@@ -5,9 +5,7 @@ module Mparkour.Plan (Plan (..), planOf, levelOf, flightsOf, longest) where
 
 import Data.Set qualified as Set
 import Mparkour.Gate
-import Mparkour.Geometry
 import Mparkour.Level as Level
-import Mparkour.Player
 import Mparkour.Prelude
 import Mparkour.Pull as Pull
 import Mparkour.Recipe

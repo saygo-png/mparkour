@@ -22,29 +22,16 @@ roles =
     ["Walls", "Background", "Grid, buttons", "Grid, wide", "Borders", "Inactive", "Faint text", "Text, stars"]
       <> ["Kill zones", "GA charge", "Crystal, beam", "Next checkpoint", "Checkpoint after next", "Refresh orb", "Required orb", "Slippery sides", "Slippery tops", "Wand"]
 
--- | The schemes that come with the game, by name.
+-- | The schemes that come with the game, by name, with their colours in the order of the roles.
 builtIn :: [(Text, Scheme)]
 builtIn =
-  [ scheme
-      defaultScheme
-      [0x232a2e, 0x2d353b, 0x343f44, 0x3d484d, 0x4f585e, 0x859289, 0x9da9a0, 0xd3c6aa]
-      [0xe67e80, 0xe69875, 0xdbbc7f, 0xa7c080, 0x83c092, 0x7fbbb3, 0xd699b6, 0x3a515d, 0x7fbbb3, 0xe69875]
-  , scheme
-      "Gruvbox dark"
-      [0x1d2021, 0x282828, 0x3c3836, 0x504945, 0x665c54, 0x928374, 0xa89984, 0xebdbb2]
-      [0xfb4934, 0xfe8019, 0xfabd2f, 0xb8bb26, 0x8ec07c, 0x83a598, 0xd3869b, 0x458588, 0x83a598, 0xfe8019]
-  , scheme
-      "Gruvbox light"
-      [0xbdae93, 0xfbf1c7, 0xebdbb2, 0xd5c4a1, 0xbdae93, 0x928374, 0x7c6f64, 0x3c3836]
-      [0x9d0006, 0xaf3a03, 0xb57614, 0x79740e, 0x427b58, 0x076678, 0x8f3f71, 0x458588, 0x83a598, 0xfe8019]
-  , scheme
-      "Monokai"
-      [0x1e1f1c, 0x272822, 0x383830, 0x49483e, 0x75715e, 0x75715e, 0xa59f85, 0xf8f8f2]
-      [0xf92672, 0xfd971f, 0xe6db74, 0xa6e22e, 0xa1efe4, 0x66d9ef, 0xae81ff, 0x336d78, 0x66d9ef, 0xcc6633]
-  ]
-  where
-    -- What is behind and around the game, and what is in it.
-    scheme name around inside = (name, zip every (around <> inside))
+  map
+    (second (zip every . mapMaybe fromHex . words))
+    [ (defaultScheme, "232a2e 2d353b 343f44 3d484d 4f585e 859289 9da9a0 d3c6aa e67e80 e69875 dbbc7f a7c080 83c092 7fbbb3 d699b6 3a515d 7fbbb3 e69875")
+    , ("Gruvbox dark", "1d2021 282828 3c3836 504945 665c54 928374 a89984 ebdbb2 fb4934 fe8019 fabd2f b8bb26 8ec07c 83a598 d3869b 458588 83a598 fe8019")
+    , ("Gruvbox light", "bdae93 fbf1c7 ebdbb2 d5c4a1 bdae93 928374 7c6f64 3c3836 9d0006 af3a03 b57614 79740e 427b58 076678 8f3f71 458588 83a598 fe8019")
+    , ("Monokai", "1e1f1c 272822 383830 49483e 75715e 75715e a59f85 f8f8f2 f92672 fd971f e6db74 a6e22e a1efe4 66d9ef ae81ff 336d78 66d9ef cc6633")
+    ]
 
 defaultScheme :: Text
 defaultScheme = "Everforest"
@@ -70,6 +57,10 @@ channels :: Colour -> Vec
 channels c = V3 (channel 16) (channel 8) (channel 0)
   where
     channel s = fromIntegral (c `shiftR` s .&. 255)
+
+-- | A colour from @rrggbb@.
+fromHex :: Text -> Maybe Colour
+fromHex digits = readText ("0x" <> digits)
 
 -- | @#rrggbb@.
 toHex :: Colour -> Text

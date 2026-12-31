@@ -4,7 +4,6 @@
 module Mparkour.Section (Trick (..), Opening (..), Exit (..), tricksAt, Stage (..), Site (..), startOf, sectionAt) where
 
 import Mparkour.Gate
-import Mparkour.Geometry
 import Mparkour.Level
 import Mparkour.Plan
 import Mparkour.Player

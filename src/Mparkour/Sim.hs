@@ -126,7 +126,7 @@ applyEvent level p0 e = case e.evKind of
   LetGoGa -> letGo
   where
     p = p0{yaw = e.evYaw, pitch = e.evPitch}
-    letGo = (endGa p){held = Set.delete GA p.held, cancelled = (\g -> (chargeOf g.gaTime, cancelWindow)) <$> p.ga <|> p.cancelled}
+    letGo = p{ga = Nothing, held = Set.delete GA p.held, cancelled = (\g -> (chargeOf g.gaTime, cancelWindow)) <$> p.ga <|> p.cancelled}
 
 -- | The velocity of a launch (6.3) from its charge and look direction. A superjump looks
 -- straight up.
@@ -187,36 +187,22 @@ updateGa level p = case p.ga of
   Nothing | Set.member GA p.held && ready p, Just crystal <- gaTarget level p -> updateGa level (startGa crystal p)
   Nothing -> p
 
-endGa :: PlayerState -> PlayerState
-endGa p = p{ga = Nothing}
-
 fly :: Level -> Ga -> PlayerState -> PlayerState
 fly level g p
-  | unseen > sightGrace || g.gaCoast >= gaWindow = endGa p
-  | otherwise =
-      p
-        { ga =
-            Just
-              g
-                { gaTime = g.gaTime + tickDt
-                , gaUnseen = unseen
-                , gaPull = pull
-                , gaCoast = if coast then g.gaCoast + tickDt else 0
-                , gaDir = dir
-                , gaCarry = if coast then 0 else g.gaCarry
-                }
-        }
+  | gaUnseen > sightGrace || g.gaCoast >= gaWindow = p{ga = Nothing}
+  | otherwise = p{ga = Just g{gaTime = g.gaTime + tickDt, gaUnseen, gaPull, gaCoast, gaDir, gaCarry}}
   where
     left = g.gaStop - centre p
-    dir = normOr g.gaDir left
-    unseen = if lineOfSight level (eyePos p) g.gaGoal then 0 else g.gaUnseen + tickDt
+    gaDir = normOr g.gaDir left
+    gaUnseen = if lineOfSight level (eyePos p) g.gaGoal then 0 else g.gaUnseen + tickDt
     easing = (gaSpeed - gaRelease) / gaEase
-    pull
+    gaPull
       | not (pulling g) = 0
-      | otherwise = lerp (arrivalSpeed (norm g.gaVel *^ dir)) gaSpeed (min 1 (norm left / easing))
+      | otherwise = lerp (arrivalSpeed (norm g.gaVel *^ gaDir)) gaSpeed (min 1 (norm left / easing))
     -- It has arrived once its flight, without the motion it carries along, is past the stop,
     -- or as close to it as solids let the player get.
-    coast = not (pulling g) || (g.gaPull > 0 && (past || stalled))
+    (gaCoast, gaCarry) = if arrived then (g.gaCoast + tickDt, 0) else (0, g.gaCarry)
+    arrived = not (pulling g) || (g.gaPull > 0 && (past || stalled))
     past = dot (left + V3 0 (g.gaCarry * tickDt) 0) g.gaDir <= 0
     stalled = norm left < gaStallRange && g.gaTime > gaBlend && dot p.vel g.gaDir < gaStall
 
@@ -231,27 +217,21 @@ arrivalSpeed :: Vec -> Double
 arrivalSpeed = min (gaRelease + gaReleaseBonus) . norm . arriving
 
 startGa :: Vec -> PlayerState -> PlayerState
-startGa crystal p =
-  p
-    { ga =
-        Just
-          Ga
-            { gaGoal = crystal
-            , gaStop = stopFrom (centre p) crystal
-            , gaTime = 0
-            , gaUnseen = 0
-            , gaPull = 0
-            , gaCoast = 0
-            , gaDir = lookDir p
-            , gaVel = p.vel
-            , gaCarry = clampTo gaCarryLimit (gaCarried * motion)
-            , gaTall = p.height + motion * tickDt
-            }
-    , cooldown = gaCooldown
-    , gaLeft = addUses (-1) p.gaLeft
-    , boost = 0
-    }
+startGa crystal p = p{ga = Just started, cooldown = gaCooldown, gaLeft = addUses (-1) p.gaLeft, boost = 0}
   where
+    started =
+      Ga
+        { gaGoal = crystal
+        , gaStop = stopFrom (centre p) crystal
+        , gaTime = 0
+        , gaUnseen = 0
+        , gaPull = 0
+        , gaCoast = 0
+        , gaDir = lookDir p
+        , gaVel = p.vel
+        , gaCarry = clampTo gaCarryLimit (gaCarried * motion)
+        , gaTall = p.height + motion * tickDt
+        }
     -- How fast the height goes on easing in the next tick.
     motion = p.heightVel * exp (-(crouchEase * tickDt))
 

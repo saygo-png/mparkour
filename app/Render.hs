@@ -82,10 +82,7 @@ data Frame = Frame
 
 -- | Puts a new canvas into an element. Nothing without WebGL 2.
 setup :: (Role -> Colour) -> JSVal -> IO (Maybe Scene3D)
-setup colour parent = do
-  renderer <- call (jsg "window") "takeRenderer" ()
-  missing <- isNull renderer
-  if missing then pure Nothing else Just <$> setupWith colour parent renderer
+setup colour parent = traverse (setupWith colour parent) =<< fromJSValUnchecked =<< call (jsg "window") "takeRenderer" ()
 
 setupWith :: (Role -> Colour) -> JSVal -> JSVal -> IO Scene3D
 setupWith colour parent renderer = do
