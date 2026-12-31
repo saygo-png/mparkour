@@ -129,7 +129,7 @@ applyEvent level p0 e = case e.evKind of
   Skip by -> skip level by p
   Press a
     | Set.member a p.held -> p
-    | otherwise -> press level a p{held = Set.insert a p.held, boostKept = p.boostKept || a == GA && p.boost <= 0}
+    | otherwise -> press level a p{held = Set.insert a p.held}
   Release GA -> letGo{boostKept = False}
   Release a -> p{held = Set.delete a p.held}
   LetGoGa -> letGo
@@ -146,7 +146,7 @@ launchVelocity charge dir = (lerp slingMin slingMax charge * (1 + steepBonus * c
 
 -- | Ends GA with a launch at some velocity (6.3).
 launch :: Vec -> PlayerState -> PlayerState
-launch vel p = p{vel, ga = Nothing, cancelled = Nothing, boost = boostTime, grounded = False, slipping = False}
+launch vel p = p{vel, ga = Nothing, cancelled = Nothing, boost = boostTime, boostKept = Set.member GA p.held, grounded = False, slipping = False}
 
 -- | The launch of a key: a slingshot, or straight up with a superjump (6.3).
 launchBy :: Action -> PlayerState -> Maybe (Double -> Vec)
@@ -448,8 +448,8 @@ triggers level body onGround landing p
     next = p.checkpoint + 1
     required = orbsWhere (== RequiredFor next) level
     (have, need) = (length (Set.intersection required withOrbs.collected), length required)
-    -- Outside the circles the ground kills, but not while a GA can launch or on a landing jump.
-    safe = any (inCircle p.pos) (drop p.checkpoint level.checkpoints) || isJust p.ga || isJust p.cancelled || landing && bhopReady p
+    -- Outside the current and the next circle the ground kills, but not while a GA can launch or on a landing jump.
+    safe = any (inCircle p.pos) (level.checkpoints !? p.checkpoint) || isJust p.ga || isJust p.cancelled || landing && bhopReady p
 
 -- | Picks up the orbs that the body touches.
 takeOrbs :: Level -> Capsule -> PlayerState -> PlayerState

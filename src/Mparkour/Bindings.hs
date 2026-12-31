@@ -71,7 +71,7 @@ bind c chord b = b <> [(c, chord) | not (null chord), (c, chord) `notElem` b]
 
 -- | Whether more than one command has this binding.
 isShared :: Bindings -> Chord -> Bool
-isShared b chord = length (filter ((== chord) . snd) b) > 1
+isShared b chord = length (filter ((== sort chord) . sort . snd) b) > 1
 
 -- | The commands with a binding whose keys are all held.
 heldCommands :: Bindings -> [Key] -> [Command]

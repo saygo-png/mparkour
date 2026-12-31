@@ -254,7 +254,7 @@ bindingTests =
   , testCase "a chord needs all of its keys, in any order" $
       map (heldCommands defaultBindings) [["KeyE", "ShiftLeft", "KeyF"], ["KeyE", "KeyF"]] @?= [[Act GA, RestartRun], []]
   , testCase "shared keys are found" $
-      map (isShared (bind (Act Crouch) ["Space"] defaultBindings)) [["Space"], ["KeyC"]] @?= [True, False]
+      map (isShared (bind (Act Crouch) ["Space"] (bind (Act Beam) ["KeyF", "Mouse1", "KeyC"] defaultBindings))) [["Space"], ["KeyC"], ["KeyC", "KeyF", "Mouse1"]] @?= [True, False, True]
   , testCase "saves keep unbound commands and get the new ones" $ do
       let unbound = filter ((/= Act Jump) . fst) defaultBindings
       fromSaved (toSave unbound) @?= unbound
@@ -327,6 +327,10 @@ groundTests =
       assertBool "reached the second checkpoint" (not (null back))
       assertBool "died walking back into the first" ((last states).deaths >= 1)
       assertBool "never died before reaching the old circle" (all (\p -> p.pos.z < -2.4) back)
+  , testCase "later_checkpoints_are_ground" $ do
+      let level = scene [ground] [] [0, V3 0 0 (-20), V3 0 0 (-40)]
+          deaths z = (last (runFrom level (placed level (V3 0 0.5 z)) [] 1)).deaths
+      map deaths [0, -20, -40] @?= [0, 0, 1]
   , testCase "obstacles_are_ground" $ do
       let level = scene [ground, (Ground, box (V3 0 1 (-10)) (V3 2 1 2))] [] [0]
       assertEqual "died on the obstacle" 1 (last (runFrom level (placed level (V3 0 2.5 (-10))) [] 1)).deaths
@@ -531,6 +535,11 @@ launchTests =
     testCase "pressing_ga_again_keeps_no_speed" $ do
       let flight events = map (.pos) (run (safeScene [] [V3 0 12 (-10)]) ([lookAt 0 0 45 (Press GA), at 500 (Press Jump), at 700 (Release GA)] ++ events) 2)
       flight [at 800 (Press GA)] @?= flight []
+  , testCase "ga_pressed_during_a_boost_keeps_the_next_launch_fast" $ do
+      let events = [lookAt 0 0 25 (Press GA), lookAt 300 0 80 (Press Jump), at 330 (Release Jump), at 400 (Release GA), lookAt 600 0 25 (Press GA), lookAt 3300 0 17 (Press Jump)]
+          speeds = [norm (horizontal p.vel) | p <- drop (round (3.31 * simRate)) (run (safeScene [] [V3 0 12 (-25)]) events 5), p.boost > 0]
+      check "launched above the running speed" (> runSpeed + 2) (head speeds)
+      check "keeps its speed" (< 1e-9) (maximum speeds - minimum speeds)
   , testCase "a_toggled_ga_launches_as_far" $ do
       let states let' = run (safeScene [] [V3 0 12 (-10)]) ([lookAt 0 0 45 (Press GA), at 500 (Press Jump)] <> [at (500 + 2 * tickMs) LetGoGa | let']) 5
       assertEqual "same flight" (map (.pos) (take 150 (states False))) (map (.pos) (take 150 (states True)))
