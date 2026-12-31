@@ -843,13 +843,20 @@ eachOf cases test = [testCase (show c) (test c) | c <- cases]
 proceduralTests :: [TestTree]
 proceduralTests =
   [ testCase ("every section can be passed the way it was made, map " <> show recipe.mapNumber) $ do
-      whole <- maybe (assertFailure "never playable") pure (find playable (buildMap recipe))
+      whole <- maybe (assertFailure "never playable") pure (find playable (buildMap recipe []))
       forM_ (zip [0 ..] (reverse whole.made)) $ \(n, stage) ->
         assertBool (show (n :: Int) <> ": " <> toString (describe stage.route.way)) (stage.route.way.after `elem` launches whole.soFar.level n stage)
   | recipe <- [defaultRecipe{mapNumber = 2, easiest = 10, hardest = 25}, defaultRecipe{mapNumber = 3, turns = 2, obstacles = 2}, endlessRecipe 4]
   ]
-    ++ [ testCase "infinite mode starts out into the fog, and what it adds later is out of sight" $ do
-           let course = [m.soFar.level.checkpoints | m <- buildMap (endlessRecipe 1), playable m, m.steps == 0]
+    ++ [ testCase "the tries that worked give the same map again, much faster" $ do
+           let recipe = defaultRecipe{easiest = 5, hardest = 20}
+               searched = buildMap recipe []
+               again = buildMap recipe (concatMap (.tries) (viaNonEmpty last searched))
+               shape these = [(map (.cpCentre) m.soFar.level.checkpoints, map (polyFaces . (.poly)) m.soFar.level.solids, map (.route) m.made, m.tries) | Just m <- [viaNonEmpty last these]]
+           assertBool "the same" (shape searched == shape again)
+           assertBool "faster" (length again * 5 < length searched)
+       , testCase "infinite mode starts out into the fog, and what it adds later is out of sight" $ do
+           let course = [m.soFar.level.checkpoints | m <- buildMap (endlessRecipe 1) [], playable m, m.steps == 0]
                far a b = norm ((.cpCentre) b - a.cpCentre)
            assertBool "into the fog" (all (> fogFar) [far a b | start <- take 1 course, a <- take 1 start, b <- take 1 (reverse start)])
            assertBool "out of sight" (all (> outOfSight) [far a b | longer <- take 1 (filter ((> lead + 3) . length) course), (a, b) <- zip longer (drop lead longer)])
@@ -857,7 +864,7 @@ proceduralTests =
            forM_ (sectionsFrom 3 n n) $ \(level, stage) ->
              assertBool (toString (describe stage.route.way)) (fromIntegral (length (launches level 0 stage)) * tickMs <= fst (marginsOf defaultRecipe n))
        , testGroup "hard maps use many different jumps" . eachOf [1 .. 4] $ \mapNumber -> do
-           let tricks = map (show . (.trick)) (catMaybes (sectionsOf defaultRecipe{sections = 10, easiest = 15, hardest = 25, mapNumber}))
+           let tricks = map (show . (.trick) . snd) (catMaybes (sectionsOf defaultRecipe{sections = 10, easiest = 15, hardest = 25, mapNumber} []))
            assertBool (toString (unlines tricks)) (length (ordNub tricks) >= 7 && all ((== 1) . length) (group tricks))
        , testCase "in hard maps, no other GA gets the orb that is on GA" $
            forM_ (sectionsFrom 8 18 22) $ \(level, stage) ->
@@ -870,7 +877,7 @@ proceduralTests =
                not (null (drop 10 (dropWhile (null . (.collected)) (gaFrom level (standingAt level 0) start))))
                ]
        , testGroup "maps are varied, with short sections that go up and down, and few under a roof" . eachOf [5, 20] $ \n -> do
-           let sections = catMaybes (sectionsOf defaultRecipe{sections = 7, easiest = n, hardest = n})
+           let sections = map snd (catMaybes (sectionsOf defaultRecipe{sections = 7, easiest = n, hardest = n} []))
                -- Whether there is something close above the player for most of a flight.
                roofed s = length (filter under flight) * 2 > length flight
                  where
@@ -889,10 +896,10 @@ proceduralTests =
                , any (\(yaw, forward, end) -> isJust (arrives (playedKeys level yaw (pitchOf way.move) (launchKeys way.move <> [(0, Press Forward), (forward, Release Forward), (end, Release Jump)]) p{bhopStored = False}))) (steering stage tick)
                ]
        , testGroup "a map can be made whatever is allowed" . eachOf (Set.empty : map one (range (minBound, maxBound))) $ \allowed ->
-           length (catMaybes (sectionsOf defaultRecipe{sections = 8, easiest = 10, allowed})) @?= 8
+           length (catMaybes (sectionsOf defaultRecipe{sections = 8, easiest = 10, allowed} [])) @?= 8
        , testGroup "the ways only need what is allowed" . eachOf [(Slingshot, "SJ"), (SuperJump, "sling"), (CancelGa, "sling")] $ \(tech, other) ->
            [ describe s.route.way
-           | Just s <- sectionsOf defaultRecipe{sections = 3, allowed = one tech}
+           | Just (_, s) <- sectionsOf defaultRecipe{sections = 3, allowed = one tech} []
            , any (`T.isInfixOf` describe s.route.way) [other, "crouch", "bhop"]
            ]
              @?= []
@@ -914,7 +921,7 @@ sectionsFrom sections easiest hardest = sectionsMade defaultRecipe{sections, eas
 sectionsMade :: Recipe -> [(Level, Procedural.Stage)]
 sectionsMade recipe =
   [ (level{crystals = [crystalOf 0 stage.crystal], checkpoints = [stage.from, stage.to], orbs = map ($ 0) stage.orbs}, stage)
-  | m <- buildMap recipe
+  | m <- buildMap recipe []
   , m.steps == 0
   , let level = m.soFar.level
   , stage : _ <- [m.made]
@@ -992,7 +999,7 @@ ghostFollows course = do
     (whole, _) = runOf course 300
     stateAt = snd . runOf course
     -- Sent as text, with the inputs of these ticks.
-    hears latest ticks = hear "" (readText . show . (whole.start,) =<< latest) (Seq.fromList (mapMaybe (\t -> Seq.lookup (t - 1) whole.inputs) ticks))
+    hears latest ticks = hear "" (readText . show . (whole.start,[] :: [Int],) =<< latest) (Seq.fromList (mapMaybe (\t -> Seq.lookup (t - 1) whole.inputs) ticks))
     play g = find (\g' -> g'.body.played == length g.heard.inputs) (iterate (follow 16 (Just course)) g)
 
 -- | It is where the run was after as many ticks, also when the timer goes back.

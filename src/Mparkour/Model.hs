@@ -109,6 +109,8 @@ data Course = Course
   , routes :: [Route]
   -- ^ On a procedural map the ways that its sections are made around.
   , origin :: Origin
+  , tries :: [Int]
+  -- ^ Those that worked for its sections, on a procedural map.
   }
 
 instance Eq Course where
@@ -175,7 +177,7 @@ initialModel phone options seed bestScore =
       , maps = Map.empty
       , mapName = mempty
       , walked = 0
-      , course = Course 0 emptyLevel [] (FromFile "")
+      , course = Course 0 emptyLevel [] (FromFile "") []
       , seed
       , making = Nothing
       , next = []
@@ -239,19 +241,19 @@ moveGhosts elapsed m = inRoom (\r -> r{others = Map.Strict.map move r.others}) m
       | isEndless m, g.body.now.checkpoint + 4 >= length m.course.level.checkpoints = g
       | otherwise = follow elapsed (Just m.course.level) g
 
--- | Starts the course that someone else is on.
-goTo :: Origin -> Model -> Model
-goTo = \case
+-- | Starts the course that someone else is on, from the tries that worked for them.
+goTo :: Origin -> [Int] -> Model -> Model
+goTo origin tries = case origin of
   FromFile file -> playMap file
-  Made recipe -> make recipe
+  Made recipe -> make recipe tries
 
 -- | Starts a map, by its file name, from its first checkpoint.
 playMap :: Text -> Model -> Model
 playMap file m = maybe m (\g -> startOver (setLevel g.mapLevel m{mapName = file, problem = Nothing})) (Map.lookup file m.maps)
 
--- | Starts making a procedural map. Once all of it is there, a click starts it.
-make :: Recipe -> Model -> Model
-make recipe m = m{making = listToMaybe (buildMap recipe), loaded = 0}
+-- | Starts making a procedural map, from the tries that are known to work. Once all of it is there, a click starts it.
+make :: Recipe -> [Int] -> Model -> Model
+make recipe tries m = m{making = listToMaybe (buildMap recipe tries), loaded = 0}
 
 -- | Starts on what is made of a procedural map.
 begin :: Making -> Model -> Model
@@ -277,7 +279,7 @@ startMade m = any playable (take 1 m.next)
 stocked :: Model -> Model
 stocked m
   | length m.next >= 5 = m
-  | otherwise = stocked m{next = m.next <> take 1 (buildMap (endlessRecipe number)), seed = later}
+  | otherwise = stocked m{next = m.next <> take 1 (buildMap (endlessRecipe number) []), seed = later}
   where
     (number, later) = randomR (1, 999999999) m.seed
 
@@ -289,7 +291,7 @@ setLevel :: Level -> Model -> Model
 setLevel level m = setCourse (FromFile m.mapName) level [] m
 
 setCourse :: Origin -> Level -> [Route] -> Model -> Model
-setCourse origin level routes m = m{course = Course (m.course.number + 1) level routes origin}
+setCourse origin level routes m = m{course = Course (m.course.number + 1) level routes origin []}
 
 -- | Tells the player that a map didn't load, and why.
 mapProblem :: Text -> Text -> Model -> Model
@@ -346,7 +348,7 @@ grown now m = m{course, making = newer <$> m.making, next = map newer m.next}
     course
       | m.course.origin == Made now.plan
       , length now.made > length m.course.routes || null m.course.routes =
-          m.course{level = now.soFar.level, routes = map (.route) (reverse now.made)}
+          m.course{level = now.soFar.level, routes = map (.route) (reverse now.made), tries = now.tries}
       | otherwise = m.course
 
 -- | The maps to make in the background, the most urgent first, and for how many ms to work on them at a time. While
@@ -355,15 +357,15 @@ grown now m = m{course, making = newer <$> m.making, next = map newer m.next}
 jobs :: Model -> (Double, [Job])
 jobs m = (if m.playing then max 3 (min 7 (430 / m.fps.average)) else 20, awaited <> if length m.course.routes < furthest + 8 then course <> next else next <> course)
   where
-    awaited = [Job now.plan playable | Just now <- [m.making]]
-    course = [Job recipe (\now -> resting || length now.made >= furthest + lead) | Made recipe <- [m.course.origin], endless recipe]
-    next = [Job now.plan (\made -> resting || playable made) | now <- m.next]
+    awaited = [Job now.plan now.tries playable | Just now <- [m.making]]
+    course = [Job recipe m.course.tries (\now -> resting || length now.made >= furthest + lead) | Made recipe <- [m.course.origin], endless recipe]
+    next = [Job now.plan now.tries (\made -> resting || playable made) | now <- m.next]
     resting = not (m.playing && isEndless m)
     -- The checkpoint of the player who is the furthest.
     !furthest = foldl' max m.me.now.checkpoint [g.body.now.checkpoint | Just r <- [m.room], g <- Map.elems r.others, isHere m g]
 
--- | A map to make, until this holds for what there is of it.
-data Job = Job {plan :: Recipe, done :: Making -> Bool}
+-- | A map to make, from the tries that are known to work, until this holds for what there is of it.
+data Job = Job {plan :: Recipe, tries :: [Int], done :: Making -> Bool}
 
 -- | A frame's work on the ways to the next checkpoint.
 seekWays :: Model -> Model

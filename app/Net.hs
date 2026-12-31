@@ -19,8 +19,8 @@ type Sent = IORef (Maybe Progress)
 -- player's state was last sent.
 data Progress = Progress {name :: Text, number :: Int, ticks :: Int, stateAt :: Int}
 
--- | The player's name, sometimes the run's 'Start' and the player's state, and the new ticks as 'tickToText' writes
--- them.
+-- | The player's name, sometimes the run's 'Start', the tries that worked for its course and the player's state, and
+-- the new ticks as 'tickToText' writes them.
 type Message = (Text, Maybe Text, [Text])
 
 -- | Often enough that whoever starts the same course soon sees where the others are.
@@ -53,7 +53,7 @@ tell sent m = when (isJust m.room) $ do
       needsState = maybe True (\b -> b.name /= name || ticks - b.stateAt >= ticksPerState) known
   when (needsState || length new >= ticksPerMessage) $ do
     writeIORef sent $! Just $! Progress{name, number, ticks, stateAt = if needsState then ticks else maybe 0 (.stateAt) known}
-    jsg "window" >>= \w -> call_ w "tellRoom" [encode ((name, show (run.start, m.me.now) <$ guard needsState, map tickToText (toList new)) :: Message)]
+    jsg "window" >>= \w -> call_ w "tellRoom" [encode ((name, show (run.start, m.course.tries, m.me.now) <$ guard needsState, map tickToText (toList new)) :: Message)]
   where
     run = m.run.mine
     name = m.options.playerName

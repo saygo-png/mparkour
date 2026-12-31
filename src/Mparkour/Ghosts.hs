@@ -80,6 +80,8 @@ record events r = foldr seq r{inputs = r.inputs |> needed} needed
 data Ghost = Ghost
   { name :: Text
   , heard :: Log
+  , tries :: [Int]
+  -- ^ What is known of a procedural map that it is on: which tries worked.
   , from :: PlayerState
   -- ^ The player before the inputs that were heard.
   , body :: Body
@@ -89,18 +91,19 @@ data Ghost = Ghost
 
 -- | A ghost that plays the inputs of a run from a state on.
 ghostOf :: Text -> PlayerState -> Log -> Ghost
-ghostOf name from heard = Ghost{name, heard, from, body = bodyOf from, time = 0}
+ghostOf name from heard = Ghost{name, heard, tries = [], from, body = bodyOf from, time = 0}
 
 -- | Back to where it began.
 rewound :: Ghost -> Ghost
-rewound g = ghostOf g.name g.from g.heard
+rewound g = g{body = bodyOf g.from, time = 0}
 
--- | A ghost after hearing new inputs, and sometimes also the start of the run and the player's state after those
--- inputs. A ghost that already plays the run needs only the inputs. Any other goes on from the state.
-hear :: Text -> Maybe (Start, PlayerState) -> Seq [Event] -> Maybe Ghost -> Maybe Ghost
+-- | A ghost after hearing new inputs, and sometimes also the start of the run, the tries that worked for its course,
+-- and the player's state after those inputs. A ghost that already plays the run needs only the inputs. Any other goes
+-- on from the state.
+hear :: Text -> Maybe (Start, [Int], PlayerState) -> Seq [Event] -> Maybe Ghost -> Maybe Ghost
 hear name latest inputs old = case (latest, old) of
-  (Just (start, p), _) | not (any (plays start) old) -> Just (ghostOf name p (Log start mempty))
-  (_, Just g) -> Just g{name, heard = g.heard{inputs = g.heard.inputs <> inputs}}
+  (Just (start, tries, p), _) | not (any (plays start) old) -> Just (ghostOf name p (Log start mempty)){tries}
+  (_, Just g) -> Just g{name, tries = maybe g.tries (\(_, tries, _) -> tries) latest, heard = g.heard{inputs = g.heard.inputs <> inputs}}
   (_, Nothing) -> Nothing
   where
     plays start g = g.body.played > 0 && g.heard.start == start

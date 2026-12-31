@@ -526,7 +526,8 @@ The wand is gray for the others too after a skip. A ghost fades out from 2 m to 
   doesn't play the run yet uses it, to start from there. If their versions of the game differ, both are told to reload
   the page.
 - **Every course can be shared:** maps, procedural maps and infinite mode. [USER] A run says where its course comes from
-  (a file or a procedural map's options), and Join on the Multiplayer page starts the same.
+  (a file or a procedural map's options), and Join on the Multiplayer page starts the same. For a procedural map it also
+  says which of the generator's tries worked, so that the others have it nearly at once. [USER]
 - The HUD and the Multiplayer page list the players and where they are. Players pick their names. [USER]
 
 - **Pure sim step** with no reads from the renderer, DOM, wall clock or globals. Camera, effects, audio and UI

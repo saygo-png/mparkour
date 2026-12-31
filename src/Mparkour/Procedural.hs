@@ -17,16 +17,21 @@ data Making = Making
   -- ^ Its level so far, and the ground.
   , made :: [Stage]
   -- ^ Its sections, newest first.
+  , tries :: [Int]
+  -- ^ The number of the try that worked for each section, as far as known: also for sections that aren't made yet.
   , steps :: Int
   -- ^ The steps of work since the last one.
   }
 
--- | The map of a recipe: what there is of it after each step of work, and in the end all of it.
-buildMap :: Recipe -> [Making]
-buildMap recipe = scanl' (\m -> maybe m{steps = m.steps + 1} (`add` m)) opening (sectionsOf recipe)
+-- | The map of a recipe: what there is of it after each step of work, and in the end all of it. Nearly all of the work
+-- is in tries that fail, so with the numbers of those that work the map is there fast.
+buildMap :: Recipe -> [Int] -> [Making]
+buildMap recipe known = scanl' (\m -> maybe m{steps = m.steps + 1} (`add` m)) opening (sectionsOf recipe known)
   where
-    opening = Making{plan = recipe, soFar = begun (startOf (siteAt recipe [] 1)) emptyLevel{levelName = "Procedural map"}, made = [], steps = 0}
-    add s m = m{soFar = extended (s.platform ++ s.blocks) s.red s.crystal s.orbs s.to m.soFar, made = s : m.made, steps = 0}
+    opening = Making{plan = recipe, soFar = begun (startOf (siteAt recipe [] 1)) emptyLevel{levelName = "Procedural map"}, made = [], tries = known, steps = 0}
+    add (try, s) m = m{soFar = extended (s.platform ++ s.blocks) s.red s.crystal s.orbs s.to m.soFar, made = s : m.made, tries, steps = 0}
+      where
+        tries = m.tries <> [try | length m.made >= length m.tries]
 
 -- | An infinite course is made so many sections ahead of the players.
 lead :: Int
@@ -56,19 +61,23 @@ siteAt recipe before n = Site{recipe, h = hardnessIn recipe (lerp recipe.easiest
       | endless recipe = 1 - exp (-(fromIntegral (n - 1) / 15))
       | otherwise = fromIntegral (n - 1) / fromIntegral (max 1 (recipe.sections - 1))
 
--- | The sections of a map, with a 'Nothing' for each step of work before each.
-sectionsOf :: Recipe -> [Maybe Stage]
+-- | The sections of a map, each with the number of its try, and a 'Nothing' for each step of work before it. The search
+-- for a section starts at its try in the list.
+sectionsOf :: Recipe -> [Int] -> [Maybe (Int, Stage)]
 sectionsOf recipe = go (mkStdGen recipe.mapNumber) [] 1
   where
-    go gen before n
+    go gen before n known
       | n > recipe.sections = []
-      | otherwise = untilOne (concatMap (maybe [Nothing] checked) (concat (zipWith tries [1 ..] (splits now))))
+      | otherwise = untilOne (concatMap checked (drop (fromMaybe 0 (listToMaybe known)) (zip [0 ..] (concat (zipWith tries [1 ..] (splits now))))))
       where
         untilOne = \case
-          Just s : _ -> Just s : go later (s : before) (n + 1)
+          Just s : _ -> Just s : go later (snd s : before) (n + 1) (drop 1 known)
           Nothing : more -> Nothing : untilOne more
           [] -> []
-        checked (stage, easier) = let (hard, easy) = break id easier in map (const Nothing) hard ++ [Just stage | null easy]
+        checked (try, made) = case made of
+          Nothing -> [Nothing]
+          -- A try that is known to work has no easier ways.
+          Just (stage, easier) -> let (hard, easy) = if null known then break id easier else ([], []) in map (const Nothing) hard ++ [Just (try, stage) | null easy]
         (now, later) = splitGen gen
         site = siteAt recipe before n
         -- Those come first that are the least like the sections before.
