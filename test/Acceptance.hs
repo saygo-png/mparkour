@@ -21,6 +21,7 @@ import Mparkour.Sim hiding (pulling)
 import Mparkour.Track (Obstacle (..), Track (..), crystalsOf, cuboid, outOfSight)
 import Mparkour.Ways hiding (Start (..), plain)
 import Mparkour.Ways qualified
+import PlayTests (playTests)
 import System.Directory (listDirectory)
 import System.Random (mkStdGen, randomRs)
 import Test.Tasty
@@ -56,6 +57,7 @@ main = do
       , testGroup "course sections clear" [testCase ("layer " <> show i) (sectionClears course i events) | (i, events) <- sectionRuns]
       , testCase "a ghost does what its player did, also when it comes late" (ghostFollows course)
       , testCase "the ghost of a run keeps to the timer of the run here" (ghostRaces course)
+      , testGroup "the game around the sim" (playTests course)
       , testGroup "ways" wayTests
       ]
 
@@ -981,19 +983,19 @@ ghostFollows course = do
     -- Once it plays, it doesn't believe a state.
     let messages = [(n, if n == first then Just (stateAt n) else newPlayer course <$ guard (n > first + size)) | n <- [first, first + size .. 300]]
         heard = drop 1 (scanl (\g (n, state) -> play =<< hears state [n - size + 1 .. n] g) Nothing messages)
-    map (fmap (.now)) heard @?= [Just (stateAt n) | (n, _) <- messages]
+    map (fmap (.body.now)) heard @?= [Just (stateAt n) | (n, _) <- messages]
   -- Before that, it goes on from the latest.
-  ((.now) <$> hears (Just (stateAt 200)) [101 .. 200] (hears (Just (stateAt 100)) [] Nothing)) @?= Just (stateAt 200)
+  ((.body.now) <$> hears (Just (stateAt 200)) [101 .. 200] (hears (Just (stateAt 100)) [] Nothing)) @?= Just (stateAt 200)
   where
     (whole, _) = runOf course 300
     stateAt = snd . runOf course
     -- Sent as text, with the inputs of these ticks.
     hears state ticks = hear "" (readText . show . (whole.start,) =<< state) (Seq.fromList (mapMaybe (\t -> Seq.lookup (t - 1) whole.inputs) ticks))
-    play g = find (\g' -> g'.played == length g.heard.inputs) (iterate (follow 16 (Just course)) g)
+    play g = find (\g' -> g'.body.played == length g.heard.inputs) (iterate (follow 16 (Just course)) g)
 
 -- | It is where the run was after as many ticks, also when the timer goes back.
 ghostRaces :: Level -> Assertion
-ghostRaces course = zipWithM_ (@?=) (mapMaybe (fmap (.now)) (drop 1 (scanl (\g at -> race at course <$> g) ghost times))) [snd (runOf course (ceiling at)) | at <- times]
+ghostRaces course = zipWithM_ (@?=) (mapMaybe (fmap (.body.now)) (drop 1 (scanl (\g at -> race at course <$> g) ghost times))) [snd (runOf course (ceiling at)) | at <- times]
   where
     (whole, _) = runOf course 300
     ghost = Just (ghostOf "" (standing course whole.start) whole)

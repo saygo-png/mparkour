@@ -25,9 +25,8 @@ In a multiplayer room, the browsers connect directly, so everyone in it can find
 
 - `src/Mparkour/`: the game's rules, as pure code. `Sim.hs` is the movement: a fixed-tick step from inputs to the
   next player state. Techs like the superjump aren't coded anywhere; they come out of its rules. `Config.hs` has every
-  constant, and `Procedural.hs` makes the random maps.
-- `app/`: the browser side. `Main.hs` has the frame loop, `Model.hs` the game around the sim, `View.hs` the menu and
-  HUD, and `Render.hs` the 3D scene.
+  constant, `Procedural.hs` makes the random maps, and `Model.hs` is the game around the sim.
+- `app/`: the browser side. `Main.hs` has the frame loop, `View.hs` the menu and HUD, and `Render.hs` the 3D scene.
 - `web/`: the page, sounds, models and maps.
 - `test/`: the acceptance tests, and the end-to-end test that plays the built site in Chromium.
 - `nix/`: the build.

@@ -1,14 +1,7 @@
 -- | Frame timing for the HUD: how long frames take against the screen's
 -- refresh, and how many miss it. The average fps hides single slow frames;
 -- this shows them.
-module FrameStats where
-
-import Miso (View, text)
-import Miso.Html.Element (div_)
-import Miso.Html.Property (class_)
-import Miso.Svg.Element (polyline_, svg_)
-import Miso.Svg.Property (fill_, points_, stroke_, viewBox_)
-import Web
+module Mparkour.FrameStats where
 
 -- | Counts the frames of each second.
 data Fps = Fps
@@ -67,26 +60,3 @@ budget :: FrameStats -> Double
 budget s = fromMaybe (1000 / 60) (listToMaybe (drop (length gs `div` 2) (sort gs)))
   where
     gs = map snd s.gaps
-
-frameTiming :: FrameStats -> View a b model action
-frameTiming s =
-  div_
-    [class_ "frames"]
-    [ row ("budget " <> decimals 2 b <> " ms (" <> decimals 0 (1000 / b) <> " Hz)")
-    , row ("worst in 1 s " <> decimals 2 worst <> " ms")
-    , row ("draw " <> decimals 2 s.drawMs <> " ms")
-    , row (show (length s.missed) <> " missed in 10 s, " <> show s.missedTotal <> " in all")
-    , -- The gaps of the last 2 s, oldest on the left; the line is the budget.
-      svg_
-        [viewBox_ ("0 0 " <> show width <> " 30"), fill_ "none"]
-        [ polyline_ [points_ (line [(0, b), (width, b)]), stroke_ "var(--fg4)"]
-        , polyline_ [points_ (line (zip [width, width - 1 ..] (map snd s.gaps))), stroke_ "var(--yellow)"]
-        ]
-    ]
-  where
-    row content = div_ [] [text (ms (content :: Text))]
-    b = budget s
-    worst = foldl' max 0 [g | (at, g) <- s.gaps, at > maybe 0 fst (listToMaybe s.gaps) - 1000]
-    width = 300 :: Int
-    -- Three budgets fill the height.
-    line ps = ms (unwords [show x <> "," <> show (30 - min 30 (10 * g / b)) | (x, g) <- ps])

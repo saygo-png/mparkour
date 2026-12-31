@@ -5,68 +5,16 @@ module Storage where
 
 import Data.Text qualified as T
 import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
-import Mparkour.Bindings (Bindings, defaultBindings, fromSaved, toSave)
+import Mparkour.Bindings (fromSaved, toSave)
 import Mparkour.Ghosts (Log (..), tickToText)
-import Mparkour.Procedural (Recipe, defaultRecipe)
-import Mparkour.Scheme (Scheme, builtIn, defaultScheme)
+import Mparkour.Options
 import Text.Read (readsPrec)
 import Web
-
-data Options = Options
-  { sensitivity :: Double
-  , fov :: Double
-  -- ^ In degrees, as in Overwatch: how wide a 16:9 window sees.
-  , volume :: Double
-  -- ^ From 0 to 100.
-  , showFrames :: Bool
-  , rain :: Bool
-  , showBest :: Bool
-  -- ^ The best run on the map, as a ghost.
-  , showWays :: Bool
-  -- ^ The ways to the next checkpoint.
-  , toggleGa :: Bool
-  -- ^ A GA press starts it and the next one cancels it, instead of holding.
-  , bindings :: Bindings
-  , playerName :: Text
-  -- ^ For the others in a room, at most 'maxNameLength' long.
-  , recipe :: Recipe
-  -- ^ For procedural maps.
-  , scheme :: Text
-  -- ^ By name, from the ones that come with the game and the player's own.
-  , ownSchemes :: [(Text, Scheme)]
-  }
-  deriving stock (Eq)
-
-maxNameLength :: Int
-maxNameLength = 16
 
 -- | '==', but at once for what wasn't touched: that is the same object in memory. Comparing
 -- all the bindings and colours in every frame takes longer than a tick of the sim.
 same :: (Eq a) => a -> a -> Bool
 same !a !b = isTrue# (reallyUnsafePtrEquality# a b) || a == b
-
--- | What everything is until the player sets it, and after a reset, on a phone or not.
-defaultOptions :: Bool -> Options
-defaultOptions phone =
-  Options
-    { sensitivity = 2.2
-    , fov = 103
-    , volume = 50
-    , showFrames = False
-    , rain = True
-    , showBest = True
-    , showWays = False
-    , toggleGa = phone
-    , bindings = defaultBindings
-    , playerName = "Player"
-    , recipe = defaultRecipe
-    , scheme = defaultScheme
-    , ownSchemes = []
-    }
-
--- | The colorscheme in use.
-schemeOf :: Options -> Scheme
-schemeOf o = fromMaybe (concat (lookup defaultScheme builtIn)) (lookup o.scheme (builtIn ++ o.ownSchemes))
 
 -- | Everything about an option: the name that it is saved under, how to get and set it, and what changes it.
 data Option = forall a. (Eq a, Show a, Read a) => Option MisoString (Options -> a) (a -> Options -> Options) (Control a)

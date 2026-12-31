@@ -4,8 +4,6 @@ module View (Put, Msg (..), shownPage, viewPage, showLive, previewId) where
 import Data.Map qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
-import FrameStats
-import Input (Raw)
 import Miso (DOMRef, View, text)
 import Miso qualified
 import Miso.CSS qualified as CSS
@@ -13,12 +11,14 @@ import Miso.Html hiding (label_)
 import Miso.Html qualified as Html
 import Miso.Html.Property
 import Miso.Property (textProp)
-import Miso.Svg.Element (path_, polyline_)
-import Miso.Svg.Property (d_, points_, strokeWidth_, stroke_, viewBox_)
-import Model
+import Miso.Svg.Element (path_, polyline_, svg_)
+import Miso.Svg.Property (d_, fill_, points_, strokeWidth_, stroke_, viewBox_)
 import Mparkour.Bindings
-import Mparkour.Ghosts (Ghost (..), Log (..), Origin (..), Run (..), Start (..))
+import Mparkour.FrameStats
+import Mparkour.Ghosts (Body (..), Ghost (..), Log (..), Origin (..), Run (..), Start (..))
 import Mparkour.Level
+import Mparkour.Model
+import Mparkour.Options
 import Mparkour.Procedural (Making (..), Recipe (..), defaultRecipe, endless, marginsOf, techName)
 import Mparkour.Scheme
 import Mparkour.Sim
@@ -109,14 +109,14 @@ navigation pane shown =
 
 -- | What the menu warns of.
 problems :: Model -> [MisoString]
-problems m = maybeToList m.problem ++ ["Your browser blocks storage for this page, so your settings and runs won't be saved." | not m.canSave]
+problems m = map ms (maybeToList m.problem) ++ ["Your browser blocks storage for this page, so your settings and runs won't be saved." | not m.canSave]
 
 -- | Shows what changes in almost every frame, without miso: 'hud' leaves these empty.
 showLive :: Model -> IO ()
 showLive m = showNumbers (ms (clock (runSeconds p))) (round m.fps.average) (isJust p.ga) (p.cooldown > 0) (round (100 * clamp01 gaFill))
   where
     -- The GA meter: charge while flying, else the cooldown. Empty with no GA left.
-    p = m.cur
+    p = m.me.now
     gaFill = maybe (if hasUse p then 1 - p.cooldown / gaCooldown else 0) (chargeOf . (.gaTime)) p.ga
 
 -- | A button of a class, with what a click does and its label.
@@ -174,7 +174,7 @@ hudOf m =
     , notices
     , hint = (hint, m.options.bindings) <$ guard m.playing
     , ways = waysOf m.options.bindings <$> (guard m.playing >> m.guide)
-    , wrong = guard m.playing >> m.wrong
+    , wrong = guard m.playing >> m.run.wrong
     , friends = [name <> ": " <> place | (name, place, _) <- friendsOf m]
     , timing = m.frames <$ guard (m.playing && m.options.showFrames)
     , touch = m.playing && m.phone
@@ -182,7 +182,7 @@ hudOf m =
     , loading = (\now -> (ms (length now.made + 1) <> (if endless now.plan then "" else " / " <> ms (now.plan.sections + 1)), m.loaded)) <$> m.making
     }
   where
-    p = m.cur
+    p = m.me.now
     score
       | isEndless m = (("score", ms p.checkpoint), "Best " <> ms m.bestScore)
       | otherwise = (("", "Checkpoint " <> ms (p.checkpoint + 1) <> skippedFrom <> " / " <> ms (length m.course.level.checkpoints)), "Deaths " <> ms p.deaths)
@@ -190,7 +190,7 @@ hudOf m =
     notices =
       [("gaunlimited", "∞") | p.gaLeft == Unlimited]
         ++ [("orbnotice", missingOrbs n) | Just n <- [p.orbNotice]]
-        ++ [("problem", e) | Just e <- [m.problem]]
+        ++ [("problem", ms e) | Just e <- [m.problem]]
         ++ [("hint", finished <> freeMode) | m.playing, isJust p.finishedAt]
     missingOrbs n = "Pick up the " <> (if n.orbsNeed == 1 then "orb" else "orbs") <> ". " <> ms n.orbsHave <> "/" <> ms n.orbsNeed
     finished
@@ -300,9 +300,9 @@ friendsOf :: Model -> [(MisoString, MisoString, Maybe Origin)]
 friendsOf m = [(ms g.name, place g, if isHere m g || origin == FromFile "" then Nothing else Just origin) | Just r <- [m.room], g <- Map.elems r.others, let origin = g.heard.start.origin]
   where
     place g = case g.heard.start.origin of
-      _ | isHere m g -> "Checkpoint " <> ms (g.now.checkpoint + 1)
+      _ | isHere m g -> "Checkpoint " <> ms (g.body.now.checkpoint + 1)
       FromFile "" -> "In the menu"
-      FromFile file -> maybe (ms file) (ms . (.about.levelName)) (Map.lookup (ms file) m.maps)
+      FromFile file -> ms (maybe file (.about.levelName) (Map.lookup file m.maps))
       Made recipe -> if endless recipe then "Infinite mode" else "Procedural map"
 
 -- | The player's name, and the room or a button to make one.
@@ -312,7 +312,7 @@ multiplayer pane =
     []
     [ pane "name" (.options.playerName) $ \name ->
         row "Your name" [input_ [type_ "text", maxlength_ (ms maxNameLength), value_ (ms name), onChange (\typed -> let new = fromMisoString typed in setOption (\o -> o{playerName = if isBlank new then "Player" else new}))]]
-    , pane "room" (\m -> (\r -> (r.link, r.copied, friendsOf m)) <$> m.room) $ \case
+    , pane "room" (\m -> (\r -> (ms r.link, r.copied, friendsOf m)) <$> m.room) $ \case
         Nothing -> div_ [] [row "Play with friends" [button "" (EnterRoom True) "Make a room"], box "danger" [text "Everyone in a room can find out the others' IP addresses."]]
         Just (link, copied, friends) ->
           div_ [] $
@@ -336,13 +336,13 @@ mapSelection pane =
     ]
 
 -- | The id of the canvas for a map's preview.
-previewId :: MisoString -> MisoString
-previewId = ("preview " <>)
+previewId :: Text -> MisoString
+previewId file = "preview " <> ms file
 
-mapTile :: Maybe MisoString -> Maybe MisoString -> GameMap -> View c () m Msg
+mapTile :: Maybe Text -> Maybe Text -> GameMap -> View c () m Msg
 mapTile asked selected g =
   -- With a key, so that a preview stays with its map.
-  div_ [class_ "map", Miso.key_ g.file] $
+  div_ [class_ "map", Miso.key_ (ms g.file)] $
     [ button_
         [class_ "start", onClick (Play (playMap g.file))]
         [box "preview" [canvas_ [id_ (previewId g.file), width_ (ms (fst previewSize)), height_ (ms (snd previewSize))] [], box "spinner" []], h2_ [] [text (ms g.about.levelName)], difficultyLine g]
@@ -351,7 +351,7 @@ mapTile asked selected g =
       ++ [button (if selected == Just g.file then "info picked" else "info") (open (Maps (Just g.file))) "Details"]
 
 -- | The map whose details the player asks for.
-askedMap :: Model -> Maybe MisoString
+askedMap :: Model -> Maybe Text
 askedMap m = listToMaybe [file | Maps (Just file) <- [m.page]]
 
 -- | The map whose details are shown: the one the player asks for, else the one being played,
@@ -497,3 +497,27 @@ sliderRowWith shown name (lo, hi) increment value moved =
     [ input_ [type_ "range", min_ (ms lo), max_ (ms hi), step_ (ms increment), value_ (ms value), onInput (moved . fromMisoString)]
     , span_ [] [text shown]
     ]
+
+-- | Frame timing for the HUD.
+frameTiming :: FrameStats -> View a b model action
+frameTiming s =
+  div_
+    [class_ "frames"]
+    [ row ("budget " <> decimals 2 b <> " ms (" <> decimals 0 (1000 / b) <> " Hz)")
+    , row ("worst in 1 s " <> decimals 2 worst <> " ms")
+    , row ("draw " <> decimals 2 s.drawMs <> " ms")
+    , row (show (length s.missed) <> " missed in 10 s, " <> show s.missedTotal <> " in all")
+    , -- The gaps of the last 2 s, oldest on the left; the line is the budget.
+      svg_
+        [viewBox_ ("0 0 " <> show width <> " 30"), fill_ "none"]
+        [ polyline_ [points_ (line [(0, b), (width, b)]), stroke_ "var(--fg4)"]
+        , polyline_ [points_ (line (zip [width, width - 1 ..] (map snd s.gaps))), stroke_ "var(--yellow)"]
+        ]
+    ]
+  where
+    row content = div_ [] [text (ms (content :: Text))]
+    b = budget s
+    worst = foldl' max 0 [g | (at, g) <- s.gaps, at > maybe 0 fst (listToMaybe s.gaps) - 1000]
+    width = 300 :: Int
+    -- Three budgets fill the height.
+    line ps = ms (unwords [show x <> "," <> show (30 - min 30 (10 * g / b)) | (x, g) <- ps])

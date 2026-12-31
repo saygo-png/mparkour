@@ -9,11 +9,11 @@ import Miso.CSS.Color (rgba, white)
 import Miso.Canvas qualified as Canvas
 import Miso.FFI qualified
 import Mparkour.Level
+import Mparkour.Options (Options (..))
 import Mparkour.Player (Ga (..), PlayerState (..))
 import Mparkour.Scheme
 import Mparkour.Ways (Route (..))
 import Shading
-import Storage (Options (..))
 import System.Random (mkStdGen, randomRs, uniformR)
 import Three
 import Web
