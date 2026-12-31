@@ -197,6 +197,7 @@ hudOf m =
       | otherwise = "Finished in " <> ms (clock (runSeconds p)) <> ". "
     freeMode = "Free mode: the ground is safe and GA is unlimited. " <> keysFor RestartRun m.options.bindings <> " to run again"
     hint
+      | isJust p.finishedAt = ""
       | isEndless m, p.checkpoint > 0 = ""
       | isEndless m = maybe "" (\n -> "You reached " <> checkpointCount n <> ". ") m.lastScore <> "How far can you get? One reset ends the run."
       | otherwise = maybe "" (.cpHint) (m.course.level.checkpoints !? p.checkpoint)
@@ -309,7 +310,7 @@ multiplayer put =
   div_
     []
     [ put "name" (.options.playerName) $ \name ->
-        row "Your name" [input_ [type_ "text", maxlength_ (ms maxNameLength), value_ (ms name), onChange (\typed -> setOption (\o -> o{playerName = fromMisoString typed}))]]
+        row "Your name" [input_ [type_ "text", maxlength_ (ms maxNameLength), value_ (ms name), onChange (\typed -> setOption (\o -> o{playerName = if all isSpace (fromMisoString typed :: String) then "Player" else fromMisoString typed}))]]
     , put "room" (\m -> (\r -> (r.link, r.copied, friendsOf m)) <$> m.room) $ \case
         Nothing -> div_ [] [row "Play with friends" [button "" (EnterRoom True) "Make a room"], box "danger" [text "Everyone in a room can find out the others' IP addresses."]]
         Just (link, copied, friends) ->

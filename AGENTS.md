@@ -346,7 +346,8 @@ Still open:
   puts the orbs back. An attached beam stays on it when it moves (range and line of sight then count from the
   new place, but the move doesn't restart the 1.5 s timer, 6.4). A GA in progress keeps flying to the place it
   targeted. The other places are drawn as gray crystals (unless hidden, see above) and can't be targeted or beamed. [USER]
-- Refresh orbs give one GA use back and reset the GA cooldown mid-air. Required orbs must be collected
+- Refresh orbs give one GA use back and reset the GA cooldown mid-air. A GA that is still active then ends without a
+  cooldown. Required orbs must be collected
   before the next checkpoint counts: landing in it without them resets you, and the top half of the screen
   says "Pick up the orb. 0/1" (collected / needed) for 3 s. [USER]
 - Free mode: after the last checkpoint, the ground no longer returns you, deaths stop counting and GA is

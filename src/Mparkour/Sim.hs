@@ -457,7 +457,7 @@ takeOrbs level body p = foldl' take' p (zip [0 ..] level.orbs)
   where
     take' q (i, o)
       | Set.member i q.collected || not (capsuleOverlapsSphere body o.orbCentre o.orbRadius) = q
-      | o.orbKind == Refresh = taken{cooldown = if isJust q.ga then q.cooldown else 0, gaLeft = addUses 1 q.gaLeft}
+      | o.orbKind == Refresh = taken{cooldown = 0, gaLeft = addUses 1 q.gaLeft}
       | otherwise = taken
       where
         taken = q{collected = Set.insert i q.collected}

@@ -40,7 +40,7 @@ data State = State
   , down :: [Key]
   -- ^ The keys and mouse buttons held, in the order they were pressed.
   , touch :: Bool
-  -- ^ The last press on the page was a finger's: it plays without the lock.
+  -- ^ The last press on the page was a finger's, on a phone: it plays without the lock.
   , fingers :: Map Int (Double, Double)
   -- ^ Where each finger that looks around was last, by its number.
   , steering :: [Action]
@@ -124,8 +124,9 @@ byTouch s = s.mode == Playing && s.touch
 
 -- * The browser's side
 
-install :: IO Input
-install = do
+-- | On a phone or not. A PC with a touchscreen has no touch buttons, so a tap there is like a click.
+install :: Bool -> IO Input
+install phone = do
   ref <- newIORef State{queue = [], looking = (0, 0), sensitivity = 0, bindings = [], mode = InMenu, down = [], touch = False, fingers = Map.empty, steering = []}
   window <- jsg "window"
   document <- jsg "document"
@@ -179,7 +180,7 @@ install = do
     (width, _) <- windowSize
     -- Fingers that start on the right half look around, also from a button.
     let fingers = if fst at > fromIntegral width / 2 then Map.insert finger at s.fingers else s.fingers
-    touchButton True t e s{touch = device == ("touch" :: MisoString), fingers}
+    touchButton True t e s{touch = phone && device == ("touch" :: MisoString), fingers}
   on "pointermove" $ \t e s ->
     if not (byTouch s)
       then pure s
