@@ -26,22 +26,21 @@ installShaders = do
 only :: MisoString -> MisoString -> MisoString
 only name code = "#ifdef " <> name <> "\n" <> code <> "\n#endif\n"
 
--- | The ground grid: a line every 2 m and a stronger one every 10 m.
+-- | The grid: a line every 2 m.
 gridFragment :: MisoString
 gridFragment =
   """
-  // Across and along: in tiles of 10 m, then of 2 m, which start with a line.
-  vec4 gridAt = vUv.xyxy * vec4( 1.0, -1.0, 5.0, -5.0 );
-  const vec4 gridWidth = vec4( 0.0125, 0.0125, 0.03125, 0.03125 );
+  // Across and along, in tiles of 2 m, which start with a line.
+  vec2 gridAt = vUv * vec2( 1.0, -1.0 );
+  const vec2 gridWidth = vec2( 0.03125 );
   // The share of the pixel that is line: the line up to its end minus the line
   // up to its start.
-  vec4 gridPixel = max( fwidth( gridAt ), 1e-6 );
-  vec4 gridStart = gridAt - 0.5 * gridPixel;
-  vec4 gridEnd = gridAt + 0.5 * gridPixel;
-  vec4 gridShare = ( ( floor( gridEnd ) - floor( gridStart ) ) * gridWidth
+  vec2 gridPixel = max( fwidth( gridAt ), 1e-6 );
+  vec2 gridStart = gridAt - 0.5 * gridPixel;
+  vec2 gridEnd = gridAt + 0.5 * gridPixel;
+  vec2 gridShare = ( ( floor( gridEnd ) - floor( gridStart ) ) * gridWidth
     + min( fract( gridEnd ), gridWidth ) - min( fract( gridStart ), gridWidth ) ) / gridPixel;
-  diffuseColor.rgb = mix( diffuseColor.rgb, sRGBTransferEOTF( vec4( GRID_LINE, 1.0 ) ).rgb, max( gridShare.z, gridShare.w ) );
-  diffuseColor.rgb = mix( diffuseColor.rgb, sRGBTransferEOTF( vec4( GRID_STRONG_LINE, 1.0 ) ).rgb, max( gridShare.x, gridShare.y ) );
+  diffuseColor.rgb = mix( diffuseColor.rgb, sRGBTransferEOTF( vec4( GRID_LINE, 1.0 ) ).rgb, max( gridShare.x, gridShare.y ) );
   """
 
 -- | Stars shimmer in eight groups, each at its own speed. The material's opacity is the time.
