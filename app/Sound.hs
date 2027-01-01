@@ -17,16 +17,22 @@ data Synth = Synth
   , samples :: IORef (Map MisoString JSVal)
   -- ^ The files of web/sounds that have loaded.
   , flight :: IORef (Maybe Flight)
+  , song :: IORef (NonEmpty Chord)
+  -- ^ The chord of the last launch, then those to come.
+  , launched :: IORef Double
+  -- ^ When the last launch was.
   , glide :: IORef Glide
   }
 
--- | The GA sound that is playing.
+-- | The notes of the GA that is playing.
 data Flight = Flight
-  { volume :: JSVal
-  , source :: JSVal
+  { voices :: [Voice]
   , charge :: Double
   -- ^ The bar's charge at the last frame.
   }
+
+-- | A sung note.
+data Voice = Voice {volume :: JSVal, source :: JSVal}
 
 -- | The glide sound.
 data Glide
@@ -75,11 +81,80 @@ makeSynth ctx = do
     -- 'await' is lazy: without 'evaluateWHNF', playing a sound too early would wait for it.
     loaded <- evaluateWHNF =<< await =<< call ctx "decodeAudioData" [bytes]
     modifyIORef' samples (Map.insert file loaded)
-  Synth ctx master samples <$> newIORef Nothing <*> newIORef (Silent 0)
+  Synth ctx master samples <$> newIORef Nothing <*> newIORef theSong <*> newIORef (-1) <*> newIORef (Silent 0)
 
 -- | Sets how loud everything is, from 0 to 100.
 setVolume :: Audio -> Double -> IO ()
 setVolume audio volume = with audio $ \s -> setParam s.master "gain" (volume / 100)
+
+-- * The song
+
+-- | A step of the song that playing makes, with notes as MIDI numbers. Every GA goes toward
+-- the next one, and its launch gets there.
+data Chord = Chord
+  { rising :: [Double]
+  -- ^ What GA stacks up on the way here. It wants to go on, and each note is near one of 'home'.
+  , home :: [Double]
+  -- ^ The launch.
+  , bounce :: Double
+  -- ^ The bhop.
+  }
+
+-- | In A flat major, which the glide and the other sounds are in. The glide fits all its chords.
+theSong :: NonEmpty Chord
+theSong =
+  -- E flat, which leads back to the start.
+  Chord [56, 63, 65, 68, 72] [51, 58, 68, 70] 75
+    :| [ -- F minor
+         Chord [51, 58, 61, 65, 70] [53, 60, 68, 72] 68
+       , -- D flat
+         Chord [53, 60, 63, 67, 72] [49, 56, 65, 73] 65
+       , -- A flat
+         Chord [49, 56, 63, 65, 70] [56, 63, 68, 72] 75
+       ]
+
+-- | The song from its next chord on.
+onward :: NonEmpty Chord -> NonEmpty Chord
+onward (now :| later) = maybe (now :| []) (<> (now :| [])) (nonEmpty later)
+
+-- | Sings a note from a time on, at a loudness that it takes some seconds to reach. It then
+-- dies away with a time constant, or lasts until 'letGo'.
+sing :: Synth -> Double -> Double -> Double -> Double -> Maybe Double -> IO (Maybe Voice)
+sing s t note loudness rise dying = withSample s "choir.mp3" $ \buf -> do
+  (source, volume) <- loopSource s buf start sungLength
+  setParam source "playbackRate" (semitones (note - sung))
+  call_ source "start" (t, start)
+  call_ volume "setValueAtTime" (0 :: Double, t)
+  call_ volume "linearRampToValueAtTime" (loudness, t + rise)
+  case dying of
+    Just seconds -> do
+      call_ volume "setTargetAtTime" (0 :: Double, t + rise, seconds)
+      call_ source "stop" [t + rise + 9 * seconds]
+    -- Scheduled now, so that nothing can leave it droning: not an endless
+    -- GA, and not a game that stopped updating.
+    Nothing -> do
+      call_ volume "setValueAtTime" (loudness, t + longest - 1)
+      call_ volume "linearRampToValueAtTime" (0 :: Double, t + longest)
+      call_ source "stop" [t + longest]
+  pure Voice{volume, source}
+  where
+    -- The file has E flat 3, B flat 3, F 4 and C 5, each like 'glideLoopStart'.
+    nearest = max 0 (min 3 (round ((note - 51) / 7))) :: Int
+    sung = 51 + 7 * fromIntegral nearest
+    start = 0.1 + (sungLength + 0.2) * fromIntegral nearest
+    sungLength = 1.6
+    longest = 5
+
+-- | Lets a note die away with a time constant.
+letGo :: Double -> Double -> Voice -> IO ()
+letGo t seconds Voice{volume, source} = do
+  hold volume t
+  call_ volume "setTargetAtTime" (0 :: Double, t, seconds)
+  call_ source "stop" [t + 9 * seconds]
+
+-- | How many times as fast a sound plays to be some semitones higher.
+semitones :: Double -> Double
+semitones n = 2 ** (n / 12)
 
 -- * Sounds
 
@@ -91,14 +166,29 @@ play audio sound = with audio $ \s -> case sound of
     rate <- randomRIO (0.9, 1.1)
     playSample s "footsteps.wav" volume rate (0 :: Double, 0.8 * fromIntegral i :: Double, 0.8 :: Double)
   Launch charge -> do
-    t <- currentTime s.ctx
-    mapM_ (\f -> endFlight t f 1.26 0.3) =<< readIORef s.flight
+    t <- soon s
+    mapM_ (mapM_ (letGo t 0.07) . (.voices)) =<< readIORef s.flight
     writeIORef s.flight Nothing
-    if charge >= 1 then whole s "launch_full.wav" 0.55 else whole s "launch.wav" (0.35 + 0.35 * charge)
-  Bhop -> whole s "bhop.wav" 0.6
+    writeIORef s.launched t
+    modifyIORef' s.song onward
+    chord :| _ <- readIORef s.song
+    let (loudness, seconds) = if charge >= 1 then (0.43, 0.5) else (0.31, 0.32)
+    -- Strummed upwards.
+    forM_ (zip [t, t + 0.02 ..] chord.home) $ \(at, note) -> sing s at note loudness 0.03 (Just seconds)
+  Bhop -> do
+    t <- soon s
+    chord :| _ <- readIORef s.song
+    -- It springs up to its note.
+    voice <- sing s t chord.bounce 0.65 0.015 (Just 0.1)
+    forM_ voice $ \v -> do
+      rate <- v.source ! "playbackRate"
+      pitch <- prop rate "value"
+      call_ rate "setValueAtTime" (pitch * semitones (-5), t)
+      call_ rate "exponentialRampToValueAtTime" (pitch :: Double, t + 0.07)
   OrbPickup -> whole s "crow_caw.wav" 0.8
   CheckpointReached -> whole s "checkpoint.wav" 0.5
-  CourseFinished -> whole s "lun.mp3" 0.4
+  -- From A major.
+  CourseFinished -> playSample s "lun.mp3" 0.4 (semitones (-0.7)) ()
   Death -> deathTone s
   where
     whole s file volume = playSample s file volume 1 ()
@@ -107,12 +197,12 @@ play audio sound = with audio $ \s -> case sound of
       setParam source "playbackRate" rate
       call_ source "start" args
 
--- | The GA sound, for the bar's charge while GA is active: a choir that swells as
--- the bar fills, then blooms into a steady chord. When GA ends it sinks away, but
--- 'Launch' ends it upwards. Call it every frame, after 'play'.
+-- | The GA sound, for the bar's charge while GA is active: the notes of a chord that join in
+-- as the bar fills. When GA ends they die away, and a 'Launch' takes them to the next chord.
+-- Call it every frame, after 'play'.
 setGa :: Audio -> Maybe Double -> IO ()
 setGa audio active = with audio $ \s -> do
-  t <- currentTime s.ctx
+  t <- soon s
   playing <- readIORef s.flight
   let same = do
         f <- playing
@@ -120,59 +210,25 @@ setGa audio active = with audio $ \s -> do
         -- A lower charge is another GA.
         guard (charge >= f.charge)
         pure f{charge}
-      start charge = withSample s "ga.wav" $ \buf -> do
-        (source, volume) <- loopSource s buf gaLoopStart gaLoopLength
-        setParam source "playbackRate" gaFillRate
-        call_ source "start" (t, charge * gaFillLength)
-        fade volume t loudness 0.01
-        -- Scheduled now, so that nothing can leave it droning: not an endless
-        -- GA, and not a game that stopped updating.
-        call_ volume "setValueAtTime" (loudness, t + gaSoundLimit - gaFadeOut)
-        call_ volume "linearRampToValueAtTime" (0 :: Double, t + gaSoundLimit)
-        call_ source "stop" [t + gaSoundLimit]
-        pure Flight{volume, source, charge}
-  when (isNothing same) $ forM_ playing $ \f -> endFlight t f 0.79 gaFadeOut
-  writeIORef s.flight =<< maybe (join <$> traverse start active) (pure . Just) same
-  where
-    loudness = 0.55 :: Double
-
--- | Ends the GA sound: it drops at once and then trails off for some seconds,
--- bending its pitch to a multiple of what it was.
-endFlight :: Double -> Flight -> Double -> Double -> IO ()
-endFlight t f bend seconds = do
-  hold f.volume t
-  call_ f.volume "setTargetAtTime" (0 :: Double, t, seconds / 5)
-  rate <- f.source ! "playbackRate"
-  call_ rate "setValueAtTime" (gaFillRate, t)
-  call_ rate "linearRampToValueAtTime" (gaFillRate * bend, t + seconds)
-  call_ f.source "stop" [t + seconds]
-
--- | How long the GA sound trails off when GA ends without a launch, and the longest it plays
--- for one GA, in seconds. The longest flights take about 2.
-gaFadeOut, gaSoundLimit :: Double
-gaFadeOut = 0.7
-gaSoundLimit = 5
-
--- | The parts of ga.wav, in seconds: the swell for the filling bar, then the
--- chord that marks it as full, which settles into a hold that loops. The file
--- goes on for 0.1 s of the loop after that, like 'glideLoopStart'.
-gaFillLength, gaLoopStart, gaLoopLength :: Double
-gaFillLength = 1.2
-gaLoopStart = 2
-gaLoopLength = 1.6
-
--- | Plays ga.wav so that the swell ends just when the bar is full.
-gaFillRate :: Double
-gaFillRate = gaFillLength / chargeTime
+      start charge = do
+        chord :| _ <- onward <$> readIORef s.song
+        voices <- forM (zip [0, 0, 0.3, 0.6, 1] chord.rising) $ \(joins, note) ->
+          sing s (t + max 0 (joins - charge) * chargeTime) note 0.2 0.15 Nothing
+        pure Flight{voices = catMaybes voices, charge}
+  when (isNothing same) $ forM_ playing $ mapM_ (letGo t 0.15) . (.voices)
+  writeIORef s.flight =<< maybe (traverse start active) (pure . Just) same
 
 -- | The glide sound: a choir that loops for as long as the glide lasts. The next glide
 -- goes on from where the last one faded out, or swells back up if it is still fading.
 -- Call it every frame: it also stops the sound once that has faded out.
 setGlide :: Audio -> Bool -> IO ()
-setGlide audio gliding = with audio go
+setGlide audio held = with audio go
   where
     go s = do
-      t <- currentTime s.ctx
+      t <- soon s
+      launched <- readIORef s.launched
+      -- A launch opens it, so that a glide after it goes on with a sound that is there already.
+      let gliding = held || t - launched < 0.6
       readIORef s.glide >>= \case
         Silent at -> when gliding . void . withSample s "glide.mp3" $ \buf -> do
           (source, volume) <- loopSource s buf glideLoopStart glideLoopLength
@@ -191,7 +247,7 @@ setGlide audio gliding = with audio go
                 fadeIn volume t
                 writeIORef s.glide g{silentAt = Nothing}
             | otherwise -> pass
-    fadeIn volume t = fade volume t 1.5 0.35
+    fadeIn volume t = fade volume t 0.45 0.15
     fadeOut = 0.6
 
 -- | The part of glide.mp3 that repeats, in seconds. The file goes on for 0.1 s of
@@ -204,7 +260,7 @@ glideLoopLength = 271950 / 44100
 -- | A sliding tone with a quick attack that then dies away.
 deathTone :: Synth -> IO ()
 deathTone s = do
-  t <- currentTime s.ctx
+  t <- soon s
   tone <- call s.ctx "createOscillator" ()
   setField tone "type" ("sawtooth" :: MisoString)
   frequency <- tone ! "frequency"
@@ -264,6 +320,11 @@ fade :: JSVal -> Double -> Double -> Double -> IO ()
 fade volume t to seconds = do
   hold volume t
   call_ volume "linearRampToValueAtTime" (to, t + seconds)
+
+-- | The time to plan changes of a sound for: a change planned for a time that has passed by
+-- the time it is heard would click.
+soon :: Synth -> IO Double
+soon s = (+ 0.01) <$> currentTime s.ctx
 
 -- | Keeps a volume at what it is now, whatever was planned for it.
 hold :: JSVal -> Double -> IO ()
