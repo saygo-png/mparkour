@@ -149,15 +149,16 @@ data Paints = Paints
 
 makePaints :: (Role -> Colour) -> IO Paints
 makePaints colour = do
-  let gridded shade (line, wideLine) = do
+  let gridded shade line = do
         paint <- basic shade []
-        paint <$ (setField paint "defines" =<< object ["USE_UV" := True, "GRID_LINE" := glslColour line, "GRID_STRONG_LINE" := glslColour wideLine])
+        paint <$ (setField paint "defines" =<< object ["USE_UV" := True, "GRID_LINE" := glslColour line])
       isFloor face = face.fNormal.y >= walkableNormalY
-      -- Halfway from the walls' colour to those closest to it, for little contrast.
-      onWalls = join bimap (blend 0.5 (colour Wall)) $ case sortOn (\c -> norm (channels c - channels (colour Wall))) (delete (colour Wall) (map colour [Bg, Bg1, Bg2, Bg3])) of
-        line : wideLine : _ -> (line, wideLine)
-        _few -> (colour Wall, colour Wall)
-  ground <- gridded (blend 0.5 (colour Bg) (colour Bg1)) (colour Bg1, colour Bg2)
+      contrast c = norm (channels c - channels (colour Wall))
+      -- Halfway from the walls' colour to the one closest to it, for little contrast.
+      onWalls = case sortOn contrast (delete (colour Wall) (map colour [Bg, Bg1, Bg2, Bg3])) of
+        line : _ -> blend 0.5 (colour Wall) line
+        [] -> colour Wall
+  ground <- gridded (blend 0.5 (colour Bg) (colour Bg1)) (colour Bg1)
   side <- gridded (colour Wall) onWalls
   slipperyTop <- basic (colour SlickTop) []
   slipperySide <- basic (colour Slick) []
@@ -437,12 +438,12 @@ setAttribute geo name itemSize xs = do
 polygons :: [[Vec]] -> IO Geometry
 polygons faces = do
   let tris = [[a, b, c] | a : rest <- faces, (b, c) <- zip rest (drop 1 rest)]
-      -- UVs from world position (10 m per unit) along the face's dominant axis.
+      -- UVs from world position (2 m per unit) along the face's dominant axis.
       uvs = concat [concatMap (project (abs (cross (b - a) (c - a)))) tri | tri@[a, b, c] <- tris]
       project n (V3 x y z)
-        | n.y >= n.x && n.y >= n.z = [x / 10, -(z / 10)]
-        | n.x >= n.z = [z / 10, y / 10]
-        | otherwise = [x / 10, y / 10]
+        | n.y >= n.x && n.y >= n.z = [x / 2, -(z / 2)]
+        | n.x >= n.z = [z / 2, y / 2]
+        | otherwise = [x / 2, y / 2]
   geo <- new "BufferGeometry" ()
   setAttribute geo "position" 3 (concat [[x, y, z] | tri <- tris, V3 x y z <- tri])
   setAttribute geo "uv" 2 uvs
