@@ -88,7 +88,7 @@ setupWith :: (Role -> Colour) -> JSVal -> JSVal -> IO Scene3D
 setupWith colour parent renderer = do
   call_ parent "append" [renderer ! "domElement"]
   (scene, camera) <- foggy colour
-  rainfall <- makeRain (blend 0.5 (colour Blue) (colour Fg))
+  rainfall <- makeRain (colour Fg4)
   add scene rainfall.drops
   compile renderer scene camera scene
   paints <- once (makePaints colour)
@@ -153,8 +153,8 @@ makePaints colour = do
         paint <- basic shade []
         paint <$ (setField paint "defines" =<< object ["USE_UV" := True, "GRID_LINE" := glslColour line, "GRID_STRONG_LINE" := glslColour wideLine])
       isFloor face = face.fNormal.y >= walkableNormalY
-      -- The colours closest to the walls', for little contrast.
-      onWalls = case sortOn (\c -> norm (channels c - channels (colour Wall))) (delete (colour Wall) (map colour [Bg, Bg1, Bg2, Bg3])) of
+      -- Halfway from the walls' colour to those closest to it, for little contrast.
+      onWalls = join bimap (blend 0.5 (colour Wall)) $ case sortOn (\c -> norm (channels c - channels (colour Wall))) (delete (colour Wall) (map colour [Bg, Bg1, Bg2, Bg3])) of
         line : wideLine : _ -> (line, wideLine)
         _few -> (colour Wall, colour Wall)
   ground <- gridded (blend 0.5 (colour Bg) (colour Bg1)) (colour Bg1, colour Bg2)

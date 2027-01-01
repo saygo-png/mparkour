@@ -475,6 +475,7 @@ Still open:
   surfaces are brighter than their sides. [USER] Everforest is the default; gruvbox dark,
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
+  The grid is fainter on walls. [USER]
 - HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. It is empty
   when no GA is left. A finish banner shows the time and that free mode is on.
   The fps change once a second, to be readable: the average of that second. [USER]
@@ -501,7 +502,7 @@ Still open:
   with them, and the wand casts it: it strikes down and swings back.
 - Rain: thin streaks fall straight down around the player. Each lands on the highest surface below it with a
   small ripple and a few droplets that jump up, so it is dry under roofs. It swells and
-  calms down slowly by itself. Only a look, and meant to be calming. [USER]
+  calms down slowly by itself. It is a neutral light tone, never blue. Only a look, and meant to be calming. [USER]
 - Wand sway: the wand is heavy and held in a hand. It lags a little when the player speeds up, stops, lands or
   turns, and settles slowly without swinging.
 - Sounds, a serene soundscape: footsteps while walking on the ground, as gentle as a god walking on clouds

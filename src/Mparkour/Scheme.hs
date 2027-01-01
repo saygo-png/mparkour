@@ -19,7 +19,7 @@ data Role = Wall | Bg | Bg1 | Bg2 | Bg3 | Gray | Fg4 | Fg | Red | Orange | Yello
 roles :: [(Role, Text)]
 roles =
   zip every $
-    ["Walls", "Background", "Grid, buttons", "Grid, wide", "Borders", "Inactive", "Faint text", "Text, stars"]
+    ["Walls", "Background", "Grid, buttons", "Grid, wide", "Borders", "Inactive", "Faint text, rain", "Text, stars"]
       <> ["Kill zones", "GA charge", "Crystal, beam", "Next checkpoint", "Checkpoint after next", "Refresh orb", "Required orb", "Slippery sides", "Slippery tops", "Wand"]
 
 -- | The schemes that come with the game, by name, with their colours in the order of the roles.
