@@ -34,7 +34,7 @@ splits = unfoldr (Just . splitGen)
 data Look
   = -- | Broad walls.
     Walls
-  | -- | Thick towers of any number of sides, up from the ground or hanging down.
+  | -- | Thick towers of any number of sides, up from below the flight or hanging down.
     Towers
   | -- | Walls that are swept back or forward, like a V.
     Wings
@@ -84,7 +84,7 @@ groupAt h style flights p = do
           | otherwise -> [slab (-apart) 0 0 (2 * wide) high (high + if style == Beams then 0.5 else tall)]
           where
             high = (snd (around (-apart) reach)).y + standHeight + room
-      -- To the left (-1) or the right (1), up from the ground.
+      -- To the left (-1) or the right (1), up from the height of the lowest checkpoints.
       beside room side along = case style of
         Towers -> [post round']
         Beams -> [post 0.4]

@@ -15,7 +15,7 @@ clamp01 = max 0 . min 1
 -- | A point or vector in metres; y is up. Arithmetic works per axis. Its numbers are
 -- stored right in it, so there is only one object in memory for each vector.
 data Vec = V3 Double Double Double
-  deriving stock (Eq, Show, Read)
+  deriving stock (Eq, Ord, Show, Read)
 
 instance Num Vec where
   V3 a b c + V3 x y z = V3 (a + x) (b + y) (c + z)

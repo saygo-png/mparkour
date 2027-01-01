@@ -37,7 +37,7 @@ texture says what it is:
 
 | Texture | In the game |
 | --- | --- |
-| `mparkour/ground` | Ground: standing on it outside a checkpoint circle sends you back. The floor and most obstacles. |
+| `mparkour/ground` | Ground: standing on it outside a checkpoint circle sends you back. Most obstacles. |
 | `mparkour/slippery` | Slippery: holds you up but never sends you back; you slide off. A brush with this on any face is slippery. |
 
 Anything else counts as ground. Brushes in groups and layers are solids too.
@@ -75,6 +75,10 @@ layer to have it only there. Two crystals in a layer can't have the same `orbs`.
 
 **Preview.** The map selection shows the map live, from the start toward the
 second checkpoint. Reload the page to see changes there.
+
+**No floor.** The game puts an endless pillar under each checkpoint, as wide as its
+circle, so a map only needs the obstacles. Falling 4 m below the lowest checkpoint
+sends you back.
 
 To turn a brush into a checkpoint or an orb, select it and pick the entity
 from the right-click menu (*Create Brush Entity*).

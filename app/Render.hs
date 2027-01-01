@@ -139,6 +139,7 @@ data Paints = Paints
   , surfaces :: [(Material, Face -> Bool, Paint)]
   -- ^ What paints which faces of the solids.
   , killZone :: Paint
+  , killEdge :: Paint
   , crystalShape :: Geometry
   , sphere :: Geometry
   -- ^ Its radius is 1, like that of a checkpoint's circle and wall.
@@ -162,13 +163,14 @@ makePaints colour = do
   slipperyTop <- basic (colour SlickTop) []
   slipperySide <- basic (colour Slick) []
   killZone <- merging (colour Red) ["opacity" := (0.35 :: Double)]
+  killEdge <- merging (colour Red) ["opacity" := (0.8 :: Double)]
   crystalShape <- shape "OctahedronGeometry" [1]
   sphere <- shape "SphereGeometry" [1, 32, 20]
   circle <- shape "CircleGeometry" [1, 48]
   call_ circle "rotateX" [-(pi / 2) :: Double]
   wall <- shape "CylinderGeometry" [1, 1, 1, 64, 1, 1]
   wallFade <- densityMask (Canvas.createLinearGradient (0, 0, 0, 256)) [(0, 0.1), (1, 1)]
-  mapM_ keep [ground, side, slipperyTop, slipperySide, killZone]
+  mapM_ keep [ground, side, slipperyTop, slipperySide, killZone, killEdge]
   mapM_ keep [crystalShape, sphere, circle, wall]
   let surfaces = [(Ground, isFloor, ground), (Ground, not . isFloor, side), (Slippery, isFloor, slipperyTop), (Slippery, not . isFloor, slipperySide)]
   pure Paints{..}
@@ -249,10 +251,15 @@ gem size p = [[p + size *^ V3 x 0 0, p + size *^ V3 0 0 z, p + size *^ V3 0 y 0]
 -- | Adds the meshes to a branch of what a level has more than it had before, and gives those that come and go.
 buildLevel :: Paints -> Object -> Level -> Level -> IO [Dissolve]
 buildLevel paints branch before level = do
-  forM_ paints.surfaces $ \(material, has, paint) ->
-    shapes [face | s <- added (.solids), s.material == material, face <- s.poly.pFaces, has face] $ \geo -> add branch =<< newMesh geo paint
-  -- After the ways, which would be hidden behind them.
-  shapes (concatMap (.pFaces) (added (.killZones))) (addMerged branch 4 paints.killZone)
+  forM_ paints.surfaces $ \(material, has, paint) -> do
+    let faces = [face.fVerts | s <- added (.solids), s.material == material, face <- s.poly.pFaces, has face]
+    unless (null faces) $ add branch =<< (`newMesh` paint) =<< polygons faces
+  -- After the ways, which would be hidden behind them. The edges come first, so that those at the back show through.
+  let red = concatMap (.pFaces) (added (.killZones))
+  unless (null red) $ do
+    -- Two faces share an edge, and each has it the other way around.
+    addMerged branch 4 paints.killEdge =<< polygons (concat [rod 0.025 a b | face <- red, (a, b) <- face.fEdges, a < b])
+    addMerged branch 6 paints.killZone =<< polygons (map (.fVerts) red)
   mapM (dissolving paints branch) $
     concat (zipWith (orbLooks paints) [length before.orbs ..] (added (.orbs)))
       ++ concatMap (crystalLooks paints) (added (.crystals))
@@ -260,7 +267,6 @@ buildLevel paints branch before level = do
   where
     added :: (Level -> [a]) -> [a]
     added things = drop (length (things before)) (things level)
-    shapes faces with = unless (null faces) $ with =<< polygons (map (.fVerts) faces)
 
 -- | What is on the way to a checkpoint that is hidden is hidden too.
 onTheWay :: Int -> Frame -> Bool
@@ -886,7 +892,7 @@ makeLeaf :: Colour -> IO Object
 makeLeaf green = do
   halves <- polygons [[V3 (side * x) (-y) (0.3 * x) | (x, y) <- [(0, 0), (0.17, 0.18), (0.25, 0.4), (0.18, 0.7), (0, 1)]] | side <- [1, -1]]
   leaf <- newMesh halves =<< sheer green ["side" := doubleSide, "forceSinglePass" := True]
-  leaf <$ setOrder leaf 6 -- Over the waves and what is merged.
+  leaf <$ setOrder leaf 8 -- Over the waves and what is merged.
 
 data LeafState = LeafState
   { bend :: Sway

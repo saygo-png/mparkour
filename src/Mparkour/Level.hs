@@ -67,11 +67,13 @@ data Level = Level
   , checkpoints :: [Checkpoint]
   , orbs :: [Orb]
   , killZones :: [Poly]
+  , abyss :: Double
+  -- ^ Feet below this height return the player.
   }
 
 -- | One with nothing in it.
 emptyLevel :: Level
-emptyLevel = Level{levelName = "", description = "", difficulty = Nothing, solids = [], crystals = [], checkpoints = [], orbs = [], killZones = []}
+emptyLevel = Level{levelName = "", description = "", difficulty = Nothing, solids = [], crystals = [], checkpoints = [], orbs = [], killZones = [], abyss = -fallDepth}
 
 -- | The Mercy parkour community's scale (https://mercyparkour.codes/extras).
 data Difficulty

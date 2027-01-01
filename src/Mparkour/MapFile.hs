@@ -11,6 +11,7 @@ import Data.Ratio ((%))
 import Data.Text qualified as T
 import Mparkour.Level
 import Mparkour.Prelude
+import Mparkour.Track (standOf)
 
 -- | Reads a map, or says what is wrong and on which line.
 parseMap :: Text -> Either Text Level
@@ -147,8 +148,9 @@ toLevel es = do
     "the crystal on line " <> show other <> " is in the same section with the same orbs, and only one can be active at a time"
 
   check world (not (null checkpoints)) "the map has no checkpoint"
-  let crystals = map fst crystalsBy
-  Right level{solids, crystals, checkpoints, orbs, killZones}
+  let pillars = map (Solid Ground . standOf) checkpoints
+      lowest = foldl' min (1 / 0) (map (.cpCentre.y) checkpoints)
+  Right level{solids = solids <> pillars, crystals = map fst crystalsBy, checkpoints, orbs, killZones, abyss = lowest - fallDepth}
   where
     groups = ["worldspawn", "func_group", "func_detail"]
     named names = filter ((`elem` names) . textOf "classname") es

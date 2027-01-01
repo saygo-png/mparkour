@@ -19,7 +19,7 @@ data Plan = Plan
   { way :: Way
   , ring :: Vec
   -- ^ The middle of the checkpoint.
-  , stand :: [Obstacle]
+  , stand :: Obstacle
   -- ^ What that is on.
   , pillar :: [Obstacle]
   -- ^ For a bhop.
@@ -31,7 +31,7 @@ data Plan = Plan
 levelOf :: Pull -> Plan -> [Obstacle] -> Level
 levelOf pull plan more = l{Level.orbs = l.orbs <> map (`orbOf` 0) plan.across}
   where
-    l = levelWith pull (map (.bar) plan.across) (plan.stand <> plan.pillar <> more) (Just (circleAt pull.site.h plan.ring))
+    l = levelWith pull (map (.bar) plan.across) (plan.stand : plan.pillar <> more) (Just (circleAt pull.site.h plan.ring))
 
 -- | The flights there of the plan's way and of those that are a bit off, if all of them get to the checkpoint.
 flightsOf :: Pull -> Plan -> [Obstacle] -> Maybe [[PlayerState]]
@@ -41,7 +41,7 @@ flightsOf pull plan more = traverse (arrives <=< flown (levelOf pull plan more) 
 longest :: Site -> Int
 longest site = ticksIn (2.7 * site.eased)
 
--- | A flight that ends on the ground or on a platform, maybe after a bhop, and its gates.
+-- | A flight that ends on a pillar, maybe after a bhop, and its gates.
 planOf :: Pull -> Draw Plan
 planOf pull@Pull{site, trick} = do
   move <- case trick.exit of
@@ -59,14 +59,13 @@ planOf pull@Pull{site, trick} = do
   let peak = highestOf (drop leg.since leg.states)
       -- It stays low, unless the fall would take too long.
       highest = max (peak - 9) (site.recipe.heights * heightAt h)
-  onGround <- chance 0.3
-  high <- if onGround || site.recipe.heights <= 0 then pure 0 else floorAt <$> within (min peak highest - 6) (min (peak - 0.3) highest)
+  lowest <- chance 0.3
+  high <- if lowest || site.recipe.heights <= 0 then pure 0 else floorAt <$> within (min peak highest - 6) (min (peak - 0.3) highest)
   end <- if dives && not trick.bhops then pure 1 else glideEnd h leg.states leg.since
   (_, spot) <- lift (landsOn high (max leg.since end) =<< flown (levelWith pull [] leg.pillar Nothing) pull.states leg.by{end})
   guard (norm (horizontal (spot - (startOf site).cpCentre)) > 9)
   let ring = withY high spot
-  stand <- standFor pull 0.6 ring
-  gated pull Plan{way = leg.by{end}, ring, stand, pillar = leg.pillar, across = []}
+  gated pull Plan{way = leg.by{end}, ring, stand = obstacle (standOf (circleAt h ring)), pillar = leg.pillar, across = []}
   where
     h = site.h
     -- Once the player has the orb on GA, or can get their bhop back.
@@ -77,19 +76,19 @@ planOf pull@Pull{site, trick} = do
 -- | A hop that hasn't come down yet: the pillar it needs, its flight, and from which tick on it can end.
 data Leg = Leg {by :: Way, pillar :: [Obstacle], states :: [PlayerState], since :: Int}
 
--- | A bhop out of a glide, off the ground or off a pillar.
+-- | A bhop out of a glide, off a pillar.
 bounced :: Pull -> Way -> [PlayerState] -> Draw Leg
 bounced pull way glide = do
   end <- if way.end == 1 then pure 1 else glideEnd h glide 0
-  onGround <- chance 0.5
-  high <- if onGround && top < 6 then pure 0 else within (max 1 (top - 5)) (max 1 (top - 1))
+  lowest <- chance 0.5
+  high <- if lowest && top < 6 then pure 0 else within (max 1 (top - 5)) (max 1 (top - 1))
   hopped <- lift (flown (levelWith pull [] [] Nothing) pull.states way{end})
   (landing, spot) <- lift (landsOn high end hopped)
-  let pillar = [obstacle poly | high > 0, Just poly <- [column 8 pull.yaw (pillarAt h) (withY high spot) high]]
+  let stump = [obstacle (pillarOf (pillarAt h) (withY high spot))]
       again = way{bhop = Just (end, landing - 2)}
-  states <- lift (flown (levelWith pull [] pillar Nothing) pull.states again)
+  states <- lift (flown (levelWith pull [] stump Nothing) pull.states again)
   guard (any (uncurry bhopped) (take 12 (drop (landing - 5) (zip states (drop 1 states)))))
-  pure Leg{by = again, pillar, states, since = landing + 1}
+  pure Leg{by = again, pillar = stump, states, since = landing + 1}
   where
     h = pull.site.h
     top = highestOf glide
@@ -117,16 +116,6 @@ gated pull plan
   where
     h = pull.site.h
 
--- | A height, or the ground if it is about there.
+-- | A height, or that of the lowest checkpoints if it is about there.
 floorAt :: Double -> Double
 floorAt y = if y < 1 then 0 else y
-
--- | What a checkpoint stands on, if that isn't the ground: a slab on a pole, or a column with so many corners.
-standFor :: Pull -> Double -> Vec -> Draw [Obstacle]
-standFor pull wider ring = do
-  corners <- oneOf [Nothing, Just 4, Just 6, Just 8]
-  let wide = (circleAt pull.site.h ring).cpRadius + wider
-      parts = case corners of
-        Just n -> [column n pull.yaw wide ring ring.y]
-        Nothing -> [column 8 pull.yaw wide ring 0.6, column 6 pull.yaw 0.7 (ring - V3 0 0.6 0) (ring.y - 0.6)]
-  pure [obstacle part | ring.y > 0, Just part <- parts]

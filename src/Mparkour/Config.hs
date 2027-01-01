@@ -199,6 +199,11 @@ beamRange = 15
 -- | A beam or GA target stays valid this long without line of sight.
 sightGrace = 1.5
 
+-- * Falling
+
+-- | A player this far below the lowest checkpoint dies.
+fallDepth = 4
+
 -- * Drawing
 
 -- | Nothing further than this in front of the camera is drawn. The fog is fully thick there.
