@@ -480,6 +480,7 @@ Still open:
   gruvbox light and monokai come with the game, and players can add their own in the settings.
   The wand is each scheme's closest colour to brown: the light orange in gruvbox.
   The grid is fainter on walls. [USER]
+  Stars have the colour of faint text, and their own entry in the schemes, so that players can change it. [USER]
 - HUD: a vertical GA meter to the right of the crosshair, with an ∞ symbol while GA is unlimited. It is empty
   when no GA is left. A finish banner shows the time and that free mode is on.
   The fps change once a second, to be readable: the average of that second. [USER]
