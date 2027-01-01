@@ -59,10 +59,11 @@
       #view canvas { touch-action: none; position: fixed; inset: 0; }
       .problem { color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
       /* What covers the whole window. */
-      .loading, .capture, .invitation { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; font-size: 2.2rem; color: var(--fg); background: var(--bg); }
+      .loading, .capture, .invitation { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; font-size: 2.2rem; color: var(--fg); }
+      .capture { background: var(--bg); }
 
       .hud { text-shadow: 0 1px 2px var(--bg); }
-      .menu:not([hidden]) ~ .hud { display: none; }
+      .menu:not([hidden], .inviting) ~ .hud { display: none; }
       .hud > div { position: fixed; }
       .crosshair, #gameter, .gaunlimited { left: 50%; top: 50%; translate: 0 -50%; }
       .crosshair { width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 1px var(--bg); }
@@ -97,7 +98,7 @@
 
       .menu { position: fixed; inset: 0; z-index: 1; --side: max(2.4rem, (100vw - 116rem) / 2); --top: clamp(2.4rem, 20vh - 4.9rem, 14rem); display: grid; grid-template: 100% / min(15rem, 15%) 1fr; padding-left: var(--side); background: color-mix(in srgb, var(--bg) 93%, transparent); color: var(--fg4); font-size: 1.5rem; -webkit-user-select: text; user-select: text; }
       /* With only the rain, or a map to start, behind it. */
-      .rainy, .invitation { background: color-mix(in srgb, var(--bg) 60%, transparent); }
+      .menu:is(.rainy, .inviting) { background: color-mix(in srgb, var(--bg) 60%, transparent); }
       .nav { display: flex; flex-direction: column; align-items: start; gap: 1.4rem; padding-top: var(--top); font-size: 1.8rem; line-height: 2.1rem; }
       .nav button:where(:first-child) { color: var(--fg); }
       .nav .problem { margin: 0 1.6rem 1.4rem 0; font-size: 1.5rem; }
@@ -143,7 +144,7 @@
       ::-webkit-color-swatch-wrapper { padding: 0; }
       ::-webkit-color-swatch { border: none; border-radius: 0; }
       ::-moz-color-swatch { border: none; border-radius: 0; }
-      .menu button:is(:hover, :focus-visible), .menu .picked { color: var(--yellow); outline: none; }
+      .menu button:not(.invitation):is(:hover, :focus-visible), .menu .picked { color: var(--yellow); outline: none; }
       .menu :is(.key, .reset):hover, .menu .danger { color: var(--red); }
 
       @media (width > 600px) { .about, .close { display: none; } }

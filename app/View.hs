@@ -1,5 +1,5 @@
 -- | The page around the canvas: the HUD, the menu with its settings, and the touch buttons.
-module View (Put, Msg (..), shownPage, viewPage, showLive, previewId) where
+module View (Put, Msg (..), coverOf, viewPage, showLive, previewId) where
 
 import Data.Map qualified as Map
 import Data.Set qualified as Set
@@ -66,30 +66,48 @@ open page = Change (\m -> m{page})
 setOption :: (Options -> Options) -> Msg
 setOption f = Change (\m -> m{options = f m.options})
 
--- | The page of the menu that is open, without what is open on it, and whether a map has been
--- picked, so that there is a run to resume.
-shownPage :: Model -> Maybe (Page, Bool)
-shownPage m =
-  (,picked m) <$> case m.page of
-    page | m.playing || isJust m.making || page `elem` [Starting, Invited] -> Nothing
-    Maps _ -> Just (Maps Nothing)
-    Rebinding _ -> Just Controls
-    ConfirmReset page -> Just page
-    page -> Just page
+-- | What lies over the game while it isn't played.
+data Cover
+  = -- | The menu, open at a page, without what is open on it.
+    Menu Page
+  | -- | How many checkpoints there are of a map in the making, and how full the bar is, up to 1.
+    Loading MisoString Double
+  | -- | A click anywhere starts the map.
+    Invitation
+  deriving stock (Eq)
 
--- | Everything. The menu's pages stay, hidden, so that opening one is fast. This many of them are filled, and the one that shows.
-viewPage :: Put c -> (Maybe (Page, Bool), Int) -> View c () m Msg
-viewPage pane (shown, made) =
+coverOf :: Model -> Maybe Cover
+coverOf m
+  | m.playing = Nothing
+  | Just now <- m.making = Just (Loading (ms (length now.made + 1) <> (if endless now.plan then "" else " / " <> ms (now.plan.sections + 1))) m.loaded)
+  | otherwise = case m.page of
+      Starting -> Nothing
+      Invited -> Just Invitation
+      Maps _ -> Just (Menu (Maps Nothing))
+      Rebinding _ -> Just (Menu Controls)
+      ConfirmReset page -> Just (Menu page)
+      page -> Just (Menu page)
+
+-- | Everything. All covers are in one element, so that the background stays when one follows another. The menu's pages
+-- stay, hidden, so that opening one is fast. This many of them are filled, and the one that shows. With a map picked,
+-- there is a run to resume.
+viewPage :: Put c -> (Maybe Cover, Bool, Int) -> View c () m Msg
+viewPage pane (cover, hasRun, made) =
   box
     "game"
-    [ div_ [class_ (if any snd shown then "menu" else "menu rainy"), hidden_ (isNothing shown)] $
-        navigation pane shown
-          : [div_ [class_ "page", hidden_ (not shows)] [content | i <= made || shows] | (i, (page, content)) <- zip [1 :: Int ..] pages, let shows = fmap fst shown == Just page]
+    [ div_ [class_ ("menu" <> if cover == Just Invitation then " inviting" else if hasRun then "" else " rainy"), hidden_ (isNothing cover)] $
+        navigation pane shown hasRun
+          : [div_ [class_ "page", hidden_ (not shows)] [content | i <= made || shows] | (i, (page, content)) <- zip [1 :: Int ..] pages, let shows = shown == Just page]
+          ++ [box "loading" [line ("Making the map: " <> checkpoints <> " checkpoints"), loadingBar done, button "" cancel "Cancel"] | Just (Loading checkpoints done) <- [cover]]
+          ++ [button "invitation" (Play id) "Click to play" | cover == Just Invitation]
     , -- With a key, so that another scheme gets a new canvas with a new scene.
       pane "canvas" (schemeOf . (.options)) (\scheme -> div_ [] [div_ [id_ "view", Miso.key_ (show @MisoString scheme), Miso.onCreatedWith (NewCanvas scheme)] []])
     , pane "hud" hudOf hud
     ]
   where
+    shown = listToMaybe [page | Just (Menu page) <- [cover]]
+    cancel = Change (\m -> m{making = Nothing})
+    loadingBar done = div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> show done <> ")")]] []]
     pages =
       [ (Maps Nothing, mapSelection pane)
       , (Procedural, procedural pane)
@@ -99,14 +117,14 @@ viewPage pane (shown, made) =
       ]
 
 -- | The menu's buttons, beside each of its pages.
-navigation :: Put c -> Maybe (Page, Bool) -> View c () m Msg
-navigation pane shown =
-  box "nav" $
-    (if any snd shown then [button "" (Play id) "Resume", to (Maps Nothing) "Maps"] else [to (Maps Nothing) "Play"])
+navigation :: Put c -> Maybe Page -> Bool -> View c () m Msg
+navigation pane shown hasRun =
+  div_ [class_ "nav", hidden_ (isNothing shown)] $
+    (if hasRun then [button "" (Play id) "Resume", to (Maps Nothing) "Maps"] else [to (Maps Nothing) "Play"])
       ++ [to Procedural "Procedural", to Multiplayer "Multiplayer", to Controls "Controls", to Settings "Settings"]
       ++ [pane "problems" problems (div_ [] . map (box "problem" . pure . text))]
   where
-    to page = button (if fmap fst shown == Just page then "picked" else "") (open page)
+    to page = button (if shown == Just page then "picked" else "") (open page)
 
 -- | What the menu warns of.
 problems :: Model -> [MisoString]
@@ -153,10 +171,6 @@ data Hud = Hud
   -- ^ The others in the room, and where they are.
   , timing :: Maybe FrameStats
   , touch :: Bool
-  , invited :: Bool
-  -- ^ Whether a click anywhere starts the map.
-  , loading :: Maybe (MisoString, Double)
-  -- ^ How many checkpoints there are of a map in the making, and how full the bar is, up to 1.
   }
   deriving stock (Eq)
 
@@ -171,8 +185,6 @@ hudOf m =
     , friends = [name <> ": " <> place | (name, place, _) <- friendsOf m]
     , timing = m.frames <$ guard (m.playing && m.options.showFrames)
     , touch = m.playing && m.phone
-    , invited = m.page == Invited
-    , loading = (\now -> (ms (length now.made + 1) <> (if endless now.plan then "" else " / " <> ms (now.plan.sections + 1)), m.loaded)) <$> m.making
     }
   where
     p = m.me.now
@@ -221,13 +233,9 @@ hud h =
       ++ map notice h.notices
       ++ [box "ways" (map wayLine ways ++ maybe [] lastTry h.wrong ++ map (box "more" . pure . text) more) | Just (ways, more) <- [h.ways]]
       ++ [touchButtons | h.touch]
-      ++ [button "invitation" (Play id) "Click to play" | h.invited]
-      ++ [box "loading" [line ("Making the map: " <> made <> " checkpoints"), loadingBar done, button "" cancel "Cancel"] | Just (made, done) <- [h.loading]]
   where
     lastTry wrong = [box "wrong" [text ("Last try: " <> ms wrong)]]
     wayLine (way, chosen) = div_ [class_ (if chosen then "picked" else "")] [text way]
-    cancel = Change (\m -> m{making = Nothing})
-    loadingBar done = div_ [class_ "bar"] [div_ [CSS.style_ [CSS.transform ("scaleX(" <> show done <> ")")]] []]
     notice (class', content) = box class' [text content]
     (above, below) = h.score
 
