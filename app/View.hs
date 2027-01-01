@@ -253,7 +253,7 @@ procedural pane =
     []
     [ pane "infinite" (\m -> (m.bestScore, startMade m)) $ \(best, canStart) ->
         let start = (if canStart then Play else Change) (startInfinite . (\m -> m{lastScore = Nothing}))
-            about = "Random sections that get harder and never end. One reset ends the run."
+            about = "An easy course of slingshots that never ends. One reset ends the run."
          in div_ [] [row "Infinite mode" [button "" start "Play", span_ [] [text ("Best " <> ms best)]], line about]
     , pane "recipe" (.options.recipe) recipeRows
     , row "" [button "" (Change (\m -> make m.options.recipe [] m)) "Play"]

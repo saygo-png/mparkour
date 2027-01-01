@@ -21,7 +21,9 @@ tricksAt site = [Trick{opening, exit, bhops} | opening <- openings, exit <- exit
     openings = map From (plain : [crouchGa | has site CrouchGa] <> [reverseCrouchGa | has site ReverseCrouchGa]) <> regained
     regained = [Regained | has site BunnyHop, has site Slingshot, site.h > 0.5]
     exits = if null launches then [LetGo] else launches
-    launches = concat [[Forwards, Backwards] | has site Slingshot] <> [Downwards | has site SlingDown] <> [Upwards | has site SuperJump] <> [LetGo | has site CancelGa]
+    launches = slings <> [Downwards | has site SlingDown] <> [Upwards | has site SuperJump] <> [LetGo | has site CancelGa]
+    -- Turning around all the time would break the flow of infinite mode.
+    slings = [Forwards | has site Slingshot] <> [Backwards | has site Slingshot, not (endless site.recipe)]
 
 -- | A try for a section with a trick, if launches that are off by more than they may be fail there. With it come the
 -- steps of a look for easier ways: whether there is one.
