@@ -338,7 +338,7 @@ nextFrame t raws camera made m0 = case m0.planned of
 worked :: Double -> Model -> Model
 worked t m = case m.making of
   Just now | playable now -> (begin now m){page = Invited, lastScore = Nothing, lastFrame = Just t}
-  _more -> m{loaded = lerp m.loaded (maybe 0 portionOf m.making) 0.1}
+  _more -> m{lastFrame = Just t, loaded = lerp m.loaded (maybe 0 portionOf m.making) 0.1}
 
 -- | The game with what is made of a map by now, wherever it uses that map.
 grown :: Making -> Model -> Model

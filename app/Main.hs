@@ -328,7 +328,7 @@ play linked = do
       room = Room{link = fromMisoString link, copied = False, others = Map.empty} <$ secret
       devices = Devices{input, audio, sent, moved, jobs, made}
       startReading sink = mapM_ ($ sink) readings >> sink (Change (\m -> m{menuPages = 1}))
-      page = pagePart devices start "page" (\m -> (shownPage m, m.menuPages)) (viewPage (\name pick view -> name +> pagePart devices start name pick view))
+      page = pagePart devices start "page" (\m -> (coverOf m, picked m, m.menuPages)) (viewPage (\name pick view -> name +> pagePart devices start name pick view))
   void (forkIO (makeMaps devices))
   startAppWithContext
     (Map.insert "input" Miso.BUBBLE defaultEvents)

@@ -284,7 +284,7 @@ async function startMade(page, wait) {
   for (let i = 0; i < 200 && !(await making()) && !(await locked()); i++) await wait(100);
   if (!(await making())) return locked();
   for (let i = 0; i < 600 && (await page.locator(".loading").count()) > 0; i++) await wait(100);
-  if (await locked()) return false;
+  if ((await locked()) || (await page.evaluate(() => window.flashed))) return false;
   await page.click(".invitation");
   await wait(500);
   return true;
@@ -300,8 +300,12 @@ async function makeMap(page, checkpoints, wait) {
 
 /* Makes a procedural map, plays it and walks out of the checkpoint; true if the
 mouse is free until a click starts it, the clock only runs from then on, the way to the next checkpoint is there at once, and walking out only
-resets the player, on the same map. */
+resets the player, on the same map. The menu's background has to stay until that click. */
 async function proceduralMap(page) {
+  await page.evaluate(() => {
+    const menu = document.querySelector(".menu");
+    new MutationObserver(() => (window.flashed ||= menu.hidden)).observe(menu, { attributes: true });
+  });
   await makeMap(page, "4", (ms) => page.clock.runFor(ms));
   for (let i = 0; i < 100 && (await page.locator(".loading").count()) === 0; i++) await page.clock.runFor(20);
   if (!/Making the map: \d \/ 4/.test(await page.locator(".loading").textContent())) return false;

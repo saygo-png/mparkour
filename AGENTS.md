@@ -385,8 +385,9 @@ Still open:
   may need (slingshot, slingdown, superjump, cancel, crouch GA, reverse crouch GA, bhop). [USER] The same options and
   seed always make the same map. They are remembered.
 - The map is made once the player clicks Play. Until it is there, a loading screen shows how many of its checkpoints
-  are made, with a bar that moves smoothly. It stays until the map is drawn. The mouse stays free, and the work goes on
-  in the background. A Cancel button goes back to the options, and Escape does nothing. [USER] Then a click starts the run.
+  are made, with a bar that moves smoothly. It stays until the map is drawn. It keeps the menu's
+  background, without a flash in between. [USER] The mouse stays free, and the work goes on in the background. A Cancel
+  button goes back to the options, and Escape does nothing. [USER] Then a click starts the run.
 - It plays like any other map: a reset or a restart keeps it. [USER]
 - Difficulty is only about precise inputs, and about finding out how to get from one checkpoint to the next. It is
   never about how far something is. [USER]
