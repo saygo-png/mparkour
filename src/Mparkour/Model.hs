@@ -352,14 +352,14 @@ grown now m = m{course, making = newer <$> m.making, next = map newer m.next}
       | otherwise = m.course
 
 -- | The maps to make in the background, the most urgent first, and for how many ms to work on them at a time. While
--- the player runs, that is a bit less than half of each frame. In the menu, only a map that they wait for is made. The
--- others stay in the list, as what is made of them is forgotten without a job.
+-- the player doesn't wait for one, that is a bit less than half of each frame. In the menu, infinite courses are only made
+-- on the page that starts them. The others stay in the list, as what is made of them is forgotten without a job.
 jobs :: Model -> (Double, [Job])
-jobs m = (if m.playing then max 3 (min 7 (430 / m.fps.average)) else 20, awaited <> if length m.course.routes < furthest + 8 then course <> next else next <> course)
+jobs m = (if isJust m.making then 20 else max 3 (min 7 (430 / m.fps.average)), awaited <> if length m.course.routes < furthest + 8 then course <> next else next <> course)
   where
     awaited = [Job now.plan now.tries playable | Just now <- [m.making]]
     course = [Job recipe m.course.tries (\now -> resting || length now.made >= furthest + lead) | Made recipe <- [m.course.origin], endless recipe]
-    next = [Job now.plan now.tries (\made -> resting || playable made) | now <- m.next]
+    next = [Job now.plan now.tries (\made -> resting && m.page /= Procedural || playable made) | now <- m.next]
     resting = not (m.playing && isEndless m)
     -- The checkpoint of the player who is the furthest.
     !furthest = foldl' max m.me.now.checkpoint [g.body.now.checkpoint | Just r <- [m.room], g <- Map.elems r.others, isHere m g]

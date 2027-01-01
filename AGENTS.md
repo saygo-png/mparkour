@@ -369,10 +369,12 @@ Still open:
   remembered. [USER]
 - Any reset (death or the reset key) ends the run. The next one starts at once, on a new course. [USER] Players
   who reset faster than the game can make courses start on the same one again.
-- It is a procedural map (10.2) without an end, which the game makes while the player runs. [USER] Its difficulty goes
-  from 1 toward 10, two thirds of the way by the 16th section. It has the usual options.
-- While the player runs, the starts of the next five courses are made ahead, up to where the rest is in the fog. The menu
-  makes nothing ahead, so that it isn't slow. [USER] If Play comes before a start is there, a loading screen shows the work.
+- It is an easy mode to chill and fly around in smooth movement. Its sections only need slingshots [USER], never
+  backwards ones. Its difficulty goes from 1 toward 3, two thirds of the way by the 16th section.
+- It is a procedural map (10.2) without an end, which the game makes while the player runs. [USER]
+- While the player runs, the starts of the next five courses are made ahead, up to where the rest is in the fog. The
+  Procedural page does the same, a few milliseconds per frame, so that Play starts at once. Other pages of the menu
+  make nothing ahead, so that it isn't slow. [USER] If Play comes before a start is there, a loading screen shows the work.
 - A course is made up to 20 sections ahead of the players, so nothing appears in view. [USER] All that work fits in
   between the frames, a few milliseconds at a time.
 

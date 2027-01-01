@@ -875,6 +875,9 @@ proceduralTests =
                far a b = norm ((.cpCentre) b - a.cpCentre)
            assertBool "into the fog" (all (> fogFar) [far a b | start <- take 1 course, a <- take 1 start, b <- take 1 (reverse start)])
            assertBool "out of sight" (all (> outOfSight) [far a b | longer <- take 1 (filter ((> lead + 3) . length) course), (a, b) <- zip longer (drop lead longer)])
+       , testCase "infinite mode only needs slingshots" $
+           forM_ (take 20 (catMaybes (sectionsOf (endlessRecipe 2) []))) $ \(_, stage) ->
+             stage.trick @?= Trick{opening = From Mparkour.Ways.plain, exit = Forwards, bhops = False}
        , testGroup "a launch works for no longer than the menu says" . eachOf [10, 25] $ \n ->
            forM_ (sectionsFrom 3 n n) $ \(level, stage) ->
              assertBool (toString (describe stage.route.way)) (fromIntegral (length (launches level 0 stage)) * tickMs <= fst (marginsOf defaultRecipe n))
