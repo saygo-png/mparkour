@@ -964,9 +964,10 @@ advance tip time f was = Motion{lastEye = f.eye, ..}
 
 -- * Drawing
 
--- | Also draws one of the previews, if they show. There may be none yet.
-draw :: Scene3D -> Maybe [Preview] -> Frame -> IO ()
-draw s previews f = do
+-- | Also draws one of the previews, if they show. There may be none yet. Hidden ones are drawn once, so that they don't
+-- come back in the colours of the last scene.
+draw :: Scene3D -> Bool -> [Preview] -> Frame -> IO ()
+draw s previewsShow previews f = do
   old <- readIORef s.drawn
   window <- windowSize
   lens <- (window,f.options.fov,) <$> pixelRatio
@@ -975,13 +976,15 @@ draw s previews f = do
   place s.camera (Just still{at = f.eye, turn = f.view})
   nextDrop <- drawRain s.rainfall (f.picked && Just f.levelNumber /= ((.shown) <$> old.levelView)) f old.motion time old.nextDrop
   -- One step a frame, so that the menu stays smooth.
-  shown <- forM previews $ \ps -> turnPage s time ps old.album
+  let allDrawn = all (\p -> any (Set.member p.canvasId . (.drawnOnce)) old.album) previews
+  shown <- if previewsShow || not allDrawn then Just <$> turnPage s previews old.album else pure Nothing
   -- What playing needs, once all previews are there, so that a map starts fast.
   wandLoaded <- isReady . Obj =<< jsg "wand"
   when (wandLoaded && any ((/= "") . (.open)) old.album) $ void s.props
-  let now = old{lens, album = shown `mplus` old.album, nextDrop}
-  writeIORef s.drawn =<< if f.picked then drawLevel s f time now else pure now{motion = old.motion{time, lastEye = f.eye}}
   ready <- isReady s.scene
+  let marked a = if ready then a{drawnOnce = Set.insert a.open a.drawnOnce} else a
+      now = old{lens, album = (marked <$> shown) `mplus` old.album, nextDrop}
+  writeIORef s.drawn =<< if f.picked then drawLevel s f time now else pure now{motion = old.motion{time, lastEye = f.eye}}
   when ready $ do
     forM_ shown $ \a -> uncurry (renderTo s.renderer a.sheet) previewSize a.stage a.lookout =<< toJSVal a.open
     render s.renderer s.scene s.camera
@@ -1025,8 +1028,8 @@ setLens camera (w, h) fov = do
 
 -- * Previews
 
--- | A map's preview: the id of the page's canvas that shows it, and what is on it.
-data Preview = Preview {canvasId :: MisoString, sees :: Frame}
+-- | A map's preview: the id of the page's canvas that shows it, and what is on it at a time.
+data Preview = Preview {canvasId :: MisoString, sees :: Frame, seconds :: Double}
 
 -- | All previews are drawn in one scene, that shows one map at a time.
 data Album = Album
@@ -1040,12 +1043,14 @@ data Album = Album
   -- ^ The meshes of the maps' first sections, by the ids of their canvases.
   , open :: MisoString
   -- ^ The one that shows, if any.
+  , drawnOnce :: Set MisoString
+  -- ^ The canvases that show this scene.
   }
 
 -- | Readies the album for the preview after the one that was drawn last. Before that, in frames of their own, it makes the
 -- album and what is new in it.
-turnPage :: Scene3D -> Double -> [Preview] -> Maybe Album -> IO Album
-turnPage s time previews = \case
+turnPage :: Scene3D -> [Preview] -> Maybe Album -> IO Album
+turnPage s previews = \case
   Nothing -> makeAlbum s
   Just album -> do
     forM_ (Map.lookup album.open album.starts) (`place` Nothing)
@@ -1059,7 +1064,7 @@ turnPage s time previews = \case
         forM_ (listToMaybe ready) $ \(p, start) -> do
           place start (Just still)
           place album.lookout (Just still{at = p.sees.eye, turn = p.sees.view})
-          drawSky album.stars p.sees time
+          drawSky album.stars p.sees p.seconds
         pure album{open = maybe "" ((.canvasId) . fst) (listToMaybe ready)}
 
 makeAlbum :: Scene3D -> IO Album
@@ -1073,7 +1078,7 @@ makeAlbum s = do
   stars <- makeStars (s.colour Stars) 0.18
   add stage stars
   compile s.renderer stage lookout stage
-  pure Album{stage, lookout, sheet, stars, starts = Map.empty, open = ""}
+  pure Album{stage, lookout, sheet, stars, starts = Map.empty, open = "", drawnOnce = mempty}
 
 -- | The size of a preview's canvas.
 previewSize :: (Int, Int)

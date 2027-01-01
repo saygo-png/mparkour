@@ -38,6 +38,8 @@ data Model = Model
   , menuPages :: Int
   -- ^ How many of the menu's pages are filled, besides the open one. 0 until all levels are read, so that the menu is
   -- there fast. Then one more in each frame.
+  , previewClock :: Double
+  -- ^ The time of the maps' previews in ms. It stops while they are hidden: they show their last picture when they come back.
   , options :: Options
   , phone :: Bool
   , page :: Page
@@ -171,6 +173,7 @@ initialModel phone options seed bestScore =
       , fps = noFps
       , frames = noFrames
       , menuPages = 0
+      , previewClock = 0
       , options
       , phone
       , page = Maps Nothing
@@ -327,12 +330,25 @@ nextFrame t raws camera made m0 = case m0.planned of
   [] | isJust m0.making -> worked t (withMade (takeInput t raws m0))
   [] ->
     seekWays . moveGhosts frameMs . runTicks maxTicksPerFrame $
-      m1{lastFrame = Just t, menuPages, camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
+      m1{lastFrame = Just t, menuPages, previewClock, camera, fps = countFrame t m0.fps, frames = if m0.options.showFrames then recordFrame t m0.frames else noFrames}
   where
     menuPages = if m0.menuPages == 0 then 0 else min 5 (m0.menuPages + 1)
     withMade m = flipfoldl' grown m made
+    previewClock = if showsPreviews m0 then m0.previewClock + min 100 frameMs else m0.previewClock
     frameMs = maybe 0 (t -) m0.lastFrame
     m1 = withMade $ takeInput t raws m0{simClock = if m0.playing then m0.simClock + min 100 frameMs else m0.simClock}
+
+-- | Whether the menu is open, with all levels read.
+menuOpen :: Model -> Bool
+menuOpen m = not m.playing && m.menuPages > 0 && m.page `notElem` [Starting, Invited]
+
+-- | Whether the maps' previews show.
+showsPreviews :: Model -> Bool
+showsPreviews m = menuOpen m && isMaps m.page
+  where
+    isMaps = \case
+      Maps _ -> True
+      _other -> False
 
 -- | In the frame of this time, while the player waits for a procedural map. Once it can be played, a click starts it.
 worked :: Double -> Model -> Model
