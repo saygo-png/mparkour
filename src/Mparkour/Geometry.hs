@@ -159,11 +159,18 @@ segmentHitsPoly a b poly
         da = dot f.fNormal a - f.fOffset
         db = dot f.fNormal b - f.fOffset
 
--- | How high the polyhedron's top is above this x and z, and the way it faces there.
-topAt :: Double -> Double -> Poly -> Maybe (Double, Vec)
-topAt x z poly = do
-  guard (x >= poly.polyMin.x && x <= poly.polyMax.x && z >= poly.polyMin.z && z <= poly.polyMax.z)
-  let height f = (f.fOffset - f.fNormal.x * x - f.fNormal.z * z) / f.fNormal.y
-  top <- listToMaybe (sortWith fst [(height f, f.fNormal) | f <- poly.pFaces, f.fNormal.y > 1e-6])
-  -- The sides count too: a turned solid doesn't fill its bounds.
-  top <$ guard (and [dot f.fNormal (V3 x (fst top) z) <= f.fOffset | f <- poly.pFaces, f.fNormal.y <= 1e-6])
+-- | When something that moves in a straight line enters the polyhedron, from where it is at 0 and its speed, and the way
+-- the surface faces there.
+entry :: Vec -> Vec -> Poly -> Maybe (Double, Vec)
+entry at speed poly = go (-(1 / 0)) up (1 / 0) poly.pFaces
+  where
+    go !enters !facing !leaves = \case
+      [] -> (enters, facing) <$ guard (enters < leaves)
+      f : fs
+        | along < 0 -> if t > enters then go t f.fNormal leaves fs else go enters facing leaves fs
+        | along > 0 -> go enters facing (min leaves t) fs
+        | otherwise -> guard (room >= 0) *> go enters facing leaves fs
+        where
+          along = dot f.fNormal speed
+          room = f.fOffset - dot f.fNormal at
+          t = room / along
