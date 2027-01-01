@@ -505,16 +505,17 @@ Still open:
   calms down slowly by itself. It is a neutral light tone, never blue. Only a look, and meant to be calming. [USER]
 - Wand sway: the wand is heavy and held in a hand. It lags a little when the player speeds up, stops, lands or
   turns, and settles slowly without swinging.
-- Sounds, a serene soundscape. Playing feels almost like composing a song: it has to be musical, and all sounds
-  are parts of a bigger whole. [USER] GA, launches and bhops are notes of one choir, in the key of the glide, A
-  flat major. The song has a few chords that go round: while the GA bar fills, the notes of a chord that wants
-  to go on join in one by one, and the launch takes them to the next chord, longer and louder at full charge. A
-  bhop springs up to a note of the current chord. Without a launch, the notes die away and the song stays where
-  it is. The glide is a calm choir in the background [USER] that loops and pauses between glides. It is heard as
-  soon as jump is held in a fall [USER], and opens with every launch, so that a launch with jump held is one
-  sound [USER]. Further: footsteps while walking on the ground, as gentle as a god walking on clouds (very
-  quiet, soft breaths of air, without impact, bass or tone), checkpoint reached (a clink of a wine glass with a
-  soft echo that dies away fast), a choir when the course is finished, and a crow caw on orb pickup.
+- Sounds, a serene soundscape. Every sound is part of a bigger piece that the player composes live. [USER] GA,
+  launches, bhops, orbs, footsteps and deaths are notes of one choir, in the key of the glide, A flat major. The
+  song has a few chords that go round: while the GA bar fills, the notes of a chord that wants to go on join in
+  one by one, and the launch takes them to the next chord, longer and louder at full charge. Without a launch,
+  the notes die away and the song stays where it is. The other sounds play notes of the current chord: a bhop
+  springs up to one, an orb runs up three high ones, footsteps are the bass, and at a death the low notes sink
+  away. Footsteps are deep, smooth and very quiet [USER], with a soft breath of air and without impact. The
+  glide is a calm choir in the background [USER] that loops and pauses between glides. It is heard as soon as
+  jump is held in a fall [USER], and opens with every launch, so that a launch with jump held is one sound
+  [USER]. A checkpoint is the clink of a wine glass with a soft echo that dies away fast, on A flat, which all
+  the chords have. A choir sings when the course is finished.
 
 ---
 

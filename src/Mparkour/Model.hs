@@ -536,7 +536,7 @@ walk walked p
   where
     speed = norm (horizontal p.vel)
     walked' = walked + speed * tickDt
-    (stride, volume) = if p.crouched then (1.5, 0.015) else (2, 0.03)
+    (stride, volume) = if p.crouched then (1.5, 0.007) else (2, 0.014)
 
 -- | Whether holding jump changes the fall, which it does from the peak of a flight on.
 gliding :: PlayerState -> Bool
