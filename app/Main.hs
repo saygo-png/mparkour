@@ -269,21 +269,7 @@ main :: IO ()
 main = do
   installShaders
   params <- newJS "URLSearchParams" [jsg "location" ! ("search" :: MisoString)]
-  let param name = fromJSValUnchecked =<< call params "get" [name :: MisoString]
-  maybe (play =<< param "play") preview =<< param "preview"
-
--- | Only a picture of one of the maps, for links to the game: web/link-preview.mjs saves it.
-preview :: MisoString -> IO ()
-preview file = do
-  source <- maybe "" fst <$> fetchMap file
-  forM_ (parseMap source) $ \mapLevel -> do
-    let shown = overview 0 mapLevel
-    made <- Render.setup (colourOf (schemeOf shown.options)) =<< body
-    forM_ made $ \scene -> do
-      -- By then, everything has dissolved into the level.
-      threadDelay 2000000
-      url <- Render.picture scene shown
-      call_ body "append" [Miso.FFI.newImage url]
+  play =<< fromJSValUnchecked =<< call params "get" ["play" :: MisoString]
 
 -- | A map as a preview shows it after some seconds: past the start to the next checkpoint, from behind and above,
 -- from the side where nothing is in the way. If there is none, from the start itself. The camera sways around what

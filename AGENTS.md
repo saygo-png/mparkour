@@ -470,7 +470,8 @@ Still open:
   run's timer: it starts again when the timer does, and waits while a run is paused by a skip. It is optional. [USER]
   When the map or the rules have changed so much that it never finishes, the next completed run replaces it.
 - Logo: the favicons are made from `web/logo.svg` when the site is built. A link to the game on social media,
-  Discord above all, shows the preview of a map as a large picture. On Discord it also has a Play button, which opens the
+  Discord above all, shows a short clip of the game in a low strip, `web/link-preview.webp`: it is there to impress
+  people, so that they try the game. [USER] On Discord it also has a Play button, which opens the
   tutorial instead of the menu. [USER] The first click then starts it, as browsers only lock the pointer after one.
 - Look: a grid on the ground, all in the colours of one colorscheme. There is no lighting: floors, walls, the wand
   and its leaf each have one flat colour, and walls are darker than floors. The tops of slippery

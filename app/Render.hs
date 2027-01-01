@@ -1,7 +1,7 @@
 {-# LANGUAGE MultilineStrings #-}
 
 -- | Draws the level with three.js, from the polygons the physics collides with.
-module Render (Scene3D, Frame (..), Ghost (..), Preview (..), setup, close, draw, previewSize, picture) where
+module Render (Scene3D, Frame (..), Ghost (..), Preview (..), setup, close, draw, previewSize) where
 
 import Data.Map qualified as Map
 import Data.Set qualified as Set
@@ -1014,14 +1014,6 @@ drawLevel s f time old = do
         mapM (makeGhost s p time) f.others
   ghosts <- zipWithM (drawGhost s p.tip time f.eye) known f.others
   pure old{levelView = Just lv, wayView, ghosts, motion}
-
--- | Draws the first frame, without the wand, as the data URL of a JPEG, because not every site shows WebP.
-picture :: Scene3D -> Frame -> IO MisoString
-picture s f = do
-  p <- s.props
-  call_ p.held.stick "clear" ()
-  draw s Nothing f
-  fromJSValUnchecked =<< call (s.renderer ! "domElement") "toDataURL" ("image/jpeg" :: MisoString, 0.9 :: Double)
 
 -- | For a picture this large, with a FOV.
 setLens :: Object -> (Int, Int) -> Double -> IO ()

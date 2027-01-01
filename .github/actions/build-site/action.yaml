@@ -23,7 +23,7 @@ runs:
         hackage-key: ${{ inputs.hackage-key }}
 
     # What the steps after the build need, fetched in the background while
-    # the game builds: the Node and Chromium of the link preview and the end-to-end test (~10 s from
+    # the game builds: the Node and Chromium of the end-to-end test (~10 s from
     # cache.nixos.org) and, for a pull request, the single-file packer (~20 s,
     # mostly a native GHC to compile it). Not kept in the cache.
     - name: Fetch what tests and packs the site
@@ -43,9 +43,6 @@ runs:
 
     # Plays the site in headless Chromium (test/e2e/play.mjs) before it is
     # deployed: from clicking Play through a scripted run of the course.
-    - name: End-to-end test, and the picture for links
+    - name: End-to-end test
       shell: nix develop .#e2e --command bash --noprofile --norc -eo pipefail {0}
-      run: |
-        node web/link-preview.mjs publish &
-        node test/e2e/play.mjs publish
-        wait $!
+      run: node test/e2e/play.mjs publish
