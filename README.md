@@ -44,19 +44,18 @@ The code is under the [GPL 3](LICENSE.txt). The sounds, the font and what else i
 - [Google Sans](https://github.com/googlefonts/googlesans) by The Google Sans Project Authors
   ([OFL 1.1](web/fonts/OFL.txt)), the font: `web/fonts/google-sans.woff2`. Changed: only the
   characters and weights the game needs.
-- [Crow Caw](https://opengameart.org/content/crow-caw) by zeroisnotnull
-  (CC0), the orb pickup sound: `web/sounds/crow_caw.wav`.
 - [Lun.wav](https://freesound.org/people/HuntersCrossbow/sounds/156058/) by
   HuntersCrossbow ([CC BY-NC 3.0](https://creativecommons.org/licenses/by-nc/3.0/),
   so not for commercial use), the sound of finishing the course:
   `web/sounds/lun.mp3`. Changed: converted to MP3.
 - [Symphonic Choir Arpeggio - I - Variation II](https://freesound.org/people/GregorQuendel/sounds/685055/)
   by GregorQuendel ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/),
-  so not for commercial use), the notes of GA, launches and bhops: `web/sounds/choir.mp3`.
+  so not for commercial use), the notes of the song that playing
+  makes: `web/sounds/choir.mp3`.
   Changed: single notes are taken out, lowered, and made to last.
 - [Wine glass clink deeper.wav](https://freesound.org/people/lmr9/sounds/178178/)
   by lmr9 (CC0), the checkpoint sound: `web/sounds/checkpoint.wav`. Changed: louder,
-  a semitone lower, it dies away faster, and it has an echo.
+  lower, its loudest overtone is moved to an A flat, it dies away faster, and it has an echo.
 - [144BPM_Frigid_Loops_Blacksmith52_choir](https://freesound.org/people/Blacksmith52/sounds/852135/)
   by Blacksmith52 (CC0), the glide sound: `web/sounds/glide.mp3`. Changed: the end
   blends into the start, so that it loops cleanly, and converted to MP3.

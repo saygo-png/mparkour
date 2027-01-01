@@ -95,7 +95,7 @@ data Chord = Chord
   { rising :: [Double]
   -- ^ What GA stacks up on the way here. It wants to go on, and each note is near one of 'home'.
   , home :: [Double]
-  -- ^ The launch.
+  -- ^ The launch, from the bass up.
   , bounce :: Double
   -- ^ The bhop.
   }
@@ -124,18 +124,12 @@ sing s t note loudness rise dying = withSample s "choir.mp3" $ \buf -> do
   (source, volume) <- loopSource s buf start sungLength
   setParam source "playbackRate" (semitones (note - sung))
   call_ source "start" (t, start)
-  call_ volume "setValueAtTime" (0 :: Double, t)
-  call_ volume "linearRampToValueAtTime" (loudness, t + rise)
-  case dying of
-    Just seconds -> do
-      call_ volume "setTargetAtTime" (0 :: Double, t + rise, seconds)
-      call_ source "stop" [t + rise + 9 * seconds]
-    -- Scheduled now, so that nothing can leave it droning: not an endless
-    -- GA, and not a game that stopped updating.
-    Nothing -> do
-      call_ volume "setValueAtTime" (loudness, t + longest - 1)
-      call_ volume "linearRampToValueAtTime" (0 :: Double, t + longest)
-      call_ source "stop" [t + longest]
+  fade volume t loudness (rise / 3)
+  -- The end is planned now, so that nothing can leave it droning: not an endless
+  -- GA, and not a game that stopped updating.
+  let (end, seconds) = maybe (longest, 0.2) (rise,) dying
+  fade volume (t + end) 0 seconds
+  call_ source "stop" [t + end + 9 * seconds]
   pure Voice{volume, source}
   where
     -- The file has E flat 3, B flat 3, F 4 and C 5, each like 'glideLoopStart'.
@@ -143,13 +137,21 @@ sing s t note loudness rise dying = withSample s "choir.mp3" $ \buf -> do
     sung = 51 + 7 * fromIntegral nearest
     start = 0.1 + (sungLength + 0.2) * fromIntegral nearest
     sungLength = 1.6
-    longest = 5
+    longest = 4
+
+-- | Slides a note's pitch, in semitones from its own, in some seconds.
+bend :: Double -> Double -> Double -> Double -> Voice -> IO ()
+bend t from to seconds voice = do
+  rate <- voice.source ! "playbackRate"
+  pitch <- prop rate "value"
+  call_ rate "setValueAtTime" (pitch * semitones from, t)
+  call_ rate "exponentialRampToValueAtTime" (pitch * semitones to, t + seconds)
 
 -- | Lets a note die away with a time constant.
 letGo :: Double -> Double -> Voice -> IO ()
 letGo t seconds Voice{volume, source} = do
-  hold volume t
-  call_ volume "setTargetAtTime" (0 :: Double, t, seconds)
+  call_ volume "cancelScheduledValues" [t]
+  fade volume t 0 seconds
   call_ source "stop" [t + 9 * seconds]
 
 -- | How many times as fast a sound plays to be some semitones higher.
@@ -161,10 +163,13 @@ semitones n = 2 ** (n / 12)
 play :: Audio -> Sound -> IO ()
 play audio sound = with audio $ \s -> case sound of
   Footstep volume -> do
-    -- A random step at a random pitch, so that walking doesn't sound like a loop.
+    -- A random step, so that walking doesn't sound like a loop.
     i <- randomRIO (0, 7 :: Int)
-    rate <- randomRIO (0.9, 1.1)
-    playSample s "footsteps.wav" volume rate (0 :: Double, 0.8 * fromIntegral i :: Double, 0.8 :: Double)
+    playSample s "footsteps.wav" volume 1 (0 :: Double, 0.8 * fromIntegral i :: Double, 0.8 :: Double)
+    -- With a low note of the chord: walking is the bass.
+    t <- soon s
+    chord :| _ <- readIORef s.song
+    forM_ (chord.home !!? (i `mod` 2)) $ \note -> sing s t (note - 12) (14 * volume) 0.05 (Just 0.09)
   Launch charge -> do
     t <- soon s
     mapM_ (mapM_ (letGo t 0.07) . (.voices)) =<< readIORef s.flight
@@ -179,17 +184,22 @@ play audio sound = with audio $ \s -> case sound of
     t <- soon s
     chord :| _ <- readIORef s.song
     -- It springs up to its note.
-    voice <- sing s t chord.bounce 0.65 0.015 (Just 0.1)
-    forM_ voice $ \v -> do
-      rate <- v.source ! "playbackRate"
-      pitch <- prop rate "value"
-      call_ rate "setValueAtTime" (pitch * semitones (-5), t)
-      call_ rate "exponentialRampToValueAtTime" (pitch :: Double, t + 0.07)
-  OrbPickup -> whole s "crow_caw.wav" 0.8
+    mapM_ (bend t (-5) 0 0.07) =<< sing s t chord.bounce 0.65 0.015 (Just 0.1)
+  OrbPickup -> do
+    t <- soon s
+    now :| later <- readIORef s.song
+    flying <- isJust <$> readIORef s.flight
+    -- The high notes of what is sounding, an octave up, one after another.
+    let notes = drop 1 (if flying then drop 1 (maybe [] (.rising) (listToMaybe later)) else now.home)
+    forM_ (zip [t, t + 0.07 ..] notes) $ \(at, note) -> sing s at (note + 12) 0.2 0.015 (Just 0.16)
   CheckpointReached -> whole s "checkpoint.wav" 0.5
   -- From A major.
   CourseFinished -> playSample s "lun.mp3" 0.4 (semitones (-0.7)) ()
-  Death -> deathTone s
+  -- The chord's low notes sink away.
+  Death -> do
+    t <- soon s
+    chord :| _ <- readIORef s.song
+    forM_ (take 2 chord.home) $ \note -> mapM_ (bend t 0 (-12) 0.5) =<< sing s t note 0.35 0.02 (Just 0.15)
   where
     whole s file volume = playSample s file volume 1 ()
     playSample s file volume rate args = void . withSample s file $ \buf -> do
@@ -237,7 +247,7 @@ setGlide audio held = with audio go
           writeIORef s.glide Gliding{volume, source, began = t - at, silentAt = Nothing}
         g@Gliding{volume, source, began, silentAt} -> case silentAt of
           Nothing -> unless gliding $ do
-            fade volume t 0 fadeOut
+            fade volume t 0 0.12
             writeIORef s.glide g{silentAt = Just (t + fadeOut)}
           Just end
             | t >= end -> do
@@ -247,8 +257,9 @@ setGlide audio held = with audio go
                 fadeIn volume t
                 writeIORef s.glide g{silentAt = Nothing}
             | otherwise -> pass
-    fadeIn volume t = fade volume t 0.45 0.15
-    fadeOut = 0.6
+    fadeIn volume t = fade volume t 0.45 0.05
+    -- When nothing is left to hear.
+    fadeOut = 0.9
 
 -- | The part of glide.mp3 that repeats, in seconds. The file goes on for 0.1 s of
 -- the loop on both sides, so that decoding and resampling, which blur a file's
@@ -256,21 +267,6 @@ setGlide audio held = with audio go
 glideLoopStart, glideLoopLength :: Double
 glideLoopStart = 0.1
 glideLoopLength = 271950 / 44100
-
--- | A sliding tone with a quick attack that then dies away.
-deathTone :: Synth -> IO ()
-deathTone s = do
-  t <- soon s
-  tone <- call s.ctx "createOscillator" ()
-  setField tone "type" ("sawtooth" :: MisoString)
-  frequency <- tone ! "frequency"
-  call_ frequency "setValueAtTime" (300 :: Double, t)
-  call_ frequency "exponentialRampToValueAtTime" (60 :: Double, t + 0.35)
-  volume <- throughGain s tone 0
-  fade volume t 0.12 0.005
-  call_ volume "exponentialRampToValueAtTime" (0.0001 :: Double, t + 0.355)
-  call_ tone "start" [t]
-  call_ tone "stop" [t + 0.4]
 
 -- * Nodes
 
@@ -315,20 +311,12 @@ setParam node name v = do
   p <- node ! name
   setField p "value" v
 
--- | Moves a volume from what it is now to another, in some seconds.
+-- | Takes a volume to another with a time constant, from whatever it is by then, so that it
+-- never jumps, which would click.
 fade :: JSVal -> Double -> Double -> Double -> IO ()
-fade volume t to seconds = do
-  hold volume t
-  call_ volume "linearRampToValueAtTime" (to, t + seconds)
+fade volume t to seconds = call_ volume "setTargetAtTime" (to, t, seconds)
 
 -- | The time to plan changes of a sound for: a change planned for a time that has passed by
 -- the time it is heard would click.
 soon :: Synth -> IO Double
 soon s = (+ 0.01) <$> currentTime s.ctx
-
--- | Keeps a volume at what it is now, whatever was planned for it.
-hold :: JSVal -> Double -> IO ()
-hold volume t = do
-  current <- prop volume "value"
-  call_ volume "cancelScheduledValues" [t]
-  call_ volume "setValueAtTime" (current :: Double, t)
