@@ -459,8 +459,8 @@ Still open:
 - Settings: the FOV (in degrees across a 16:9 window as in Overwatch, 103 by default [USER]), volume, frame timing,
   rain (on by default), racing the best run (on by default) and the colorscheme.
 - Maps: the menu opens on the map selection [USER], a grid that has room for many maps. Each
-  shows a live preview of its start, over which the camera sways slowly, with a thin square border a little stronger than the
-  grid's lines [USER], its title, difficulty and whether it has been completed. Clicking
+  shows a live preview of its start, over which the camera sways slowly (and stops while the preview is hidden), with a
+  thin square border a little stronger than the grid's lines [USER], its title, difficulty and whether it has been completed. Clicking
   a map plays it. The tutorial is always the first one, then the easiest. [USER] Beside the maps are the
   description, the best time and a small graph of the times of the latest completed runs of one of them, which
   its Details button picks. Hovering over a run in the graph shows its time and date. [USER]

@@ -190,11 +190,10 @@ draw devices w = do
   Sound.setGa devices.audio (if m.playing then chargeOf . (.gaTime) <$> m.me.now.ga else Nothing)
   Sound.setGlide devices.audio (m.playing && gliding m.me.now)
   start <- Miso.FFI.now
-  let previews = case m.page of
-        Maps _ | not m.playing, m.menuPages > 0 -> Just (map previewOf (mapsInOrder (Map.elems m.maps)))
-        _notShown -> Nothing
-      previewOf g = Render.Preview{canvasId = previewId g.file, sees = overview (start / 1000) g.mapLevel}
-  forM_ w.scene $ \scene -> Render.draw scene previews (frame m)
+  let previews = [previewOf g | menuOpen m, g <- mapsInOrder (Map.elems m.maps)]
+      previewOf g = Render.Preview{canvasId = previewId g.file, sees = overview seconds g.mapLevel, seconds}
+      seconds = m.previewClock / 1000
+  forM_ w.scene $ \scene -> Render.draw scene (showsPreviews m) previews (frame m)
   end <- Miso.FFI.now
   showLive m
   Net.tell devices.sent m
