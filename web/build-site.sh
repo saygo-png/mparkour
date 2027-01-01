@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts the site together in OUT: index.html, the game's wasm with its JS half,
 # the maps, and the JS libraries the page loads. Used by nix/site.nix and by CI
-# (.github/workflows/deploy.yaml). web/link-preview.mjs then adds link-preview.jpg.
+# (.github/workflows/deploy.yaml).
 #
 # Usage: web/build-site.sh GAME.wasm OUT
 # Needs wasm32-wasi-ghc, wasm-opt and esbuild on PATH, THREE, TRYSTERO and
@@ -13,7 +13,7 @@ out=$2
 
 mkdir -p "$out/vendor/three/addons/loaders" "$out/vendor/three/addons/utils" "$out/vendor/browser_wasi_shim"
 cp "$(dirname "$0")/index.html" "$out/index.html"
-cp "$ICONS"/* "$out"
+cp "$ICONS"/* "$(dirname "$0")/link-preview.webp" "$out"
 # Sounds and the font (credited in README.md).
 # Writable, also from the read-only Nix store: list.json is added to it.
 cp -r --no-preserve=mode "$(dirname "$0")/sounds" "$out/sounds"

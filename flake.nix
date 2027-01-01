@@ -211,9 +211,8 @@
         ];
       };
 
-      # Node and Playwright with its Chromium, for the picture of links and the
-      # end-to-end test: `node web/link-preview.mjs SITE_DIR`, `node test/e2e/play.mjs
-      # SITE_DIR`. CI runs both on the site it deploys.
+      # Node and Playwright with its Chromium, for the end-to-end test:
+      # `node test/e2e/play.mjs SITE_DIR`. CI runs it on the site it deploys.
       e2e = pkgs.mkShellNoCC ({packages = [pkgs.nodejs_latest];} // import ./nix/playwright.nix pkgs);
 
       # Only the wasm toolchain and what packs the site, for building it with

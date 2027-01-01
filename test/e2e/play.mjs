@@ -138,7 +138,7 @@ async function pauseClock(page) {
 }
 
 /* WebGL draws nothing: in software that would keep all cores busy, which the rest of the test needs.
-web/link-preview.mjs has the game draw. Runs in the page. */
+Runs in the page. */
 function drawNothing() {
   for (const draw of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) WebGL2RenderingContext.prototype[draw] = () => {};
 }
