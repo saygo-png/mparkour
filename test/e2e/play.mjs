@@ -286,8 +286,11 @@ async function startMade(page, wait) {
   for (let i = 0; i < 600 && (await page.locator(".loading").count()) > 0; i++) await wait(100);
   if ((await locked()) || (await page.evaluate(() => window.flashed))) return false;
   await page.click(".invitation");
-  await wait(500);
-  return true;
+  // The browser can take a while to lock the pointer, and the game ignores its keys until then.
+  const time = () => page.locator("#time").textContent();
+  const before = await time();
+  for (let i = 0; i < 200 && (await time()) === before; i++) await wait(100);
+  return (await time()) !== before;
 }
 
 /* Has the game make a procedural map. */
