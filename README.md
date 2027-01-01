@@ -59,7 +59,7 @@ The code is under the [GPL 3](LICENSE.txt). The sounds, the font and what else i
   of them an octave or two up or down. The bhop sound is a single note.
 - [Wine glass clink deeper.wav](https://freesound.org/people/lmr9/sounds/178178/)
   by lmr9 (CC0), the checkpoint sound: `web/sounds/checkpoint.wav`. Changed: louder,
-  and it dies away faster.
+  a semitone lower, it dies away faster, and it has an echo.
 - [144BPM_Frigid_Loops_Blacksmith52_choir](https://freesound.org/people/Blacksmith52/sounds/852135/)
   by Blacksmith52 (CC0), the glide sound: `web/sounds/glide.mp3`. Changed: the end
   blends into the start, so that it loops cleanly, and converted to MP3.

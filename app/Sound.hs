@@ -97,7 +97,7 @@ play audio sound = with audio $ \s -> case sound of
     if charge >= 1 then whole s "launch_full.wav" 0.55 else whole s "launch.wav" (0.35 + 0.35 * charge)
   Bhop -> whole s "bhop.wav" 0.6
   OrbPickup -> whole s "crow_caw.wav" 0.8
-  CheckpointReached -> whole s "checkpoint.wav" 0.6
+  CheckpointReached -> whole s "checkpoint.wav" 0.5
   CourseFinished -> whole s "lun.mp3" 0.4
   Death -> deathTone s
   where
