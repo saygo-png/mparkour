@@ -115,7 +115,7 @@ foggy colour = do
 
 makeProps :: JSVal -> Object -> Object -> (Role -> Colour) -> IO Props
 makeProps renderer scene camera colour = do
-  sky <- makeStars (colour Fg) 0.38
+  sky <- makeStars (colour Stars) 0.38
   (newHeld, tip) <- makeWand colour
   held <- newHeld scene
   halo <- glowSprite (colour Yellow)
@@ -1069,7 +1069,7 @@ makeAlbum s = do
   Obj sheet <- new "WebGLRenderTarget" (fst previewSize, snd previewSize, colours)
   -- So that three.js draws the same colours as on the screen, with the same shaders.
   setField sheet "isXRRenderTarget" True
-  stars <- makeStars (s.colour Fg) 0.18
+  stars <- makeStars (s.colour Stars) 0.18
   add stage stars
   compile s.renderer stage lookout stage
   pure Album{stage, lookout, sheet, stars, starts = Map.empty, open = ""}
