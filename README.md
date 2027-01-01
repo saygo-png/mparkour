@@ -52,11 +52,8 @@ The code is under the [GPL 3](LICENSE.txt). The sounds, the font and what else i
   `web/sounds/lun.mp3`. Changed: converted to MP3.
 - [Symphonic Choir Arpeggio - I - Variation II](https://freesound.org/people/GregorQuendel/sounds/685055/)
   by GregorQuendel ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/),
-  so not for commercial use), the GA, launch and bhop sounds:
-  `web/sounds/ga.wav`, `web/sounds/launch.wav`, `web/sounds/launch_full.wav`
-  and `web/sounds/bhop.wav`. Changed: the opening is
-  evened out into a smooth swell, and short pieces are overlapped into chords, some
-  of them an octave or two up or down. The bhop sound is a single note.
+  so not for commercial use), the notes of GA, launches and bhops: `web/sounds/choir.mp3`.
+  Changed: single notes are taken out, lowered, and made to last.
 - [Wine glass clink deeper.wav](https://freesound.org/people/lmr9/sounds/178178/)
   by lmr9 (CC0), the checkpoint sound: `web/sounds/checkpoint.wav`. Changed: louder,
   a semitone lower, it dies away faster, and it has an echo.
