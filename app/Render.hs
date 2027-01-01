@@ -496,19 +496,15 @@ drawSky sky f time = do
 -- with where and when it will hit a surface.
 data Rain = Rain
   { drops :: Object
-  , hits :: JSVal
-  -- ^ Where each drop hits, and when, in seconds.
-  , surfaces :: JSVal
-  -- ^ The way the surface faces there, and a random number from 0 to 1.
-  , clock :: Object
-  -- ^ The shader's time.
+  , buffer :: JSVal
+  -- ^ The numbers of each.
   }
 
 -- | How many drops there are at a time, and how many start to fall in a second. Each
 -- takes the place of the oldest.
 dropCount, dropsPerSecond :: Int
-dropCount = 3200
-dropsPerSecond = 800
+dropCount = 1800
+dropsPerSecond = 600
 
 -- | In m/s, and in metres from the player.
 dropSpeed, rainReach :: Double
@@ -521,13 +517,14 @@ makeRain colour = do
   -- Triangles around a circle of radius 1, each with its number as z: the falling drop,
   -- its ripple, and the droplets that jump up.
   setAttribute geo "position" 3 (concat [[x, y, part] | part <- [0 .. 5], (x, y) <- [(-sqrt 3, -1), (sqrt 3, -1), (0, 2)]])
-  let perDrop name = do
-        Obj attribute <- new "InstancedBufferAttribute" . (,4 :: Int) =<< floats (replicate (4 * dropCount) (-1000)) -- Long gone.
-        attribute <$ call_ geo "setAttribute" (name :: MisoString, attribute)
-  hits <- perDrop "hit"
-  surfaces <- perDrop "surface"
-  clock <- new "Uniform" [0 :: Double]
-  uniforms <- object ["time" := clock]
+  Obj buffer <- new "InstancedInterleavedBuffer" . (,dropSize) =<< floats (replicate (dropSize * dropCount) (-1000)) -- Long gone.
+  forM_ [("hit", 4, 0), ("surface", 3, 4), ("wind", 2, 7)] $ \(name, size, from) -> do
+    Obj attribute <- new "InterleavedBufferAttribute" (buffer, size :: Int, from :: Int)
+    call_ geo "setAttribute" (name :: MisoString, attribute)
+  Obj time <- new "Uniform" [0 :: Double]
+  Obj amount <- new "Uniform" [0 :: Double]
+  Obj eyeSpeed <- new "Uniform" [[0, 0, 0] :: [Double]]
+  uniforms <- object ["time" := time, "amount" := amount, "eyeSpeed" := eyeSpeed]
   defines <- object ["COLOUR" := glslColour colour, "SPEED" := show @MisoString dropSpeed]
   drops <-
     newMesh geo
@@ -543,14 +540,21 @@ makeRain colour = do
         ]
   setField drops "frustumCulled" False
   setOrder drops 1 -- Over the checkpoints' circles.
-  pure Rain{drops, hits, surfaces, clock}
+  pure Rain{..}
+
+-- | How hard it rains, from 0 to 1, at a time. It swells and calms down about every 50 s, never twice the same.
+swell :: Double -> Double
+swell time = 0.5 - 0.3 * cos (0.13 * time) - 0.2 * cos (0.049 * time)
 
 rainVertex :: MisoString
 rainVertex =
   """
   uniform float time;
+  uniform float amount;
+  uniform vec3 eyeSpeed;
   attribute vec4 hit;
-  attribute vec4 surface;
+  attribute vec3 surface;
+  attribute vec2 wind;
   varying vec2 vAt;
   varying float vDensity;
   flat varying int vPart;
@@ -560,50 +564,53 @@ rainVertex =
     vPart = int( position.z );
     vAt = position.xy;
     float since = time - hit.w;
-    float height = - since * SPEED;
-    vec3 middle = hit.xyz + vec3( 0.0, max( height, 0.0 ), 0.0 );
+    float random = fract( dot( hit.xz, vec2( 37.7, 91.3 ) ) );
+    vec3 middle = hit.xyz;
+    vec3 speed = vec3( wind.x, - SPEED, wind.y );
+    // A falling drop is the streak that an eye sees in this many seconds: with the eye's own speed in it, it leans
+    // and grows as the player flies through the rain.
+    const float seen = 0.07;
+    float seenAgo = 0.0;
+    if ( vPart == 0 ) {
+      // It goes into the surface from its lower end on.
+      seenAgo = max( 0.5 * ( position.y + 1.0 ) * seen, since );
+      middle += speed * ( since - seenAgo ) + eyeSpeed * seenAgo;
+    }
     vec3 toEye = cameraPosition - middle;
     float away = length( toEye );
     // What is thinner than a pixel is drawn a pixel wide, but fainter.
     float pixel = away / ( projectionMatrix[ 1 ][ 1 ] * 540.0 );
-    vec3 across = normalize( cross( surface.xyz, vec3( 0.0, 0.0, 1.0 ) ) );
-    vec3 along = cross( surface.xyz, across );
+    vec3 across = normalize( cross( surface, abs( surface.z ) < 0.9 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 1.0, 0.0, 0.0 ) ) );
+    vec3 along = cross( surface, across );
     vec3 right = normalize( vec3( toEye.z, 0.0, - toEye.x ) + vec3( 1e-6, 0.0, 0.0 ) ); // Of the eye.
     vec3 at;
 
     if ( vPart == 0 ) {
-      // It goes into the surface from its lower end on.
-      float bottom = max( height, 0.0 );
-      float top = height + 0.65;
-      vDensity = top > 0.0 ? 0.7 : 0.0;
-      at = hit.xyz + vec3( 0.0, position.y < 0.0 ? bottom : top, 0.0 );
-      float width = max( 0.008, pixel );
-      vDensity *= 0.008 / width;
-      at += position.x * width * right;
+      float size = 0.004 + 0.008 * fract( 17.0 * random );
+      float width = clamp( size, pixel, 2.5 * pixel ); // A fine line also when it is close.
+      vDensity = since < seen ? 0.5 * min( size / width, 1.0 ) : 0.0;
+      at = middle + position.x * width * normalize( cross( speed - eyeSpeed, toEye ) + vec3( 1e-6, 0.0, 0.0 ) );
     } else if ( vPart == 1 ) {
       float age = since / 0.9;
       float left = 0.9 * ( 1.0 - age ) * ( 1.0 - age );
-      float radius = 0.14 + 0.16 * surface.w;
-      vDensity = age > 0.0 && age < 1.0 ? left : 0.0;
+      float radius = 0.14 + 0.16 * random;
+      vDensity = age > 0.0 && age < 1.0 && surface.y > 0.5 ? left : 0.0; // None on walls.
       radius *= sqrt( max( age, 0.0 ) );
-      at = hit.xyz + 0.045 * surface.xyz + radius * ( position.x * across + position.y * along );
+      at = hit.xyz + 0.045 * surface + radius * ( position.x * across + position.y * along );
     } else {
-      // Thrown up and outward, and falling back.
-      float angle = 1.5708 * ( position.z + 0.6 * sin( 40.0 * surface.w + 9.0 * position.z ) );
-      float up = 0.9 + 0.6 * fract( 7.0 * surface.w + 0.37 * position.z );
-      float jump = up * since - 3.0 * since * since;
-      vDensity = since > 0.0 && jump > 0.0 ? 0.8 : 0.0;
-      at = hit.xyz + 0.5 * since * ( cos( angle ) * across + sin( angle ) * along ) + jump * surface.xyz;
+      // Thrown off the surface and outward, and falling back.
+      float angle = 1.5708 * ( position.z + 0.6 * sin( 40.0 * random + 9.0 * position.z ) );
+      float up = 0.9 + 0.6 * fract( 7.0 * random + 0.37 * position.z );
+      vec3 jump = since * ( 0.5 * ( cos( angle ) * across + sin( angle ) * along ) + up * surface ) - vec3( 0.0, 3.0 * since * since, 0.0 );
+      vDensity = since > 0.0 && since < 0.5 && dot( jump, surface ) > 0.0 ? 0.8 : 0.0;
+      at = hit.xyz + jump;
       float size = max( 0.011, pixel );
       vDensity *= 0.011 * 0.011 / ( size * size );
       at += size * ( position.x * right + position.y * normalize( cross( toEye, right ) ) );
     }
-    // It swells and calms down about every 50 s, never twice the same: from a light
-    // rain, with a sixth of the drops, to all of them.
-    float amount = 0.5 - 0.3 * cos( 0.13 * time ) - 0.2 * cos( 0.049 * time );
-    vDensity *= smoothstep( 0.0, 0.1, 0.15 + 0.95 * amount - fract( 61.0 * surface.w ) );
+    vDensity *= smoothstep( 0.0, 0.1, amount - fract( 61.0 * random ) );
     // Gone before the fog starts, and not right in the player's face.
-    vDensity *= smoothstep( 0.5, 3.0, away ) * ( 1.0 - smoothstep( 12.0, 25.0, away ) );
+    vDensity *= smoothstep( 0.5, 4.0, away ) * ( 1.0 - smoothstep( 12.0, 25.0, away ) );
     gl_Position = vDensity > 0.0 ? projectionMatrix * viewMatrix * vec4( at, 1.0 ) : vec4( 2.0, 2.0, 2.0, 1.0 );
   }
   """
@@ -628,7 +635,7 @@ rainFragment =
 
   void main() {
     float from = length( vAt );
-    float share = vPart == 0 ? max( 0.5 - 0.5 * vAt.y, 0.0 ) * max( 1.0 - vAt.x * vAt.x, 0.0 )
+    float share = vPart == 0 ? smoothstep( -1.0, -0.8, vAt.y ) * max( 0.5 - 0.5 * vAt.y, 0.0 ) * max( 1.0 - vAt.x * vAt.x, 0.0 )
       : vPart == 1 ? ripple( from )
       : 1.0 - smoothstep( 0.5, 1.0, from );
     gl_FragColor = vec4( COLOUR, share * vDensity );
@@ -642,14 +649,10 @@ rainFragment =
 drawRain :: Rain -> Bool -> Frame -> Motion -> Double -> Maybe Int -> IO (Maybe Int)
 drawRain r newLevel f was time next = do
   place r.drops (still <$ guard f.options.rain)
-  setField r.clock "value" time
+  setRain r.drops time (0.15 + 0.95 * swell time) was.eyeSpeed
   if f.options.rain then Just end <$ mapM_ send [start .. end - 1] else pure Nothing
   where
-    send i = do
-      let (at, hitTime, facing, random) = raindrop f.eye.y lowest centre below i
-          slot = i `mod` dropCount
-      setVertex r.hits slot at hitTime
-      setVertex r.surfaces slot facing random
+    send i = setDrop r.buffer (i `mod` dropCount) (raindrop f.eye.y lowest centre below i)
     latest = floor (time * fromIntegral dropsPerSecond)
     start = case next of
       Just n | not elsewhere -> max n (latest - dropCount)
@@ -657,25 +660,31 @@ drawRain r newLevel f was time next = do
     end = min latest (start + 200)
     elsewhere = newLevel || norm (f.eye - was.lastEye) > 3
     -- It takes about a second to come down to the player, who will be further by then.
-    centre = if elsewhere then f.eye else f.eye + horizontal (speedOf (time - was.time) was.lastEye f.eye)
+    centre = if elsewhere then f.eye else f.eye + horizontal was.eyeSpeed
     -- Without a map, it falls on a ground that doesn't show.
     lowest = f.eye.y - (if f.picked then 40 else 1.6)
     below = [s.poly | f.picked, s <- f.level.solids, near (.x) s.poly, near (.z) s.poly]
-    near axis p = axis p.polyMin < axis centre + rainReach && axis p.polyMax > axis centre - rainReach
+    near axis p = axis p.polyMin < axis centre + reach && axis p.polyMax > axis centre - reach
+    reach = rainReach + 10 -- The wind carries drops in from there.
 
--- | Where and when a drop hits, the way the surface faces there, and a random number.
-raindrop :: Double -> Double -> Vec -> [Poly] -> Int -> (Vec, Double, Vec, Double)
-raindrop eyeHeight lowest centre below i = (V3 x ground z, started + (max ground eyeHeight + 10 - ground) / dropSpeed, facing, w)
+-- | A drop that falls straight, with the wind there is when it starts, onto the first surface in its way.
+raindrop :: Double -> Double -> Vec -> [Poly] -> Int -> Drop
+raindrop eyeHeight lowest centre below i = Drop{hit = passes + fallen *^ speed, hitTime = started + max 0 (ahead + fallen), ..}
   where
     (u, g1) = uniformR (0, 1) (mkStdGen i)
-    (v, g2) = uniformR (0, 2 * pi) g1
-    (w, _) = uniformR (0, 1) g2
-    -- Denser close to the player.
-    away = rainReach * u ** 0.7 :: Double
-    V3 x _ z = centre + away *^ V3 (cos v) 0 (sin v)
+    (v, _) = uniformR (0, 2 * pi) g1
+    -- Where it passes the height of the eye, some seconds after it started. Denser close to the player.
+    passes = withY eyeHeight centre + (rainReach * u ** 0.7) *^ V3 (cos v) 0 (sin v)
+    ahead = 10 / dropSpeed
     started = fromIntegral i / fromIntegral dropsPerSecond
-    (ground, facing) = foldl' higher (lowest, up) (mapMaybe (topAt x z) below)
-    higher a b = if fst b > fst a then b else a
+    wind = windAt started
+    speed = wind - V3 0 dropSpeed 0
+    (fallen, facing) = foldl' sooner ((eyeHeight - lowest) / dropSpeed, up) (mapMaybe (entry passes speed) below)
+    sooner a b = if fst b < fst a then b else a
+
+-- | It turns slowly and comes in gusts.
+windAt :: Double -> Vec
+windAt time = (2.2 + 1.3 * sin (0.7 * time) + 0.7 * sin (1.9 * time)) *^ V3 (cos (0.05 * time)) 0 (sin (0.05 * time))
 
 -- * Waves
 
@@ -934,6 +943,8 @@ leafPose f l = still{at = f.eye + l.from, turn = leant (rotate hanging (V3 0 (-1
 data Motion = Motion
   { time :: Double
   , lastEye :: Vec
+  , eyeSpeed :: Vec
+  -- ^ Smoothed.
   , aim :: Quaternion
   -- ^ The wand's rotation toward the target.
   , swayNow :: Sway
@@ -944,7 +955,7 @@ data Motion = Motion
   }
 
 motionless :: Double -> Motion
-motionless time = Motion{time, lastEye = 0, aim = wandRest, swayNow = resting 0, hand = wandRest, leafNow}
+motionless time = Motion{time, lastEye = 0, eyeSpeed = 0, aim = wandRest, swayNow = resting 0, hand = wandRest, leafNow}
   where
     leafNow = LeafState{bend = resting 0, from = 0, falling = 0, grown = 0, fallen = 1}
 
@@ -952,6 +963,7 @@ advance :: Tip -> Double -> Frame -> Motion -> Motion
 advance tip time f was = Motion{lastEye = f.eye, ..}
   where
     dt = time - was.time
+    eyeSpeed = was.eyeSpeed + min 1 (10 * dt) *^ (speedOf dt was.lastEye f.eye - was.eyeSpeed)
     -- The tip points at the crystal, not the whole wand, which is crooked.
     aimed = maybe wandRest (\b -> aiming tip.point tip.along wandRest (rotate (conjugate f.view) (b - f.eye) - wandBase f)) f.target
     aim = between was.aim aimed 0.25

@@ -63,9 +63,20 @@ place o = \case
   Nothing -> jsHide o
   Just (Pose (V3 x y z) (Quaternion w (V3 i j k)) (V3 a b c)) -> jsPlace o x y z i j k w a b c
 
--- | Changes the four numbers of one copy of a mesh.
-setVertex :: JSVal -> Int -> Vec -> Double -> IO ()
-setVertex attribute i (V3 x y z) = jsVertex attribute i x y z
+-- | Sets what the rain's shader knows: the time, the share of the drops that show, and the eye's speed.
+setRain :: Object -> Double -> Double -> Vec -> IO ()
+setRain drops time amount (V3 x y z) = jsRain drops time amount x y z
+
+-- | Sends one raindrop to the GPU, in the place of an older one.
+setDrop :: JSVal -> Int -> Drop -> IO ()
+setDrop buffer i d = jsDrop buffer (dropSize * i) d.hit.x d.hit.y d.hit.z d.hitTime d.facing.x d.facing.y d.facing.z d.wind.x d.wind.z
+
+-- | Where and when a raindrop hits a surface, the way that faces, and the wind it fell with.
+data Drop = Drop {hit :: Vec, hitTime :: Double, facing :: Vec, wind :: Vec}
+
+-- | The numbers of a drop.
+dropSize :: Int
+dropSize = 9
 
 -- Each is one call from wasm to JS. Miso's DSL makes ten or more for the same, too slow for
 -- what happens many times a frame.
@@ -82,8 +93,9 @@ JS("new THREE.Mesh($1, $2)", newMesh, Geometry -> Paint -> IO Object)
 JS("$1.add($2)", add, Object -> Object -> IO ())
 JS("$1.visible = false", jsHide, Object -> IO ())
 JS("$1.visible = true; $1.position.set($2, $3, $4); $1.quaternion.set($5, $6, $7, $8); $1.scale.set($9, $10, $11)", jsPlace, Object -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> IO ())
-JS("$1.setXYZW($2, $3, $4, $5, $6); $1.addUpdateRange(4 * $2, 4); $1.needsUpdate = true", jsVertex, JSVal -> Int -> Double -> Double -> Double -> Double -> IO ())
+JS("const a = $1.array; a[$2] = $3; a[$2 + 1] = $4; a[$2 + 2] = $5; a[$2 + 3] = $6; a[$2 + 4] = $7; a[$2 + 5] = $8; a[$2 + 6] = $9; a[$2 + 7] = $10; a[$2 + 8] = $11; $1.addUpdateRange($2, 9); $1.needsUpdate = true", jsDrop, JSVal -> Int -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> Double -> IO ())
 JS("new Float32Array(new Float64Array(__exports.memory.buffer, $1, $2))", jsFloats, Ptr Double -> Int -> IO JSVal)
+JS("const now = $1.material.uniforms; now.time.value = $2; now.amount.value = $3; const v = now.eyeSpeed.value; v[0] = $4; v[1] = $5; v[2] = $6", jsRain, Object -> Double -> Double -> Double -> Double -> Double -> IO ())
 -- | For what is drawn with one paint of its own.
 JS("$1.material.opacity = $2", setOpacity, Object -> Double -> IO ())
 JS("$1.material.color.set($2)", setColour, Object -> Int -> IO ())

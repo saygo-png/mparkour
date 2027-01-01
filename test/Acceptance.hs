@@ -315,11 +315,14 @@ geometryTests course =
       , let distance out = distanceTo s.poly (sum face ^/ fromIntegral (length face) + out *^ normalize (cross (b - a) (c - a)))
       ]
   , testGroup "no_invisible_walls" [testCaseInfo ("x = " <> show x) (noInvisibleWalls course x) | x <- [-10, -7.5 .. 10]]
-  , testCase "rain lands on top" $ do
-      [fst <$> topAt x 1 (box (V3 0 1 0) (V3 2 1 2)) | x <- [-3, 0, 3]] @?= [Nothing, Just 2, Nothing]
-      check "on the ramp" (any (\(height, facing) -> abs (height - 1.5) < 1e-6 && facing.y > 0 && facing.z < 0)) (topAt 0 1 (ramp (V3 0 1 0) (V3 2 1 2)))
+  , testCase "rain stops at the first surface" $ do
+      let falling x z = entry (V3 x 5 z) (V3 0 (-1) 0)
+      [falling x 1 (box (V3 0 1 0) (V3 2 1 2)) | x <- [-3, 0, 3]] @?= [Nothing, Just (3, up), Nothing]
+      check "on the ramp" (any (\(t, facing) -> abs (t - 3.5) < 1e-6 && facing.y > 0 && facing.z < 0)) (falling 0 1 (ramp (V3 0 1 0) (V3 2 1 2)))
+      -- Blown against a wall.
+      entry (V3 (-3) 2 0) (V3 1 (-1) 0) (box (V3 0 1 0) (V3 2 1 2)) @?= Just (1, V3 (-1) 0 0)
       -- A turned wall doesn't fill the corners of its bounds.
-      [fst <$> (topAt x x =<< cuboid (pi / 4) 0 (V3 3 1 0.2)) | x <- [-1, 0, 1]] @?= [Nothing, Just 1, Nothing]
+      [fst <$> (falling x x =<< cuboid (pi / 4) 0 (V3 3 1 0.2)) | x <- [-1, 0, 1]] @?= [Nothing, Just 4, Nothing]
   , testCase "camera_looks_where_the_sim_looks" . sequence_ $
       [ assertBool (show (yaw, pitch)) (near (rotate (look yaw pitch) (V3 0 0 (-1))) (lookDir (newPlayer course){Sim.yaw, Sim.pitch}))
       | yaw <- [-3, -1.2, 0, 0.4, 2.5]
